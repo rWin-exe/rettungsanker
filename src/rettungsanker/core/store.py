@@ -7,7 +7,10 @@ import os
 import sqlite3
 from array import array
 from bisect import bisect_right
+from itertools import groupby
 from pathlib import Path
+
+import numpy as np
 
 from ..errors import TargetError
 from .blockmap import CHUNK
@@ -15,6 +18,7 @@ from .source import BLOCK
 
 RESERVE = 64 << 20                                        # so viel bleibt auf dem Ziel frei, sonst ließe sich auch der Stand nicht mehr sichern
 CHECK = 4096                                              # nach so vielen Stücken (16 MB) wird der freie Platz geprüft
+EMPTY, LEAST = -1, 16                                     # Platz für "besteht aus Nullen"; erst ab so vielen Stücken am Stück (64 KB), sonst zerfiele das Verzeichnis
 
 
 # Netzwerkfreigaben können manches nicht, was hier nur zur Sicherheit oder der Ordnung halber geschieht. Daran soll keine Rettung scheitern.
@@ -45,6 +49,11 @@ def make_room(target: Path | int, need: int = 0) -> None:
         raise TargetError("Das Ziel ist voll. Der Stand ist gespeichert: Bitte Platz schaffen und die Rettung dann fortsetzen.")
 
 
+def behind(slot: int, count: int) -> int:
+    """Platz so viele Stücke weiter"""
+    return EMPTY if slot == EMPTY else slot + count
+
+
 class Runs:
     """Zusammenhängende Bereiche (erstes Stück, sein Platz, Anzahl), nach Stücken geordnet"""
 
@@ -55,7 +64,7 @@ class Runs:
 
     def add(self, first: int, slot: int, count: int) -> None:
         i = bisect_right(self.first, first)
-        if i and self.first[i - 1] + self.count[i - 1] == first and self.slot[i - 1] + self.count[i - 1] == slot:
+        if i and self.first[i - 1] + self.count[i - 1] == first and slot == behind(self.slot[i - 1], self.count[i - 1]):
             self.count[i - 1] += count                     # schließt an den vorigen an
         else:
             self.first.insert(i, first)
@@ -66,14 +75,14 @@ class Runs:
         """-> (Platz, so viele Stücke liegen dort hintereinander)"""
         i = bisect_right(self.first, block) - 1
         o = block - self.first[i]
-        return self.slot[i] + o, self.count[i] - o
+        return behind(self.slot[i], o), self.count[i] - o
 
 
 class BlockStore:
     """Datendatei plus Verzeichnis (Stücke -> Plätze). Vorhandene Dateien werden nie überschrieben, nur fortgesetzt.
 
     Das Verzeichnis kennt nur zusammenhängende Bereiche. Mit einem Eintrag je Stück wäre es bei einem ganzen Laufwerk
-    größer als der Arbeitsspeicher.
+    größer als der Arbeitsspeicher. Leere Bereiche stehen nur dort: Bei SSDs ist das oft der größte Teil des Laufwerks.
     """
 
     def __init__(self, path: Path, db: sqlite3.Connection):
@@ -86,7 +95,7 @@ class BlockStore:
         self._next = 0
         for first, slot, count in db.execute("SELECT stueck, platz, anzahl FROM plaetze ORDER BY stueck"):
             self._add(first, slot, count)
-            self._next = max(self._next, slot + count)
+            self._next = max(self._next, 0 if slot == EMPTY else slot + count)
         try:
             self._fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
         except OSError as e:
@@ -98,11 +107,30 @@ class BlockStore:
             if (runs := self._runs.get(first // CHUNK)) is None:
                 runs = self._runs[first // CHUNK] = Runs()
             runs.add(first, slot, n)
-            first, slot, count = first + n, slot + n, count - n
+            first, slot, count = first + n, behind(slot, n), count - n
 
     def write(self, first: int, data: bytes) -> None:
         count = -(-len(data) // BLOCK)
-        rest, at = memoryview(data.ljust(count * BLOCK, b"\0")), self._next * BLOCK
+        data = data.ljust(count * BLOCK, b"\0")
+        filled = np.frombuffer(data, np.uint64).reshape(count, -1).any(1) if count >= LEAST else np.ones(count, bool)
+        if filled.all():
+            self._append(first, memoryview(data))
+            return
+        begin = pos = 0                                    # Stücke von begin bis pos sind noch zu schreiben
+        for some, group in groupby(filled.tolist()):
+            n = len(list(group))
+            if not some and n >= LEAST:
+                self._append(first + begin, memoryview(data)[begin * BLOCK:pos * BLOCK])
+                self._add(first + pos, EMPTY, n)
+                self._new.add(first + pos, EMPTY, n)
+                begin = pos + n
+            pos += n
+        self._append(first + begin, memoryview(data)[begin * BLOCK:])
+
+    def _append(self, first: int, rest: memoryview) -> None:
+        count, at = len(rest) // BLOCK, self._next * BLOCK
+        if not count:
+            return
         try:
             if self._next // CHECK != (self._next + count) // CHECK:
                 make_room(self._fd)
@@ -126,7 +154,7 @@ class BlockStore:
             slot, length = self._runs[first // CHUNK].find(first)
             n = min(count, length)
             try:
-                data = os.pread(self._fd, n * BLOCK, slot * BLOCK)
+                data = bytes(n * BLOCK) if slot == EMPTY else os.pread(self._fd, n * BLOCK, slot * BLOCK)
             except OSError as e:
                 raise TargetError(f"{self.path.name} lässt sich nicht lesen: {e.strerror}. Ist das Ziellaufwerk selbst defekt?") from e
             if len(data) < n * BLOCK:

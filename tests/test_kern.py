@@ -109,6 +109,26 @@ class Kern(unittest.TestCase):
             n = rng.randrange(1, 90000)
             self.assertEqual(r.get(a, n), (self.data[a:a + n], []))
 
+    def test_leere_bereiche_brauchen_keinen_platz(self):
+        rng, data = random.Random(8), bytearray()
+        for _ in range(60):                                # Inhalt und Nullen im Wechsel, mal kurz, mal lang
+            data += rng.randbytes(rng.choice((1, 3, 20, 300)) * BLOCK) + bytes(rng.choice((1, 5, 15, 16, 17, 400)) * BLOCK)
+        data += b"Ende"
+        self.image.write_bytes(data)
+        self.data = bytes(data)
+        r = self.reader(ImageSource(self.image))
+        r.model.fail_rate = 1e-6
+        r.fetch(0, len(data))
+        self.assertEqual(r.get(0, len(data)), (self.data, []))
+        r.close()
+        filled = sum(any(data[i:i + BLOCK]) for i in range(0, len(data), BLOCK)) * BLOCK
+        self.assertLess((self.path / "bloecke.dat").stat().st_size, filled * 1.1)
+        r = self.reader(None)
+        self.assertEqual(r.get(0, len(data)), (self.data, []))
+        for _ in range(200):
+            a, n = rng.randrange(len(data)), rng.randrange(1, 90000)
+            self.assertEqual(r.get(a, n), (self.data[a:a + n], []))
+
     def test_verwaltungsdaten_melden_luecken(self):
         r = self.reader(FaultySource(ImageSource(self.image), {3}))
         self.assertEqual(r.meta(BLOCK, 100), self.data[BLOCK:BLOCK + 100])

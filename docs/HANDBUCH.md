@@ -16,7 +16,7 @@ Am besten machst du einmal die Übung („Erst einmal üben“). Dabei kann nich
 3. **Diagnose abwarten.** Einmal erscheint ein Passwortfenster, weil der direkte Lesezugriff Administratorrechte braucht.
 4. **Vorgehen wählen.** Die Empfehlung richtet sich nach dem Zustand:
    - *Dateien auswählen* bei verstreuten Schäden: lieber wenige wichtige Dateien als alles.
-   - *Ganzes Laufwerk sichern*, solange es noch gut lesbar ist. Danach brauchst du das alte Laufwerk nicht mehr.
+   - *Ganzes Laufwerk sichern*, solange es noch gut lesbar ist. Danach brauchst du das alte Laufwerk nicht mehr. Leere Bereiche belegen auf dem Ziel keinen Platz.
    - *Verlorene Dateien suchen* bei gelöschten Dateien, nach dem Formatieren oder ohne lesbares Verzeichnis.
 5. **Auswählen und starten.** „Eigene Dateien vorschlagen“ kreuzt Desktop, Dokumente, Bilder usw. an. Mehrere Partitionen, etwa C: und D:, rettest du nacheinander: Oben links lässt sich die Partition wechseln, und ab der zweiten bekommt jede im Ergebnis einen eigenen Ordner, zum Beispiel `Partition 4 (Daten)`.
 6. **Laufen lassen.** Der Rechner geht dabei nicht in den Ruhezustand. Anhalten geht jederzeit. Das alte Laufwerk ist bis zum nächsten Anstecken schreibgeschützt. Fällt es aus, wartet das Programm bis zu 15 Minuten auf seine Rückkehr.

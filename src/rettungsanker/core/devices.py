@@ -17,7 +17,7 @@ from .store import free_space
 FREEBSD = sys.platform.startswith("freebsd")
 COLUMNS = "NAME,PATH,TYPE,SIZE,MODEL,VENDOR,SERIAL,TRAN,ROTA,RO,FSTYPE,LABEL,PARTLABEL,MOUNTPOINTS,FSAVAIL"
 SMALL_FILES = {"vfat", "msdos", "msdosfs"}               # Dateisysteme mit höchstens 4 GB je Datei
-WINDOWS = {*SMALL_FILES, "exfat", "ntfs", "ntfs3", "fuseblk", "fusefs.ntfs", "fusefs.exfat", "cifs", "smb3", "smbfs"}   # werden meist unter Windows gelesen
+WINDOWS = (*SMALL_FILES, "exfat", "ntfs", "fuseblk", "fusefs", "cifs", "smb")   # Dateisysteme, die meist auch Windows liest (Anfang des Namens)
 MEMORY = {"tmpfs", "ramfs", "overlay"}
 
 

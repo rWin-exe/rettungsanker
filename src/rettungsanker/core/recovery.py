@@ -296,16 +296,19 @@ class Recovery:
         """So viele Bytes der Bereiche müssten noch vom Laufwerk auf das Ziel"""
         return sum(n for a, size in areas for _, n in self.reader.map.missing(a // BLOCK, -(-(a + size) // BLOCK) - a // BLOCK)) * BLOCK
 
-    def _unused(self) -> list[gp.Gap]:
-        """Alles, was zu keiner vorhandenen Datei gehört: freier Platz aller Partitionen, dazu gelöschte und unlesbare Partitionen"""
+    def _used(self) -> list[tuple[int, int]]:
+        """Belegte Bereiche aller Partitionen, soweit bekannt"""
         used: list[tuple[int, int]] = []
         for v in self._found or self.volumes():
             try:
                 used += open_fs(self.reader, v.start, v.size).used() or ()
-            except RettungError:                           # nichts über die Belegung bekannt
+            except RettungError:
                 continue
-        size = self.reader.size
-        return gp.complement(gp.clip(gp.normalize((a, a + n) for a, n in used), 0, size), size)
+        return [(a, b - a) for a, b in gp.clip(gp.normalize((a, a + n) for a, n in used), 0, self.reader.size)]
+
+    def _unused(self) -> list[gp.Gap]:
+        """Alles, was zu keiner vorhandenen Datei gehört: freier Platz aller Partitionen, dazu gelöschte und unlesbare Partitionen"""
+        return gp.complement([(a, a + n) for a, n in self._used()], self.reader.size)
 
     def search_files(self, *, kinds: set[str] | None = None, everywhere: bool = False, within: tuple[int, int] | None = None,
                      on_step: Callable[[int, int], None] = lambda a, b: None, on_progress: Callable[[Progress], None] = lambda p: None) -> int:
@@ -319,7 +322,7 @@ class Recovery:
             fs = self.reopen_volume()
         need, free = self._unread(areas), devices.check_target(self.session.folder, None).free
         if need > free:
-            self.session.log(f"Die Suche liest bis zu {report.size(need)} und legt alles auf dem Ziel ab, dort sind nur {report.size(free)} frei. Sie hält rechtzeitig an.", "warnung")
+            self.session.log(f"Die Suche liest bis zu {report.size(need)} und legt alles, was nicht leer ist, auf dem Ziel ab. Dort sind nur {report.size(free)} frei; sie hält rechtzeitig an.", "warnung")
         self.guard()
         self._job("suchen", arten=sorted(kinds) if kinds else None, ueberall=everywhere, bereich=within)
         r = FileRescue(self.session, self.reader, fs or FileSystem(self.reader, 0, self.reader.size), policy=Policy(retries=1), on_progress=on_progress)
@@ -340,7 +343,9 @@ class Recovery:
         need = self._unread(areas or [(0, self.reader.size)])
         free = devices.check_target(self.session.folder, self.drive, allow_same_bridge=True).free
         if need > free:
-            raise SafetyError(f"Für das Abbild fehlt Platz: gebraucht werden {report.size(need)}, frei sind {report.size(free)}.")
+            if used_only or (need := self._unread(self._used())) > free:
+                raise SafetyError(f"Für das Abbild fehlt Platz: gebraucht werden {report.size(need)}, frei sind {report.size(free)}.")
+            self.session.log(f"Auf dem Ziel sind nur {report.size(free)} frei. Leere Bereiche des Laufwerks brauchen dort keinen Platz; reicht es trotzdem nicht, hält das Programm rechtzeitig an.", "warnung")
         self.guard()
         self._job("abbild", belegt=used_only, wiederholungen=retries)
 

@@ -129,7 +129,7 @@ class Session:
     # -- Ausgabe
     def _target_is_strict(self) -> bool:
         """Verträgt das Ziel keine Sonderzeichen in Namen? Linux erlaubt sie auch auf NTFS, unter Windows ließen sich solche Dateien aber nicht öffnen."""
-        if devices.mount_of(self.folder)[1] in devices.WINDOWS:
+        if devices.mount_of(self.folder)[1].startswith(devices.WINDOWS):
             return True
         probe = self.folder / ".namensprobe:?"
         try:

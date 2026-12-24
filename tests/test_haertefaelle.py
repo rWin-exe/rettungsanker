@@ -900,6 +900,22 @@ class Ablauf(Haertefall):
             r.open_volume(r.volumes()[0])
             self.assertEqual(r.search_files(kinds={"gif"}), 1)
 
+    def test_abbild_auf_kleinerem_ziel(self):
+        """Leere Bereiche brauchen keinen Platz. Es zählt deshalb, was belegt ist, nicht wie groß das Laufwerk ist."""
+        practice.build(self.tmp / "x.img")
+        for free, fits in ((100 << 20, True), (1 << 20, False)):
+            warnings = []
+            with Recovery.start(str(self.tmp / "x.img"), self.tmp, on_log=lambda level, text, w=warnings: w.append(text)) as r, \
+                    mock.patch.object(devices, "check_target", return_value=devices.TargetCheck(free)):
+                if fits:
+                    r.rescue_image()
+                    self.assertTrue(any("Leere Bereiche" in w for w in warnings))
+                    self.assertEqual(r.reader.map.ok, r.reader.map.blocks)
+                    self.assertLess((r.session.folder / "bloecke.dat").stat().st_size, 50 << 20)
+                else:
+                    with self.assertRaisesRegex(SafetyError, "fehlt Platz"):
+                        r.rescue_image()
+
     def test_unbekannte_dateiart_bei_der_suche(self):
         practice.build(self.tmp / "x.img")
         code, text = call("suchen", self.tmp / "x.img", "--ziel", self.tmp, "--typ", "jgp")
