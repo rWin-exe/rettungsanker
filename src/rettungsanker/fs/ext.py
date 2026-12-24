@@ -1,0 +1,226 @@
+"""ext2, ext3 und ext4; weicht bei Schäden auf die Superblock-Kopien aus."""
+from __future__ import annotations
+
+import struct
+
+from ..core.reader import Reader
+from ..errors import RettungError, Unreadable
+from .base import HOLE, Extent, FileSystem, Layout, Listing, Node
+
+EXTENTS, INLINE = 0x80000, 0x10000000
+
+
+class Ext(FileSystem):
+    kind = "ext"
+
+    @staticmethod
+    def _super(reader: Reader, start: int, size: int) -> tuple[bytes, int] | None:
+        """Superblock und Nummer der Blockgruppe, aus der er stammt."""
+        from . import try_meta
+        spots = [1024] + [g * per * bs + (0 if bs > 1024 else 1024) for bs, per in ((4096, 32768), (1024, 8192), (2048, 16384)) for g in (1, 3, 5, 7, 9, 25, 27)]
+        for at in spots:
+            if at + 1024 > size:
+                continue
+            s = try_meta(reader, start + at, 1024)
+            if s and s[56:58] == b"\x53\xef" and struct.unpack_from("<I", s, 24)[0] <= 6 and struct.unpack_from("<I", s, 40)[0]:
+                return s, struct.unpack_from("<H", s, 90)[0]
+        return None
+
+    @classmethod
+    def detect(cls, reader: Reader, start: int, size: int) -> bool:
+        return cls._super(reader, start, size) is not None
+
+    def __init__(self, reader: Reader, start: int, size: int):
+        super().__init__(reader, start, size)
+        found = self._super(reader, start, size)
+        if found is None:
+            raise RettungError("Der Superblock und seine Kopien sind unlesbar.")
+        s, self.super_group = found
+        low, self.first_block, bs, self.per_group = struct.unpack_from("<I", s, 4)[0], *struct.unpack_from("<II", s, 20), struct.unpack_from("<I", s, 32)[0]
+        self.cluster = 1024 << bs
+        self.inodes_per_group = struct.unpack_from("<I", s, 40)[0]
+        compat, incompat, _ = struct.unpack_from("<III", s, 92)
+        self.wide, self.meta_bg = bool(incompat & 0x80), bool(incompat & 0x10)
+        self.blocks = low | (struct.unpack_from("<I", s, 336)[0] << 32 if self.wide else 0)
+        self.inode_size = struct.unpack_from("<H", s, 88)[0] if struct.unpack_from("<I", s, 76)[0] else 128
+        self.desc_size = max(32, struct.unpack_from("<H", s, 254)[0]) if self.wide else 32
+        self.first_meta = struct.unpack_from("<I", s, 260)[0]
+        self.filetype = bool(incompat & 2)
+        self.label = s[120:136].split(b"\0")[0].decode("utf-8", "replace")
+        self.kind = "ext4" if incompat & 0x240 else "ext3" if compat & 4 else "ext2"
+        self.volume_size = min(size, self.blocks * self.cluster)
+        self.groups = -(-(self.blocks - self.first_block) // self.per_group)
+
+    # -- Blockgruppen und Inodes
+    def _descriptor(self, g: int) -> bytes:
+        per = self.cluster // self.desc_size
+        block, o = g // per, g % per * self.desc_size
+        if self.meta_bg and block >= self.first_meta:
+            first = block * per
+            spots = [self.first_block + x * self.per_group + (1 if self._has_super(x) else 0) for x in (first, first + 1, first + per - 1) if x < self.groups]
+        else:
+            spots = [self.first_block + x * self.per_group + 1 + block for x in (0, 1, 3, 5, 7, 9, 25, 27, 49) if x < self.groups and self._has_super(x)]
+        for at in spots:
+            try:
+                d = self.meta(at * self.cluster + o, self.desc_size, "Gruppenbeschreibung")
+            except Unreadable:
+                continue
+            if any(d[:12]):
+                return d
+        raise Unreadable(f"Beschreibung der Blockgruppe {g} ist unlesbar")
+
+    @staticmethod
+    def _has_super(g: int) -> bool:
+        if g < 2:
+            return True
+        return any(b ** k == g for b in (3, 5, 7) for k in range(1, 21))
+
+    def inode(self, n: int) -> bytes:
+        if not n:
+            raise Unreadable("ungültiger Dateieintrag")
+        g, i = divmod(n - 1, self.inodes_per_group)
+        d = self._descriptor(g)
+        table = struct.unpack_from("<I", d, 8)[0] | (struct.unpack_from("<I", d, 40)[0] << 32 if self.desc_size >= 64 else 0)
+        return self.meta(table * self.cluster + i * self.inode_size, self.inode_size, f"Dateieintrag {n}")
+
+    @staticmethod
+    def _size(i: bytes) -> int:
+        return struct.unpack_from("<I", i, 4)[0] | struct.unpack_from("<I", i, 108)[0] << 32
+
+    def _map(self, i: bytes, size: int) -> list[tuple[int, int, int]]:
+        """(Dateiblock, Anzahl, Laufwerksblock); Löcher fehlen."""
+        need = -(-size // self.cluster)
+        out: list[tuple[int, int, int]] = []
+        if struct.unpack_from("<I", i, 32)[0] & EXTENTS:
+            self._extents(i[40:100], out, 0)
+        else:
+            blocks = struct.unpack_from("<15I", i, 40)
+            pos = 0
+            for b in blocks[:12]:
+                if b and pos < need:
+                    out.append((pos, 1, b))
+                pos += 1
+            for level in (1, 2, 3):
+                pos = self._indirect(blocks[11 + level], level, pos, need, out)
+        merged: list[tuple[int, int, int]] = []
+        for f, n, b in sorted(out):
+            if merged and merged[-1][0] + merged[-1][1] == f and merged[-1][2] + merged[-1][1] == b:
+                merged[-1] = (merged[-1][0], merged[-1][1] + n, merged[-1][2])
+            else:
+                merged.append((f, n, b))
+        return merged
+
+    def _extents(self, node: bytes, out: list[tuple[int, int, int]], depth: int) -> None:
+        magic, count, _, level = struct.unpack_from("<HHHH", node, 0)
+        if magic != 0xF30A or depth > 5:
+            raise Unreadable("Die Datenzuordnung ist beschädigt")
+        for k in range(min(count, (len(node) - 12) // 12)):
+            e = node[12 + 12 * k:24 + 12 * k]
+            if level:
+                f, low, high = struct.unpack_from("<IIH", e)
+                self._extents(self.meta((low | high << 32) * self.cluster, self.cluster, "Datenzuordnung"), out, depth + 1)
+            else:
+                f, n, high, low = struct.unpack("<IHHI", e)
+                if n <= 32768:                             # größere Werte: reserviert, aber nie beschrieben = Nullen
+                    out.append((f, n, low | high << 32))
+
+    def _indirect(self, block: int, level: int, pos: int, need: int, out: list[tuple[int, int, int]]) -> int:
+        per = self.cluster // 4
+        if pos >= need or not block:
+            return pos + per ** level
+        for b in struct.unpack(f"<{per}I", self.meta(block * self.cluster, self.cluster, "Datenzuordnung")):
+            if level == 1:
+                if b and pos < need:
+                    out.append((pos, 1, b))
+                pos += 1
+            else:
+                pos = self._indirect(b, level - 1, pos, need, out)
+        return pos
+
+    # -- Ordner
+    def root(self) -> Node:
+        return Node(2, "", True)
+
+    def listdir(self, node: Node) -> Listing:
+        try:
+            i = self.inode(node.id)
+            if struct.unpack_from("<H", i)[0] & 0xF000 != 0x4000:
+                return Listing([], 1)
+            size = self._size(i)
+            if struct.unpack_from("<I", i, 32)[0] & INLINE:
+                blocks: list[bytes | None] = [i[44:100]]
+            else:
+                blocks = []
+                for _, n, b in self._map(i, size):
+                    for k in range(n):
+                        try:
+                            blocks.append(self.meta((b + k) * self.cluster, self.cluster, "Ordner"))
+                        except Unreadable:
+                            blocks.append(None)
+        except Unreadable:
+            return Listing([], 1)
+        out, damaged = {}, blocks.count(None)
+        for raw in blocks:
+            pos = 0
+            while raw and pos + 8 <= len(raw):
+                ino, length, n, kind = struct.unpack_from("<IHBB", raw, pos)
+                if length < 8 or pos + length > len(raw):
+                    break
+                name = raw[pos + 8:pos + 8 + n].decode("utf-8", "replace")
+                if ino and n and name not in (".", "..") and not (node.id == 2 and name == "lost+found"):
+                    out[name] = Node(ino, name, kind == 2, key=kind)
+                pos += length
+        for n in out.values():
+            try:
+                i = self.inode(n.id)
+            except Unreadable:
+                damaged += 1
+                continue
+            mode = struct.unpack_from("<H", i)[0] & 0xF000
+            n.is_dir, n.mtime = mode == 0x4000, float(struct.unpack_from("<i", i, 16)[0])
+            n.size = self._size(i) if mode in (0x8000, 0xA000) else 0
+            if mode == 0xA000:
+                n.link = "Verknüpfung"
+        return Listing(sorted(out.values(), key=lambda n: (not n.is_dir, n.name.casefold())), damaged)
+
+    def layout(self, node: Node) -> Layout:
+        i = self.inode(node.id)
+        mode, size = struct.unpack_from("<H", i)[0] & 0xF000, self._size(i)
+        if mode == 0xA000 and size < 60:
+            return Layout(size, inline=i[40:40 + size], note="Verknüpfung (Inhalt ist das Ziel)")
+        if mode not in (0x8000, 0xA000):
+            raise RettungError("Kein gewöhnlicher Dateiinhalt (Gerät, Socket oder Pipe).")
+        if struct.unpack_from("<I", i, 32)[0] & INLINE:
+            if size > 60:
+                raise RettungError("Im Dateieintrag abgelegte Inhalte über 60 Bytes werden nicht unterstützt.")
+            return Layout(size, inline=i[40:40 + size])
+        out, pos = Layout(size), 0
+        for f, n, b in self._map(i, size):
+            a, e = f * self.cluster, min((f + n) * self.cluster, size)
+            if a >= size:
+                break
+            if b + n > self.blocks:
+                raise RettungError("Die Datenzuordnung ist beschädigt.")
+            if a > pos:
+                out.extents.append(Extent(pos, HOLE, a - pos))
+            out.extents.append(Extent(a, self.start + b * self.cluster, e - a))
+            pos = e
+        return out
+
+    def used(self) -> list[tuple[int, int]] | None:
+        import numpy as np
+        out: list[tuple[int, int]] = []
+        for g in range(self.groups):
+            first = self.first_block + g * self.per_group
+            count = min(self.per_group, self.blocks - first)
+            try:
+                d = self._descriptor(g)
+                at = struct.unpack_from("<I", d, 0)[0] | (struct.unpack_from("<I", d, 32)[0] << 32 if self.desc_size >= 64 else 0)
+                bits = np.unpackbits(np.frombuffer(self.meta(at * self.cluster, self.cluster, "Belegungskarte"), np.uint8), bitorder="little")[:count]
+                if struct.unpack_from("<H", d, 18)[0] & 2:  # Karte nie angelegt: Gruppe enthält nur Verwaltungsdaten
+                    bits = np.ones(min(count, 1024), np.uint8)
+            except Unreadable:
+                bits = np.ones(count, np.uint8)            # im Zweifel als belegt behandeln
+            edge = np.flatnonzero(np.diff(np.concatenate(([0], bits, [0])).astype(np.int8)))
+            out += [(self.start + (first + a) * self.cluster, (b - a) * self.cluster) for a, b in zip(edge[::2].tolist(), edge[1::2].tolist())]
+        return out

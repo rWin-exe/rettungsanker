@@ -1,0 +1,166 @@
+"""exFAT – übliches Format großer USB-Sticks und Speicherkarten."""
+from __future__ import annotations
+
+import datetime as dt
+import struct
+from collections.abc import Iterator
+
+from ..core.reader import Reader
+from ..errors import RettungError, Unreadable
+from .base import HOLE, Extent, FileSystem, Layout, Listing, Node, Tick
+from .fat import dos_time, runs
+
+
+class ExFat(FileSystem):
+    kind = "exFAT"
+    can_undelete = True
+
+    @staticmethod
+    def _boot(reader: Reader, start: int, size: int) -> bytes | None:
+        from . import try_meta
+        for at in (start, start + 12 * 512, start + 12 * 4096):  # Sicherungskopie ab Sektor 12
+            b = try_meta(reader, at, 512)
+            if b and b[3:11] == b"EXFAT   " and 9 <= b[108] <= 12 and b[109] <= 25 - b[108]:
+                return b
+        return None
+
+    @classmethod
+    def detect(cls, reader: Reader, start: int, size: int) -> bool:
+        return cls._boot(reader, start, size) is not None
+
+    def __init__(self, reader: Reader, start: int, size: int):
+        super().__init__(reader, start, size)
+        b = self._boot(reader, start, size)
+        if b is None:
+            raise RettungError("Der exFAT-Startsektor und seine Kopie sind unlesbar.")
+        length, fat, fat_len, heap, self.clusters, self.root_cluster = struct.unpack_from("<QIIIII", b, 72)
+        self.sector = 1 << b[108]
+        self.cluster, self.volume_size = self.sector << b[109], min(size, length * self.sector)
+        self.fat_at, self.fat_size, self.heap = fat * self.sector, fat_len * self.sector, heap * self.sector
+        self._bitmap: tuple[int, int] | None = None
+        self.listdir(self.root())                          # füllt Bezeichnung und Belegungskarte
+
+    def _at(self, c: int) -> int:
+        return self.heap + (c - 2) * self.cluster
+
+    def _chain(self, first: int, count: int | None, contiguous: bool) -> list[int]:
+        if contiguous and count is not None:
+            return [c for c in range(first, first + count) if 2 <= c < self.clusters + 2]
+        out, seen, c = [], set(), first
+        while 2 <= c < self.clusters + 2 and c not in seen and (count is None or len(out) < count):
+            out.append(c)
+            seen.add(c)
+            if count is None or len(out) < count:
+                c = struct.unpack("<I", self.meta(self.fat_at + c * 4, 4, "FAT"))[0]
+        return out
+
+    def root(self) -> Node:
+        return Node(0, "", True, key=(self.root_cluster, None, False, 0))
+
+    def _entries(self, node: Node) -> Iterator[tuple[int, bytes] | None]:
+        """32-Byte-Einträge mit ihrer Position; None steht für einen unlesbaren Teil."""
+        first, size, contiguous, _ = node.key              # type: ignore[misc]
+        count = None if size is None else -(-size // self.cluster)
+        for c in self._chain(first, count, contiguous):
+            try:
+                raw = self.meta(self._at(c), self.cluster, "Ordner")
+            except Unreadable:
+                yield None
+                continue
+            for o in range(0, len(raw), 32):
+                yield self.start + self._at(c) + o, raw[o:o + 32]
+
+    def _scan(self, node: Node, deleted: bool) -> Listing:
+        out, damaged, group = [], 0, []
+        try:
+            for item in self._entries(node):
+                if item is None:
+                    damaged, group = damaged + 1, []
+                    continue
+                at, e = item
+                kind = e[0]
+                if kind == 0:
+                    break
+                if kind == 0x81:
+                    self._bitmap = struct.unpack_from("<IQ", e, 20)
+                elif kind == 0x83:
+                    self.label = e[2:2 + 2 * min(e[1], 11)].decode("utf-16le", "replace")
+                elif kind in (0x85, 0x05):
+                    group = [(at, e)] if (kind == 0x05) == deleted else []
+                elif group and kind in ((0x40, 0x41) if deleted else (0xC0, 0xC1)):
+                    group.append((at, e))
+                else:
+                    group = []
+                if group and len(group) == group[0][1][1] + 1:
+                    n = self._node(group, deleted)
+                    out += [n] if n else []
+                    group = []
+        except Unreadable:
+            damaged += 1
+        return Listing(out, damaged)
+
+    def _node(self, group: list[tuple[int, bytes]], gone: bool) -> Node | None:
+        if len(group) < 3 or group[1][1][0] & 0x7F != 0x40:
+            return None
+        head, stream = group[0][1], group[1][1]
+        name = b"".join(e[2:32] for _, e in group[2:]).decode("utf-16le", "replace")[:stream[3]]
+        if not name:
+            return None
+        first, size = struct.unpack_from("<IQ", stream, 20)
+        valid, is_dir = struct.unpack_from("<Q", stream, 8)[0], bool(head[4] & 16)
+        stamp, zone = struct.unpack_from("<I", head, 12)[0], head[23]
+        mtime = dos_time(stamp >> 16, stamp & 0xFFFF)
+        if mtime and zone & 0x80:                          # Zeitzone in Viertelstunden, vorzeichenbehaftet
+            quarter = (zone & 0x7F) - (128 if zone & 0x40 else 0)
+            local = dt.datetime.fromtimestamp(mtime)
+            mtime = local.replace(tzinfo=dt.timezone(dt.timedelta(minutes=15 * quarter))).timestamp()
+        return Node(group[0][0], name, is_dir, 0 if is_dir else size, mtime, gone, key=(first, size, bool(stream[1] & 2), valid))
+
+    def listdir(self, node: Node) -> Listing:
+        r = self._scan(node, False)
+        r.nodes.sort(key=lambda n: (not n.is_dir, n.name.casefold()))
+        return r
+
+    def layout(self, node: Node) -> Layout:
+        first, size, contiguous, valid = node.key          # type: ignore[misc]
+        if not size:
+            return Layout(0, inline=b"")
+        need = -(-size // self.cluster)
+        chain = self._chain(first, need, contiguous or node.deleted)
+        if len(chain) < need:
+            raise Unreadable("Die Clusterkette der Datei ist unvollständig")
+        out, pos = Layout(size, note="Lage nach dem Löschen geschätzt" if node.deleted and not contiguous else ""), 0
+        for a, n in runs(chain):
+            length = min(n * self.cluster, size - pos)
+            real = max(0, min(length, valid - pos))        # hinter der gültigen Länge stehen Nullen
+            if real:
+                out.extents.append(Extent(pos, self.start + self._at(a), real))
+            if real < length:
+                out.extents.append(Extent(pos + real, HOLE, length - real))
+            pos += length
+        return out
+
+    def used(self) -> list[tuple[int, int]] | None:
+        if self._bitmap is None:
+            return None
+        import numpy as np
+        first, size = self._bitmap
+        try:
+            raw = b"".join(self.meta(self._at(c), self.cluster, "Belegungskarte") for c in self._chain(first, -(-size // self.cluster), True))
+        except Unreadable:
+            return None
+        busy = np.flatnonzero(np.unpackbits(np.frombuffer(raw[:size], np.uint8), bitorder="little")[:self.clusters]) + 2
+        return [(self.start, self.heap)] + [(self.start + self._at(a), n * self.cluster) for a, n in runs(busy.tolist())]
+
+    def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
+        stack, seen = [("", self.root())], set()
+        while stack:
+            path, node = stack.pop()
+            tick()
+            if node.id in seen:
+                continue
+            seen.add(node.id)
+            for n in self._scan(node, True).nodes:
+                if not n.is_dir:
+                    yield path, n
+            stack += [(f"{path}/{n.name}".lstrip("/"), n) for n in self._scan(node, False).nodes if n.is_dir]

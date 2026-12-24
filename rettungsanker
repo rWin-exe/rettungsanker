@@ -1,0 +1,4 @@
+#!/bin/sh
+# Startet Rettungsanker direkt aus diesem Ordner. Ohne Angaben öffnet sich die Oberfläche.
+ordner=$(dirname "$(readlink -f "$0")")
+PYTHONPATH="$ordner/src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m rettungsanker "$@"

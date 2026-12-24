@@ -1,0 +1,168 @@
+"""Anpassungsfähiger Leser: verbindet Quelle, Blockkarte und Blockspeicher.
+
+Jedes Stück wird höchstens einmal je Durchgang vom Laufwerk gelesen. Die Lesegröße richtet sich nach der beobachteten
+Fehlerquote: gesunde Laufwerke in großen Schritten, verstreute Schäden (Ladungsverlust) Stück für Stück.
+"""
+from __future__ import annotations
+
+import sqlite3
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from ..errors import MediumError, SourceGone, Unreadable
+from .blockmap import CHUNK_FAILED, FIRST_BAD, OK, UNTRIED, BlockMap
+from .gaps import Gap, normalize
+from .source import BLOCK, Source
+from .store import BlockStore
+
+
+class SpeedModel:
+    """Schätzt, welche Lesegröße je Stück die geringste Zeit kostet."""
+
+    SIZES = (1, 2, 4, 8, 16, 32, 64, 128, 256)
+
+    def __init__(self) -> None:
+        self.fail_rate, self.t_fail, self.t_request, self.t_block = 1e-4, 1.0, 4e-4, 1e-5
+
+    def _cost(self, n: int) -> float:
+        p, single = 1 - (1 - self.fail_rate) ** n, self.t_request + self.t_block
+        again = single + self.fail_rate * self.t_fail if n > 1 else 0.0
+        return self.t_request / n + self.t_block + p * (self.t_fail / n + again)
+
+    def best(self, limit: int) -> int:
+        return min((n for n in self.SIZES if n <= max(1, limit)), key=self._cost)
+
+    def observe(self, blocks: int, bad: int) -> None:
+        weight = min(0.5, blocks / 400)
+        self.fail_rate = min(0.9, max(1e-6, (1 - weight) * self.fail_rate + weight * bad / blocks))
+
+    def observe_failure(self, seconds: float) -> None:
+        self.t_fail += 0.2 * (seconds - self.t_fail)
+
+
+class Reader:
+    WAIT = 900.0             # so lange auf ein verschwundenes Laufwerk warten (Sekunden)
+    CHECKPOINT = 3.0
+
+    def __init__(self, source: Source | None, folder: Path, db: sqlite3.Connection, size: int,
+                 tick: Callable[[], None] = lambda: None):
+        self.source, self.db, self.size, self.tick = source, db, size, tick
+        db.execute("CREATE TABLE IF NOT EXISTS karte (id INTEGER PRIMARY KEY, daten BLOB)")
+        self.map = BlockMap(-(-size // BLOCK))
+        self.map.load(db)
+        self.store, self.model = BlockStore(folder / "bloecke.dat", db), SpeedModel()
+        self._saved = time.monotonic()
+
+    # -- vom Laufwerk holen
+    def fetch(self, offset: int, length: int, *, retry: bool = False) -> None:
+        """Fehlende Stücke lesen. retry=True versucht zusätzlich bereits gescheiterte je einmal erneut."""
+        if self.source is None or length <= 0:
+            return
+        first, count = offset // BLOCK, -(-(offset + length) // BLOCK) - offset // BLOCK
+        for a, n in self.map.untried(first, count):
+            self._read_run(a, n)
+        for a, n in list(self.map.runs(first, count, lambda s: s == CHUNK_FAILED)):
+            self._singles(a, n)
+        if retry:
+            for a, n in list(self.map.runs(first, count, lambda s: (s >= FIRST_BAD) & (s < OK))):
+                self._singles(a, n)
+
+    def attempt(self, first: int, count: int) -> bool:
+        """Genau ein Leseversuch; ein gescheiterter größerer Bereich wird nur vorgemerkt (für den Abbild-Modus)."""
+        if self.source is None:
+            return False
+        good = self._try(first, count, learn=False)
+        self.model.observe(count, 0 if good else 1)
+        if not good and count > 1:
+            self.map.mark_chunk_failed(first, count)
+        return good
+
+    def _read_run(self, first: int, count: int) -> None:
+        while count > 0:
+            n = min(count, self.model.best(count))
+            if not self._try(first, n):
+                if n > 1:
+                    self.map.mark_chunk_failed(first, n)
+                    self._singles(first, n)
+            elif n:
+                self.model.observe(n, 0)
+            first, count = first + n, count - n
+
+    def _singles(self, first: int, count: int) -> None:
+        bad = sum(not self._try(b, 1, learn=False) for b in range(first, first + count))
+        self.model.observe(count, bad)
+
+    def _try(self, first: int, count: int, *, learn: bool = True) -> bool:
+        assert self.source is not None
+        while True:
+            self.tick()
+            try:
+                data = self.source.read(first * BLOCK, min(count * BLOCK, self.size - first * BLOCK))
+            except MediumError as e:
+                self.model.observe_failure(e.seconds)
+                if count == 1:
+                    self.map.mark_bad(first)
+                    if learn:
+                        self.model.observe(1, 1)
+                self._maybe_save()
+                return False
+            except SourceGone:
+                self.checkpoint()
+                if self.source.wait_back(self.WAIT, self.tick):
+                    continue                              # ein Ausfall des Geräts zählt nie als kaputtes Stück
+                raise
+            self.store.write(first, data)
+            self.map.mark_ok(first, count)
+            self._maybe_save()
+            return True
+
+    # -- aus dem Speicher liefern
+    def get(self, offset: int, length: int) -> tuple[bytes, list[Gap]]:
+        """Gespeicherter Inhalt; Lücken sind mit Nullen gefüllt und relativ zu offset angegeben."""
+        length = max(0, min(length, self.size - offset))
+        if not length:
+            return b"", []
+        first, last = offset // BLOCK, (offset + length - 1) // BLOCK
+        state, parts, gaps = self.map.view(first, last - first + 1), [], []
+        for i, s in enumerate(state.tolist()):
+            if s == OK:
+                parts.append(self.store.read(first + i))
+            else:
+                parts.append(bytes(BLOCK))
+                a = (first + i) * BLOCK - offset
+                gaps.append((max(a, 0), min(a + BLOCK, length)))
+        skip = offset - first * BLOCK
+        return b"".join(parts)[skip:skip + length], normalize(gaps)
+
+    def meta(self, offset: int, length: int, what: str = "Verwaltungsdaten", tries: int = 2) -> bytes:
+        """Verwaltungsdaten vollständig liefern oder Unreadable auslösen."""
+        first, count = offset // BLOCK, -(-(offset + length) // BLOCK) - offset // BLOCK
+        self.fetch(offset, length)
+        for _ in range(tries - 1):
+            state = self.map.view(first, count)
+            if (state == OK).all() or self.source is None or bool((state[state != OK] >= FIRST_BAD + tries - 1).all()):
+                break
+            self.fetch(offset, length, retry=True)
+        data, gaps = self.get(offset, length)
+        if gaps or len(data) < length:
+            raise Unreadable(what, offset, length)
+        return data
+
+    # -- Stand sichern
+    def _maybe_save(self) -> None:
+        if time.monotonic() - self._saved > self.CHECKPOINT:
+            self.checkpoint()
+
+    def checkpoint(self) -> None:
+        self.store.checkpoint()
+        self.map.save(self.db)
+        self.db.commit()
+        self._saved = time.monotonic()
+
+    def close(self) -> None:
+        self.checkpoint()
+        self.store.close()
+
+
+__all__ = ["Reader", "SpeedModel", "UNTRIED"]

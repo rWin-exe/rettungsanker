@@ -1,0 +1,119 @@
+"""Oberfläche unsichtbar durchspielen: Übung vom Start bis zum Ergebnis, Anhalten, Fortsetzen, Dateien reparieren."""
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import hilfe
+from test_reparatur import desktop, encode
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+    READY = Gtk.init_check()[0]
+except (ImportError, ValueError):
+    READY = False
+
+
+@unittest.skipUnless(READY, "kein Bildschirm oder GTK 3 fehlt")
+class Oberflaeche(unittest.TestCase):
+    def setUp(self):
+        from rettungsanker.gui import app
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.app, old = app, app.RECENT
+        app.RECENT = self.tmp / "letzte.txt"
+        self.addCleanup(setattr, app, "RECENT", old)
+        self.window = Gtk.OffscreenWindow()
+        self.main = app.Main()
+        self.window.add(self.main)
+        self.window.show_all()
+        self.messages = []
+        self.main.tell = lambda *a, **k: self.messages.append(a[:2])
+        self.main.ask = lambda *a, **k: True
+        self.addCleanup(self.window.destroy)
+        self.addCleanup(self.main.shutdown)
+
+    def until(self, ready, limit=45):
+        end = time.time() + limit
+        while time.time() < end:
+            while Gtk.events_pending():
+                Gtk.main_iteration()
+            if ready():
+                return
+            time.sleep(0.01)
+        self.fail(f"Zeit abgelaufen auf Seite {self.title!r}, Meldungen: {self.messages}")
+
+    @property
+    def title(self):
+        return self.main.stack.get_visible_child().title
+
+    def practice(self):
+        from rettungsanker.core.recovery import Recovery
+        m = self.main
+        m.practice = True
+        page = m._waiting("Vorbereitung", "")
+        m.worker.submit(lambda: Recovery.practice(self.tmp, slow=False), lambda r: m._opened(r, page), m._failed)
+        self.until(lambda: m.recovery and self.title not in ("Vorbereitung", "Was möchtest du tun?"))
+
+    def test_uebung_komplett(self):
+        m = self.main
+        self.practice()
+        m.selection_page()
+        self.until(lambda: m.tree.entries and not m.tree.scanning)
+        self.assertEqual(m.tree.suggest(), 3)
+        files, _, whole = m.tree.total()
+        self.assertEqual((files, whole), (10, True))
+        m.tree.toggle(next(e for e in m.tree.entries if e.path == "Bilder/Urlaub 1.jpg"))
+        self.assertEqual(m.tree.total()[0], 9)
+        self.assertNotIn("Bilder", [p for p, _ in m.tree.selected()], "teilweise gewählter Ordner wird aufgeteilt")
+        self.assertIn("Dokumente", [p for p, _ in m.tree.selected()])
+        m._start_files()
+        self.until(lambda: self.title == "Rettung abgeschlossen")
+        self.assertEqual(self.messages, [])
+        self.assertTrue((m.recovery.session.folder / "BERICHT.html").exists())
+        self.assertEqual(m.recovery.session.db.execute("SELECT count(*) FROM dateien").fetchone()[0], 9)
+
+    def test_anhalten_und_fortsetzen(self):
+        m = self.main
+        self.practice()
+        m.selection_page()
+        self.until(lambda: m.tree.entries and not m.tree.scanning)
+        m.tree.toggle(m.tree.root)
+        source = m.recovery.source
+        source.delay = 0.02
+        m._start_files()
+        self.until(lambda: len(source.log) > 80)
+        m._stop_now()
+        self.until(lambda: self.title == "Angehalten")
+        folder = m.recovery.session.folder
+        m.start_page()
+        self.until(lambda: self.title == "Was möchtest du tun?")
+        m.resume_page()
+        m._resume(folder)
+        self.until(lambda: self.title == "Angehalten")
+        m._run_files([])
+        self.until(lambda: self.title == "Rettung abgeschlossen")
+        self.assertEqual(self.messages, [])
+
+    def test_seiten_oeffnen(self):
+        m = self.main
+        for page, title in ((m.drive_page, "Von welchem Laufwerk?"), (m.resume_page, "Welche Rettung fortsetzen?"), (m.repair_page, "Beschädigte Dateien reparieren"), (m.start_page, "Was möchtest du tun?")):
+            page()
+            self.until(lambda t=title: self.title == t, 5)
+
+    def test_dateien_reparieren(self):
+        m = self.main
+        x, _ = hilfe.punch(encode(desktop(), "PNG"), [6])
+        (self.tmp / "bild.png").write_bytes(x)
+        (self.tmp / "gut.txt").write_text("alles gut " * 900)
+        m.repair_page()
+        m._repair_files([self.tmp / "bild.png", self.tmp / "gut.txt"])
+        self.until(lambda: (self.tmp / "bild (repariert).png").exists())
+        self.assertEqual((self.tmp / "bild.png").read_bytes(), x)
+        self.until(lambda: not any(isinstance(c, Gtk.Spinner) for row in m.repaired.get_children() for c in row.get_child().get_children()))
+        self.assertFalse((self.tmp / "gut (repariert).txt").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

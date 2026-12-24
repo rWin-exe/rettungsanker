@@ -1,0 +1,109 @@
+"""Rechenkern: jede Funktion gegen unabhängig erzeugte Daten."""
+import io
+import random
+import unittest
+import zlib
+
+import hilfe
+import numpy as np
+from PIL import Image
+
+from rettungsanker import native
+
+
+class Deflate(unittest.TestCase):
+    def test_ohne_luecke_identisch_mit_zlib(self):
+        for level in (0, 1, 6, 9):
+            raw = hilfe.text(9000).encode() + random.Random(1).randbytes(5000)
+            z = zlib.compress(raw, level)
+            s = native.inflate(z, [], 16)
+            self.assertEqual(len(s), 1)
+            self.assertEqual(s[0].values.astype(np.uint8).tobytes(), raw)
+
+    def test_wiedereinstieg_nach_luecke(self):
+        """Vertrauenswürdige Stücke stimmen Byte für Byte, Verweise zeigen auf die richtigen verlorenen Stellen."""
+        from rettungsanker.repair import deflate
+        raw = hilfe.text(120000).encode()
+        for blocks in ([12, 40], [30], [20, 21, 50], [60]):
+            z, gaps = hilfe.punch(zlib.compress(raw, 6), blocks)
+            parts, want, end = deflate.pieces(z, gaps), np.frombuffer(raw, np.uint8), len(raw)
+            self.assertTrue(deflate.reaches_end(parts, z))
+            self.assertEqual(parts[0].values.astype(np.uint8).tobytes(), raw[:len(parts[0].values)])
+            for p in reversed(parts):                                # von hinten her ist die Lage bekannt, solange nichts fehlt
+                start, known = end - len(p.values), p.values >= 0
+                if p.trusted:
+                    self.assertTrue((p.values[known] == want[start:end][known]).all(), blocks)
+                    ref = start + p.values[~known]
+                    self.assertTrue((want[ref] == want[start:end][~known]).all(), blocks)
+                if not p.joined:
+                    break
+                end = start
+
+    def test_beliebiger_muell_stuerzt_nicht_ab(self):
+        rng = random.Random(4)
+        for n in (0, 1, 5, 300, 9000):
+            native.inflate(rng.randbytes(n), [], 0)
+            native.inflate(rng.randbytes(n), [(0, n // 2)] if n > 1 else [], 0)
+
+
+class Jpeg(unittest.TestCase):
+    def test_zerlegen_und_verlustfrei_schreiben(self):
+        from rettungsanker.repair.jpeg import JpegFile
+        rng = np.random.default_rng(2)
+        y, x = np.mgrid[0:203, 0:317]
+        rgb = np.stack([(np.sin(x / 19 + k) * 60 + np.cos(y / 13) * 50 + 128 + rng.normal(0, 6, x.shape)) for k in range(3)], -1).clip(0, 255).astype(np.uint8)
+        for mode, sub in (("RGB", 0), ("RGB", 2), ("L", 0)):
+            buf = io.BytesIO()
+            Image.fromarray(rgb).convert(mode).save(buf, "JPEG", quality=88, subsampling=sub)
+            j = JpegFile.parse(buf.getvalue(), [])
+            chunks = j.chunks([])
+            self.assertEqual(len(chunks), 1)
+            self.assertEqual(len(chunks[0].coef), j.mcus * j.per_mcu)
+            again = j.write(chunks[0].coef.reshape(j.mcus, j.per_mcu, 64))
+            a, b = (np.asarray(Image.open(io.BytesIO(d))) for d in (buf.getvalue(), again))
+            self.assertTrue((a == b).all(), (mode, sub))
+
+
+class PngFilter(unittest.TestCase):
+    def raw(self, img, bpp, kinds):
+        """PNG-Filter unabhängig in Python anwenden."""
+        out, up = [], np.zeros(img.shape[1], np.int32)
+        for row, f in zip(img.astype(np.int32), kinds):
+            left = np.concatenate([np.zeros(bpp, np.int32), row[:-bpp]])
+            ul = np.concatenate([np.zeros(bpp, np.int32), up[:-bpp]])
+            p = left + up - ul
+            pa, pb, pc = abs(p - left), abs(p - up), abs(p - ul)
+            pae = np.where((pa <= pb) & (pa <= pc), left, np.where(pb <= pc, up, ul))
+            out.append(np.concatenate([[f], (row - [0, left, up, (left + up) // 2, pae][f]) % 256]))
+            up = row
+        return np.array(out, np.int32)
+
+    def test_alle_filter(self):
+        rng = np.random.default_rng(1)
+        img = (np.cumsum(rng.integers(-3, 4, (60, 90)), 1) + 128).clip(0, 255).astype(np.uint8)
+        kinds = rng.integers(0, 5, 60)
+        got, known = native.png_unfilter(self.raw(img, 3, kinds), 3)
+        self.assertTrue((got == img).all() and known.all())
+
+    def test_zeile_darueber(self):
+        img = np.repeat(np.repeat(np.arange(12, dtype=np.uint8).reshape(3, 4) * 20, 5, 0), 30, 1)
+        raw = self.raw(img, 3, [2] * 15)
+        for y in range(14, 0, -1):
+            self.assertTrue((native.png_row_above(img[y], raw[y, 1:], 2, 3) == img[y - 1]).all())
+
+
+class Sonstiges(unittest.TestCase):
+    def test_packbits(self):
+        self.assertEqual(native.packbits_decode(bytes([2, 1, 2, 3, 254, 9, 128, 0, 7]), 7).tolist(), [1, 2, 3, 9, 9, 9, 7])
+        rows = bytes([3, 1, 2, 3, 4]) + bytes([253, 8]) + bytes([1, 5, 6, 255, 7])
+        self.assertEqual(native.packbits_rows(rows, 0, len(rows), 4, 9), [5, 7, 12])
+
+    def test_mustersuche(self):
+        data = random.Random(9).randbytes(200000)
+        spots = [0, 17, 99999, 200000 - 16]
+        hits = native.find_patterns(data, [data[s:s + 16] for s in spots] + [b"nicht vorhanden!"])
+        self.assertEqual(sorted(hits), [(i, s) for i, s in enumerate(spots)])
+
+
+if __name__ == "__main__":
+    unittest.main()

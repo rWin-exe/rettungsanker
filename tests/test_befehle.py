@@ -1,0 +1,120 @@
+"""Befehlszeile und Übungslaufwerk von Anfang bis Ende."""
+import contextlib
+import io
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import hilfe
+from test_reparatur import desktop, encode, pixels
+
+from rettungsanker import cli
+from rettungsanker.core import practice
+from rettungsanker.core.blockmap import BlockMap
+from rettungsanker.core.recovery import Recovery, match
+from rettungsanker.core.rescue import Policy
+from rettungsanker.fs import open_fs
+
+
+def call(*args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        code = cli.main([str(a) for a in args])
+    return code, out.getvalue()
+
+
+class Befehle(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.shared = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.files = practice.contents()
+        cls.spots = practice.build(cls.shared / "gut.img", cls.files)
+
+    def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    @unittest.skipUnless(shutil.which("fsck.vfat"), "fsck.vfat fehlt")
+    def test_uebungslaufwerk_ist_gueltig(self):
+        r = subprocess.run(["fsck.vfat", "-n", self.shared / "gut.img"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_uebung_rettet_und_repariert(self):
+        with Recovery.practice(self.tmp, slow=False) as r:
+            fs = r.open_volume(r.volumes()[0])
+            r.rescue_files([("", fs.root())], Policy(retries=1))
+            r.finish()
+            rows = {p: (z, o, f) for p, z, o, f in r.session.db.execute("SELECT pfad, zustand, ausgabe, repariert FROM dateien")}
+        self.assertEqual(set(rows), set(self.files))
+        for p, (state, out, fixed) in rows.items():
+            if state == "vollständig":
+                self.assertEqual(Path(out).read_bytes(), self.files[p], p)
+            else:
+                self.assertIsNotNone(fixed, p)
+        good = Path(rows["Bilder/Urlaub 2.jpg"][2] or rows["Bilder/Urlaub 2.jpg"][1]).read_bytes()
+        self.assertGreater((abs(pixels(good) - pixels(self.files["Bilder/Urlaub 2.jpg"])).max(2) < 30).mean(), 0.85)
+
+    def test_retten_auflisten_fortsetzen(self):
+        image = self.shared / "gut.img"
+        code, text = call("dateien", image, "--ziel", self.tmp)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Bilder", text)
+        folder = next(p for p in self.tmp.iterdir() if p.is_dir())
+        code, text = call("retten", folder, "--pfad", "bilder/*.JPG", "--pfad", "**/tagebuch.txt")
+        self.assertEqual(code, 0, text)
+        found = {p.name for p in (folder / "1_Vollständig").rglob("*.*")}
+        self.assertEqual(found, {f"Urlaub {i}.jpg" for i in range(1, 6)} | {"Tagebuch.txt"})
+        self.assertEqual(call("weiter", folder)[0], 0)
+        code, text = call("bericht", folder)
+        self.assertIn("vollständig", text)
+        code, text = call("retten", folder, "--pfad", "gibt/es/nicht")
+        self.assertEqual(code, 1)
+
+    def test_abbild(self):
+        code, text = call("abbild", self.shared / "gut.img", "--ziel", self.tmp, "--nur-belegt", "--datei", self.tmp / "kopie.img")
+        self.assertEqual(code, 0, text)
+        self.assertTrue((self.tmp / "kopie.mapfile").exists())
+        folder = next(p for p in self.tmp.iterdir() if p.is_dir())
+        with Recovery.resume(folder, offline=True) as r:
+            r.fs = open_fs(r.reader, 0, r.reader.size)
+            r.rescue_files([("", r.fs.root())])
+            self.assertEqual(r.session.db.execute("SELECT count(*) FROM dateien WHERE zustand = 'vollständig'").fetchone()[0], len(self.files))
+
+    def test_reparieren_und_pruefen(self):
+        d = encode(desktop(), "PNG")
+        x, _ = hilfe.punch(d, [5])
+        (self.tmp / "a.png").write_bytes(x)
+        (self.tmp / "b.png").write_bytes(d)
+        self.assertEqual(call("pruefen", self.tmp / "b.png")[0], 0)
+        self.assertEqual(call("pruefen", self.tmp / "a.png")[0], 1)
+        code, text = call("reparieren", self.tmp / "a.png")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(pixels((self.tmp / "a (repariert).png").read_bytes()).shape, pixels(d).shape)
+        self.assertEqual((self.tmp / "a.png").read_bytes(), x, "die Ausgangsdatei bleibt unverändert")
+        self.assertEqual(call("reparieren", self.tmp / "a.png")[0], 1, "nichts überschreiben")
+        m = BlockMap(-(-len(d) // 4096))
+        m.mark_ok(0, m.blocks)
+        m.mark_bad(5)
+        (self.tmp / "a.mapfile").write_text(m.to_ddrescue(4096, len(d)))
+        self.assertEqual(call("reparieren", self.tmp / "a.png", "--karte", self.tmp / "a.mapfile", "--nach", self.tmp / "neu")[0], 0)
+        self.assertTrue((self.tmp / "neu" / "a.png").exists())
+
+    def test_verstaendliche_fehler(self):
+        self.assertIn("fehlt das Ziel", call("retten", self.shared / "gut.img")[1])
+        self.assertIn("nicht angeschlossen", call("diagnose", "/dev/sdzz", "--ziel", self.tmp)[1])
+        self.assertIn("keine Rettungssitzung", call("weiter", self.tmp)[1])
+
+    def test_muster(self):
+        with Recovery.start(str(self.shared / "gut.img"), self.tmp) as r:
+            fs = r.open_volume(r.volumes()[0])
+            names = lambda p: [x for x, _ in match(fs, p)]
+            self.assertEqual(names("BILDER"), ["Bilder"])
+            self.assertEqual(len(names("**/*.jpg")), 6)
+            self.assertEqual(names("**/tage*"), ["Dokumente/Tagebuch.txt"])
+            self.assertEqual(names(""), [""])
+            self.assertEqual(names("*/Urlaub ?.jpg")[:1], ["Bilder/Urlaub 1.jpg"])
+
+
+if __name__ == "__main__":
+    unittest.main()

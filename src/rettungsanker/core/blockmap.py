@@ -1,0 +1,198 @@
+"""Blockkarte: merkt sich für jedes 4-KB-Stück des Laufwerks, ob es gelesen, offen oder kaputt ist."""
+from __future__ import annotations
+
+import sqlite3
+import zlib
+from collections.abc import Callable, Iterator
+
+import numpy as np
+
+UNTRIED = 0          # noch nie versucht
+CHUNK_FAILED = 1     # ein größerer Lesevorgang ist gescheitert, dieses Stück selbst ist noch nicht einzeln geprüft
+FIRST_BAD = 2        # 2..254: einzeln gescheitert, Wert - 1 = Zahl der Versuche
+OK = 255
+CHUNK = 4096         # Stücke je Kartenabschnitt (16 MB)
+
+Run = tuple[int, int]
+
+
+class BlockMap:
+    def __init__(self, blocks: int):
+        self.blocks = blocks
+        self._chunks: dict[int, np.ndarray] = {}
+        self._full: set[int] = set()                    # vollständig gelesene Abschnitte brauchen keinen Speicher
+        self._dirty: set[int] = set()
+        self.ok = self.bad = self.pending = 0           # laufende Zähler
+
+    # -- Zugriff
+    def _chunk(self, c: int) -> np.ndarray:
+        a = self._chunks.get(c)
+        if a is None:
+            a = np.full(CHUNK, OK if c in self._full else UNTRIED, np.uint8)
+            self._full.discard(c)
+            self._chunks[c] = a
+        return a
+
+    def view(self, first: int, count: int) -> np.ndarray:
+        """Zustand eines Bereichs als Kopie."""
+        out, pos = np.zeros(count, np.uint8), 0
+        while pos < count:
+            c, o = divmod(first + pos, CHUNK)
+            n = min(CHUNK - o, count - pos)
+            if c in self._full:
+                out[pos:pos + n] = OK
+            elif c in self._chunks:
+                out[pos:pos + n] = self._chunks[c][o:o + n]
+            pos += n
+        return out
+
+    def _update(self, first: int, count: int, change: Callable[[np.ndarray], None]) -> None:
+        end = min(first + count, self.blocks)
+        while first < end:
+            c, o = divmod(first, CHUNK)
+            n = min(CHUNK - o, end - first)
+            a = self._chunk(c)
+            part = a[o:o + n]
+            before = self._tally(part)
+            change(part)
+            after = self._tally(part)
+            self.ok += after[0] - before[0]
+            self.bad += after[1] - before[1]
+            self.pending += after[2] - before[2]
+            self._dirty.add(c)
+            if after[0] == n and bool((a == OK).all()):
+                del self._chunks[c]
+                self._full.add(c)
+            first += n
+
+    @staticmethod
+    def _tally(a: np.ndarray) -> tuple[int, int, int]:
+        ok = int(np.count_nonzero(a == OK))
+        pending = int(np.count_nonzero(a == CHUNK_FAILED))
+        return ok, int(np.count_nonzero(a)) - ok - pending, pending
+
+    # -- Änderungen
+    def mark_ok(self, first: int, count: int) -> None:
+        def change(a: np.ndarray) -> None:
+            a[:] = OK
+        self._update(first, count, change)
+
+    def mark_chunk_failed(self, first: int, count: int) -> None:
+        def change(a: np.ndarray) -> None:
+            a[a == UNTRIED] = CHUNK_FAILED
+        self._update(first, count, change)
+
+    def mark_bad(self, block: int) -> None:
+        def change(a: np.ndarray) -> None:
+            if a[0] != OK:
+                a[0] = min(max(int(a[0]), FIRST_BAD - 1) + 1, OK - 1)
+        self._update(block, 1, change)
+
+    # -- Abfragen
+    def runs(self, first: int, count: int, test: Callable[[np.ndarray], np.ndarray]) -> Iterator[Run]:
+        """Zusammenhängende Bereiche, für die test zutrifft (Anfang, Anzahl)."""
+        open_at, pos, end = -1, first, min(first + count, self.blocks)
+        while pos < end:
+            n = min(CHUNK - pos % CHUNK, end - pos)
+            hit = np.concatenate(([False], test(self.view(pos, n)), [False]))
+            edges = np.flatnonzero(hit[1:] != hit[:-1])
+            for a, b in zip(edges[::2].tolist(), edges[1::2].tolist()):
+                if open_at >= 0 and a > 0:
+                    yield open_at, pos - open_at
+                    open_at = -1
+                if open_at < 0:
+                    open_at = pos + a
+                if b < n:
+                    yield open_at, pos + b - open_at
+                    open_at = -1
+            if open_at >= 0 and not len(edges):
+                yield open_at, pos - open_at
+                open_at = -1
+            pos += n
+        if open_at >= 0:
+            yield open_at, end - open_at
+
+    def missing(self, first: int, count: int) -> list[Run]:
+        return list(self.runs(first, count, lambda a: a != OK))
+
+    def untried(self, first: int, count: int) -> list[Run]:
+        return list(self.runs(first, count, lambda a: a == UNTRIED))
+
+    def is_ok(self, first: int, count: int) -> bool:
+        return bool((self.view(first, count) == OK).all())
+
+    def summary(self, cells: int, first: int = 0, count: int | None = None) -> np.ndarray:
+        """Verdichtete Karte für die Anzeige: je Zelle Anteile (ok, kaputt, offen)."""
+        count = self.blocks - first if count is None else count
+        out, edges = np.zeros((cells, 3), np.float32), np.linspace(0, count, cells + 1).astype(np.int64)
+        for i in range(cells):
+            a, n = int(edges[i]), int(edges[i + 1] - edges[i])
+            if n <= 0:
+                out[i] = out[i - 1] if i else 0
+                continue
+            ok = bad = 0
+            pos = a
+            while pos < a + n:
+                c, o = divmod(first + pos, CHUNK)
+                m = min(CHUNK - o, a + n - pos)
+                if c in self._full:
+                    ok += m
+                elif c in self._chunks:
+                    t = self._tally(self._chunks[c][o:o + m])
+                    ok, bad = ok + t[0], bad + t[1] + t[2]
+                pos += m
+            out[i] = ok / n, bad / n, (n - ok - bad) / n
+        return out
+
+    # -- Speichern
+    def save(self, db: sqlite3.Connection) -> None:
+        for c in sorted(self._dirty):
+            blob = b"" if c in self._full else zlib.compress(self._chunks[c].tobytes(), 1)
+            db.execute("INSERT OR REPLACE INTO karte (id, daten) VALUES (?, ?)", (c, blob))
+        self._dirty.clear()
+
+    def load(self, db: sqlite3.Connection) -> None:
+        for c, blob in db.execute("SELECT id, daten FROM karte"):
+            if blob:
+                self._chunks[c] = np.frombuffer(bytearray(zlib.decompress(blob)), np.uint8)
+            else:
+                self._full.add(c)
+        last, rest = divmod(self.blocks, CHUNK)
+        self.ok = sum(rest if c == last and rest else CHUNK for c in self._full)
+        self.bad = self.pending = 0
+        for a in self._chunks.values():
+            t = self._tally(a)
+            self.ok, self.bad, self.pending = self.ok + t[0], self.bad + t[1], self.pending + t[2]
+
+    # -- Austausch mit GNU ddrescue
+    def to_ddrescue(self, block: int, size: int) -> str:
+        """Als ddrescue-Mapfile ('+' gelesen, '-' kaputt, '*' offen nach Fehler, '?' unversucht)."""
+        lines = ["# Mapfile. Erstellt von Rettungsanker", "# current_pos  current_status  current_pass", "0x00000000     ?               1", "#      pos        size  status"]
+        kinds = (("+", lambda a: a == OK), ("?", lambda a: a == UNTRIED), ("*", lambda a: a == CHUNK_FAILED), ("-", lambda a: (a >= FIRST_BAD) & (a < OK)))
+        rows = sorted((f, n, s) for s, t in kinds for f, n in self.runs(0, self.blocks, t))
+        for f, n, s in rows:
+            a, b = f * block, min((f + n) * block, size)
+            lines.append(f"0x{a:08X}  0x{b - a:08X}  {s}")
+        return "\n".join(lines) + "\n"
+
+    def from_ddrescue(self, text: str, block: int) -> None:
+        """Mapfile einer bestehenden ddrescue-Rettung übernehmen."""
+        seen_position = False
+        for line in text.splitlines():
+            part = line.split("#")[0].split()
+            if len(part) < 3:
+                continue
+            if not seen_position:
+                seen_position = True                    # erste Zeile: aktuelle Position, kein Bereich
+                if part[1] in "?*/-FG+":
+                    continue
+            a, n, status = int(part[0], 0), int(part[1], 0), part[2]
+            first, last = -(-a // block), (a + n) // block
+            if status == "+" and last > first:
+                self.mark_ok(first, last - first)
+            elif status in "*/":
+                self.mark_chunk_failed(a // block, -(-(a + n) // block) - a // block)
+            elif status == "-":
+                for b in range(a // block, -(-(a + n) // block)):
+                    if self.view(b, 1)[0] != OK:
+                        self.mark_bad(b)

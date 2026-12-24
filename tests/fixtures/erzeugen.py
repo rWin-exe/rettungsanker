@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Erzeugt die Testabbilder (*.img.xz) mit echten Werkzeugen, ohne Root-Rechte.
+
+NTFS: mkntfs + ntfs-3g (FUSE), ext2/ext4: mke2fs -d, FAT32/exFAT: eigener Schreiber, bestätigt durch fsck.
+Aufruf: python3 tests/fixtures/erzeugen.py     (nur nötig, wenn sich der Testinhalt ändert)
+"""
+import lzma
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import hilfe  # noqa: E402
+
+
+def inhalt() -> dict[str, bytes]:
+    """Pfad -> Inhalt; gemeinsam für alle Dateisysteme und die Tests."""
+    r = random.Random(42)
+    files = {
+        "liesmich.txt": b"Hallo Welt\n",
+        "leer.dat": b"",
+        "Dokumente/Türkü & Lieder.txt": hilfe.text(700, 3).encode(),
+        "Dokumente/Bericht mit sehr langem Dateinamen für den Test 2023.bin": r.randbytes(70001),
+        "Dokumente/Unterordner/tief/unten.txt": b"ganz unten",
+        "groß.bin": r.randbytes(420000),
+        "Komprimiert/text.txt": hilfe.text(30000, 5).encode(),
+        "Komprimiert/zufall.bin": r.randbytes(100000),
+    }
+    for i in range(150):
+        files[f"Viele/Datei_{i:04d}.txt"] = f"Nummer {i}\n".encode() * (1 + i % 90)
+    return files
+
+
+def zerstueckelt() -> tuple[bytes, bytes]:
+    r = random.Random(43)
+    return r.randbytes(90000), r.randbytes(90000)
+
+
+def run(*args: str) -> str:
+    p = subprocess.run(args, capture_output=True, text=True)
+    if p.returncode:
+        raise SystemExit(f"{args[0]}: {p.stdout[-400:]}{p.stderr[-400:]}")
+    return p.stdout
+
+
+def zerstueckeln(root: Path) -> None:
+    """Nur noch einzelne freie Cluster übrig lassen, damit die nächsten Dateien zerstückelt werden."""
+    small = [root / f"_k{i}" for i in range(140)]
+    for p in small:
+        p.write_bytes(b"x" * 4096)
+    size = 1 << 20
+    with open(root / "_voll", "wb", buffering=0) as f:
+        while size >= 4096:
+            try:
+                f.write(b"y" * size)
+            except OSError:
+                size //= 2
+    for p in small[::2]:
+        p.unlink()
+    for name, data in zip(("stueck_a.bin", "stueck_b.bin"), zerstueckelt()):
+        (root / name).write_bytes(data)
+    for p in [*small[1::2], root / "_voll"]:
+        p.unlink()
+
+
+def fill(root: Path, files: dict[str, bytes], pieces: bool = True) -> None:
+    for name, data in files.items():
+        p = root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        os.utime(p, (1_600_000_000, 1_600_000_000))
+    if pieces:
+        for name, data in zip(("stueck_a.bin", "stueck_b.bin"), zerstueckelt()):
+            (root / name).write_bytes(data)
+    with open(root / "loch.bin", "wb") as f:
+        f.write(b"Anfang")
+        f.truncate(300000)
+        f.seek(200000)
+        f.write(b"Mitte")
+
+
+def ntfs(tmp: Path) -> Path:
+    img, mnt = tmp / "ntfs.img", tmp / "mnt"
+    mnt.mkdir()
+    img.touch()
+    os.truncate(img, 12 << 20)
+    run("mkntfs", "-F", "-Q", "-q", "-L", "TESTNTFS", "-c", "4096", str(img))
+    run("ntfs-3g", "-o", "no_def_opts,compression", str(img), str(mnt))
+    try:
+        zerstueckeln(mnt)
+        (mnt / "Komprimiert").mkdir()
+        run("setfattr", "-h", "-v", "0x00000800", "-n", "system.ntfs_attrib_be", str(mnt / "Komprimiert"))
+        fill(mnt, inhalt(), pieces=False)
+        (mnt / "Papierkorb").mkdir()
+        (mnt / "Papierkorb" / "gelöscht.bin").write_bytes(random.Random(44).randbytes(50000))
+    finally:
+        run("fusermount3", "-u", str(mnt))
+    data = bytearray(img.read_bytes())                      # Löschen wie Windows: nur das Belegt-Kennzeichen entfernen
+    name, pos = "gelöscht.bin".encode("utf-16le"), 0
+    while (pos := data.find(name, pos)) >= 0:
+        rec = pos - pos % 1024
+        if data[rec:rec + 4] == b"FILE":
+            data[rec + 22] &= 0xFE
+        pos += 1
+    img.write_bytes(data)
+    return img
+
+
+def ext(tmp: Path, kind: str, block: int, size: int) -> Path:
+    root, img = tmp / f"wurzel_{kind}", tmp / f"{kind}.img"
+    root.mkdir()
+    fill(root, inhalt())
+    (root / "verknüpfung").symlink_to("liesmich.txt")
+    run("mke2fs", "-q", "-F", "-t", kind, "-b", str(block), "-L", "TESTEXT", "-d", str(root), str(img), f"{size}k")
+    run("e2fsck", "-fn", str(img))
+    return img
+
+
+class Baum:
+    """Ordnerbaum für die FAT-Schreiber."""
+
+    def __init__(self, files: dict[str, bytes]):
+        self.root: dict = {}
+        for path, data in files.items():
+            d = self.root
+            *dirs, name = path.split("/")
+            for x in dirs:
+                d = d.setdefault(x, {})
+            d[name] = data
+
+
+def fat32(tmp: Path) -> Path:
+    img = tmp / "fat32.img"
+    img.touch()
+    os.truncate(img, 40 << 20)
+    run("mkfs.vfat", "-F", "32", "-s", "1", "-n", "TESTFAT", str(img))
+    d = bytearray(img.read_bytes())
+    reserved, fats = struct.unpack_from("<HB", d, 14)
+    size = struct.unpack_from("<I", d, 36)[0]
+    data_at, nxt, rng = (reserved + fats * size) * 512, [3], random.Random(1)
+
+    def alloc(data: bytes, first: int | None = None, scatter: bool = False) -> int:
+        n, chain = max(1, -(-len(data) // 512)), [] if first is None else [first]
+        while len(chain) < n:
+            if scatter and rng.random() < 0.02:
+                nxt[0] += rng.randint(1, 5)
+            chain.append(nxt[0])
+            nxt[0] += 1
+        for i, c in enumerate(chain):
+            part = data[i * 512:(i + 1) * 512]
+            d[data_at + (c - 2) * 512:data_at + (c - 2) * 512 + len(part)] = part
+            for f in range(fats):
+                struct.pack_into("<I", d, (reserved + f * size) * 512 + c * 4, chain[i + 1] if i + 1 < n else 0x0FFFFFFF)
+        return chain[0]
+
+    def folder(tree: dict, parent: int, own: int | None) -> tuple[int, None]:
+        count = sum(1 + -(-(len(n) + 1) // 13) for n in tree) + 4
+        first = own if own is not None else alloc(bytes(count * 32))
+        if own == 2:
+            alloc(bytes(count * 32), 2)
+        out = b""
+        stamp = struct.pack("<HH", 12 << 11 | 26 << 5 | 20, 40 << 9 | 9 << 5 | 13)
+        if own == 2:
+            out += b"TESTFAT    " + bytes([8]) + bytes(10) + stamp + bytes(6)
+        else:
+            out += b".          " + bytes([16]) + bytes(8) + struct.pack("<H", first >> 16) + stamp + struct.pack("<HI", first & 0xFFFF, 0)
+            up = 0 if parent == 2 else parent
+            out += b"..         " + bytes([16]) + bytes(8) + struct.pack("<H", up >> 16) + stamp + struct.pack("<HI", up & 0xFFFF, 0)
+        for i, (name, v) in enumerate(tree.items()):
+            is_dir = isinstance(v, dict)
+            c = folder(v, first, None)[0] if is_dir else alloc(v, scatter=True) if v else 0
+            short = f"N{i:05d}~1".ljust(8).encode() + b"   "
+            check = 0
+            for b in short:
+                check = ((check >> 1) | (check & 1) << 7) + b & 255
+            u = name.encode("utf-16le") + b"\0\0"
+            u += b"\xff" * (-len(u) % 26)
+            parts = [u[k:k + 26] for k in range(0, len(u), 26)]
+            if len(name) % 13 == 0:
+                parts = [name.encode("utf-16le")[k:k + 26] for k in range(0, 2 * len(name), 26)]
+            for k in range(len(parts), 0, -1):
+                p = parts[k - 1]
+                out += bytes([k | (0x40 if k == len(parts) else 0)]) + p[:10] + b"\x0f\0" + bytes([check]) + p[10:22] + b"\0\0" + p[22:]
+            out += short + bytes([16 if is_dir else 32]) + bytes(8) + struct.pack("<H", c >> 16) + stamp + struct.pack("<HI", c & 0xFFFF, 0 if is_dir else len(v))
+        c, pos = first, 0
+        while pos < len(out):
+            part = out[pos:pos + 512]
+            d[data_at + (c - 2) * 512:data_at + (c - 2) * 512 + len(part)] = part
+            c, pos = struct.unpack_from("<I", d, reserved * 512 + c * 4)[0], pos + 512
+        return first, None
+
+    folder(Baum(inhalt()).root, 0, 2)
+    total = (len(d) - data_at) // 512
+    busy = sum(1 for c in range(2, total + 2) if struct.unpack_from("<I", d, reserved * 512 + 4 * c)[0])
+    struct.pack_into("<I", d, 512 + 488, total - busy)
+    img.write_bytes(d)
+    run("fsck.vfat", "-n", str(img))
+    return img
+
+
+def exfat(tmp: Path) -> Path:
+    img = tmp / "exfat.img"
+    img.touch()
+    os.truncate(img, 8 << 20)
+    run("mkfs.exfat", "-c", "4096", "-L", "TESTEXFAT", str(img))
+    d = bytearray(img.read_bytes())
+    fat, _, heap, clusters, root = struct.unpack_from("<IIIII", d, 80)
+    base, at = heap * 512, lambda c: heap * 512 + (c - 2) * 4096
+    entries, pos, bitmap = [], at(root), 0
+    while d[pos]:
+        if d[pos] == 0x81:
+            bitmap = at(struct.unpack_from("<I", d, pos + 20)[0])
+        entries.append(bytes(d[pos:pos + 32]))
+        pos += 32
+    used = [root + 1]
+    for c in range(2, clusters + 2):
+        if d[bitmap + (c - 2) // 8] >> ((c - 2) % 8) & 1:
+            used[0] = max(used[0], c + 1)
+
+    def alloc(data: bytes, chain: bool) -> int:
+        n, first = max(1, -(-len(data) // 4096)), used[0]
+        step = 2 if chain else 1                            # mit FAT-Kette bewusst zerstückelt ablegen
+        list_ = [first + i * step for i in range(n)]
+        used[0] = list_[-1] + 1
+        for i, c in enumerate(list_):
+            part = data[i * 4096:(i + 1) * 4096]
+            d[at(c):at(c) + len(part)] = part
+            d[bitmap + (c - 2) // 8] |= 1 << ((c - 2) % 8)
+            if chain:
+                struct.pack_into("<I", d, fat * 512 + 4 * c, list_[i + 1] if i + 1 < n else 0xFFFFFFFF)
+        return first
+
+    def checksum(e: bytes) -> int:
+        s = 0
+        for i, b in enumerate(e):
+            if i not in (2, 3):
+                s = ((s << 15 | s >> 1) & 0xFFFF) + b & 0xFFFF
+        return s
+
+    def name_hash(name: str) -> int:
+        h = 0
+        for b in name.upper().replace("ß".upper(), "ß").encode("utf-16le"):
+            h = ((h << 15 | h >> 1) & 0xFFFF) + b & 0xFFFF
+        return h
+
+    def folder(tree: dict) -> bytes:
+        out = b""
+        for i, (name, v) in enumerate(tree.items()):
+            is_dir = isinstance(v, dict)
+            data = folder(v) if is_dir else v
+            if is_dir:
+                data = data.ljust(-(-max(1, len(data)) // 4096) * 4096, b"\0")
+            chain = bool(i % 2) and len(data) > 4096
+            first = alloc(data, chain) if data else 0
+            u = name.encode("utf-16le")
+            parts = [u[k:k + 30].ljust(30, b"\0") for k in range(0, len(u), 30)]
+            stamp = struct.pack("<I", (40 << 9 | 9 << 5 | 13) << 16 | 12 << 11 | 26 << 5 | 20)
+            head = bytes([0x85, 1 + len(parts), 0, 0]) + struct.pack("<HH", 16 if is_dir else 32, 0) + stamp * 3 + bytes([0, 0, 0x80, 0x80, 0x80]) + bytes(7)
+            flags = (1 if data else 0) | (0 if chain or not data else 2)
+            stream = bytes([0xC0, flags, 0, len(name)]) + struct.pack("<HHQIIQ", name_hash(name), 0, len(data), 0, first, len(data))
+            e = head + stream + b"".join(b"\xc1\0" + p for p in parts)
+            out += e[:2] + struct.pack("<H", checksum(e)) + e[4:]
+        return out
+
+    body = b"".join(entries) + folder(Baum(inhalt()).root)
+    c, k = root, 0
+    while k < len(body):
+        part = body[k:k + 4096]
+        d[at(c):at(c) + len(part)] = part
+        k += 4096
+        if k < len(body):
+            n = alloc(b"", False)
+            struct.pack_into("<II", d, fat * 512 + 4 * c, n, 0) if n == c + 1 else struct.pack_into("<I", d, fat * 512 + 4 * c, n)
+            struct.pack_into("<I", d, fat * 512 + 4 * n, 0xFFFFFFFF)
+            c = n
+    img.write_bytes(d)
+    run("fsck.exfat", "-n", str(img))
+    return img
+
+
+def main() -> None:
+    with tempfile.TemporaryDirectory() as t:
+        tmp = Path(t)
+        for img in (ntfs(tmp), ext(tmp, "ext4", 4096, 12288), ext(tmp, "ext2", 1024, 8192), fat32(tmp), exfat(tmp)):
+            out = HERE / f"{img.name}.xz"
+            out.write_bytes(lzma.compress(img.read_bytes(), preset=6))
+            print(f"{out.name}: {out.stat().st_size / 1000:.0f} KB")
+    shutil.rmtree(HERE / "__pycache__", ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

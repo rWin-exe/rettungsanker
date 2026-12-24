@@ -1,0 +1,96 @@
+# Handbuch
+
+## Zuerst das Wichtigste
+
+- **Nichts reparieren, formatieren oder überprüfen lassen**, bevor die Dateien gerettet sind – auch nicht von Windows.
+- **Klackert oder schleift eine Festplatte**, sofort ausschalten. Da hilft nur ein Labor.
+- **Sind die Daten unersetzlich**, zuerst ein Labor fragen. Jede Betriebsstunde kann ein krankes Laufwerk weiter schädigen.
+- Du brauchst ein **zweites Laufwerk** mit genug Platz. Es sollte nicht im selben USB-Dock stecken: Hängt sich das kranke Laufwerk auf, setzt sich oft das ganze Dock zurück.
+
+Am besten machst du einmal die Übung („Erst einmal üben“). Dabei kann nichts passieren.
+
+## Dateien retten
+
+1. **Laufwerk wählen.** Kranke Laufwerke melden sich manchmal erst nach einer Minute.
+2. **Ziel wählen.** Das Programm legt dort einen neuen Ordner `Rettung …` an. Ungeeignete Ziele sind mit Begründung gesperrt.
+3. **Diagnose abwarten.** Einmal erscheint ein Passwortfenster, weil der direkte Lesezugriff Administratorrechte braucht.
+4. **Vorgehen wählen.** Die Empfehlung richtet sich nach dem Zustand:
+   - *Dateien auswählen* bei verstreuten Schäden: lieber wenige wichtige Dateien als alles.
+   - *Ganzes Laufwerk sichern*, solange es noch gut lesbar ist. Danach brauchst du das alte Laufwerk nicht mehr.
+   - *Verlorene Dateien suchen* bei gelöschten Dateien, nach dem Formatieren oder ohne lesbares Verzeichnis.
+5. **Auswählen und starten.** „Eigene Dateien vorschlagen“ kreuzt Desktop, Dokumente, Bilder usw. an.
+6. **Laufen lassen.** Der Rechner geht dabei nicht in den Ruhezustand. Anhalten geht jederzeit. Das alte Laufwerk ist bis zum nächsten Anstecken schreibgeschützt.
+
+Am Ende liegen im Rettungsordner:
+
+| Ordner | Inhalt |
+|---|---|
+| `1_Vollständig` | Dateien, die Byte für Byte dem Original entsprechen |
+| `2_Repariert` | benutzbare Fassungen; ein Teil ist berechnet oder aus Kopien ergänzt |
+| `3_Beschädigt` | Rohfassungen mit Lücken (Nullen). Bitte aufheben, falls später mehr lesbar wird |
+| `BERICHT.html` | alle Dateien mit Zustand, durchsuchbar |
+
+**Kopiere die wichtigen Dateien danach auf ein zweites Laufwerk.**
+
+## Mehr herausholen
+
+- **Kaputte Stellen weiter versuchen:** Bei SSDs, die lange ohne Strom lagen, kommen manche Stellen erst nach mehreren Versuchen zurück.
+- **Mit einer alten Sicherung vergleichen:** Findet Kopien derselben Dateien auch unter anderem Namen und füllt damit Lücken.
+- **Dateien einzeln reparieren:** auf der Startseite. Das Original bleibt unverändert, die reparierte Fassung liegt daneben.
+
+## Was „repariert“ bedeutet
+
+Verlorenes kann niemand zurückholen. Das Programm rettet alles Lesbare hinter einer Lücke und schätzt den Rest so, dass die Datei wieder benutzbar ist. Der Bericht nennt den geschätzten Anteil. Für Verträge und Bescheinigungen im Zweifel eine neue Ausfertigung besorgen.
+
+| Dateiart | Was passiert |
+|---|---|
+| JPEG | Bildteile hinter der Lücke werden an die richtige Stelle gesetzt, Helligkeit angeglichen, der Rest überblendet. Heile Bildteile bleiben unverändert. Fehlt der Dateikopf, hilft oft der Kopf eines ähnlichen Fotos aus demselben Ordner. |
+| PNG | Bildzeilen werden so weit wie möglich berechnet. Hinter der Lücke können Farben abweichen. |
+| Photoshop | Ebenen, Masken und Gesamtbild werden zeilenweise aus Nachbarzeilen und den anderen Farbkanälen ergänzt. |
+| PDF | Neuer Aufbau; Texte und Bilder vor und nach der Lücke bleiben. Beschädigte Schriften ersetzt eine Standardschrift. |
+| Word, Excel, OpenDocument | Text bis zur Lücke; was dahinter lesbar ist, wird angehängt. Fehlendes ist mit […] gekennzeichnet. |
+| ZIP | Alle unversehrten Dateien daraus; beschädigte werden einzeln repariert. |
+| 7z, RAR | Alle Dateien, deren Prüfsumme stimmt, werden als ZIP abgelegt (braucht das Programm 7z). |
+| WAV | Aussetzer werden klanglich überbrückt. |
+| MP4, M4A | Zerstörter Dateianfang wird ersetzt, kaputte Tonstücke werden zu Stille. |
+| Text, Quellcode | Fehlende Stellen sind gekennzeichnet. |
+
+## Befehlszeile
+
+QUELLE ist ein Laufwerk, eine Abbilddatei oder ein vorhandener Rettungsordner.
+
+```sh
+rettungsanker laufwerke
+rettungsanker diagnose /dev/sdc --ziel /run/media/ich/Platte
+rettungsanker dateien  "…/Rettung …" "Users/ich"
+rettungsanker retten   "…/Rettung …" --pfad "Users/*/Documents" --pfad "**/*.jpg"
+rettungsanker weiter   "…/Rettung …"
+rettungsanker nachlesen "…/Rettung …" --pfad "Users/ich/Documents/brief.docx" --minuten 60
+rettungsanker abbild   /dev/sdc --ziel /run/media/ich/Platte --datei /run/media/ich/Platte/laufwerk.img
+rettungsanker suchen   /dev/sdc --ziel /run/media/ich/Platte --typ jpg,png,pdf
+rettungsanker geloescht "…/Rettung …" --pfad "*.docx"
+rettungsanker nachbereiten "…/Rettung …" --kopien /run/media/ich/AlteSicherung
+rettungsanker reparieren foto.jpg brief.docx --nach repariert
+rettungsanker pruefen *.png *.zip
+```
+
+`Strg+C` hält an und sichert den Stand. `**` steht für beliebig viele Ordner.
+
+## Grenzen
+
+- **Elektronisch oder mechanisch tote Laufwerke** kann kein Programm lesen.
+- **Verschlüsselte Partitionen** (BitLocker, LUKS) werden erkannt, aber nicht entsperrt.
+- **Noch nicht unterstützt:** Btrfs, XFS, APFS, HFS+, RAID, Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. Progressive JPEGs werden nur einfach repariert.
+- **Die Suche ohne Verzeichnis** findet nur zusammenhängend gespeicherte Dateien, ohne Namen und Ordner.
+- **Gelöschte Dateien auf SSDs** sind meist schon nach Minuten endgültig weg (TRIM).
+
+## Wenn etwas nicht klappt
+
+| Meldung | Lösung |
+|---|---|
+| Laufwerk fehlt in der Liste | Kabel, Anschluss oder USB-Adapter wechseln, eine Minute warten |
+| „Quelle und Ziel stecken im selben USB-Dock“ | Eines von beiden an einen anderen Anschluss stecken |
+| „Das Laufwerk antwortet nicht mehr“ | Abstecken, abkühlen lassen, wieder anstecken, „Rettung fortsetzen“ |
+| „Zur Sicherheit angehalten: Auf dem Ziellaufwerk …“ | Das Ziel wird selbst krank. Rettungsordner auf ein anderes Laufwerk kopieren und dort fortsetzen |
+
+Was genau passiert ist, steht im Rettungsordner in `protokoll.log`.

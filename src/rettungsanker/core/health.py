@@ -1,0 +1,140 @@
+"""Zustand eines Laufwerks beurteilen: SMART-Werte, Leseprobe und Empfehlung."""
+from __future__ import annotations
+
+import random
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from ..errors import SourceGone
+from .reader import Reader
+from .source import BLOCK
+
+GOOD, WARN, BAD, UNKNOWN = "gut", "auffällig", "schlecht", "unbekannt"
+WATCHED = {5: "ersetzte Sektoren", 187: "nicht korrigierbare Lesefehler", 196: "Ersetzungsvorgänge", 197: "schwebende (unlesbare) Sektoren", 198: "nicht korrigierbare Sektoren", 199: "Übertragungsfehler (Kabel)"}
+WEAR = {169, 177, 202, 231, 233}
+
+
+@dataclass(slots=True)
+class Health:
+    level: str = UNKNOWN
+    notes: list[str] = field(default_factory=list)
+    hours: int | None = None
+    counters: dict[str, int] = field(default_factory=dict)
+
+    def worse_than(self, before: Health) -> list[str]:
+        """Welche Fehlerzähler sind seit der letzten Messung gestiegen? (Überwachung des Ziels)"""
+        return [f"{k}: {before.counters[k]} → {v}" for k, v in self.counters.items() if k in before.counters and v > before.counters[k] and "Kabel" not in k]
+
+
+def judge(smart: dict) -> Health:
+    """Ausgabe von smartctl -j bewerten."""
+    h = Health(hours=(smart.get("power_on_time") or {}).get("hours"))
+    level = lambda new: setattr(h, "level", new if [GOOD, WARN, BAD].index(new) > ([GOOD, WARN, BAD].index(h.level) if h.level != UNKNOWN else -1) else h.level)
+    status = (smart.get("smart_status") or {}).get("passed")
+    if status is False:
+        level(BAD)
+        h.notes.append("Das Laufwerk meldet selbst, dass es bald ausfällt.")
+    table = (smart.get("ata_smart_attributes") or {}).get("table") or []
+    for a in table:
+        value = int((a.get("raw") or {}).get("value") or 0)
+        if a["id"] in (5, 187, 196, 197, 198, 199):
+            value &= 0xFFFFFFFF
+            h.counters[WATCHED[a["id"]]] = value
+            if value and a["id"] == 199:
+                h.notes.append(f"{value} Übertragungsfehler – oft liegt das am Kabel oder Adapter.")
+            elif value and a["id"] != 196:
+                level(BAD if value > (200 if a["id"] == 5 else 50) else WARN)
+                h.notes.append(f"{value} {WATCHED[a['id']]}")
+        if a["id"] in WEAR and 0 < int(a.get("value") or 100) <= 10:
+            level(WARN)
+            h.notes.append(f"Die Speicherzellen sind stark abgenutzt (Restwert {a['value']} %).")
+    n = smart.get("nvme_smart_health_information_log") or {}
+    if n:
+        h.counters["Medienfehler"] = int(n.get("media_errors") or 0)
+        if n.get("critical_warning"):
+            level(BAD)
+            h.notes.append("Das Laufwerk meldet eine kritische Warnung.")
+        if h.counters["Medienfehler"]:
+            level(BAD if h.counters["Medienfehler"] > 50 else WARN)
+            h.notes.append(f"{h.counters['Medienfehler']} nicht korrigierbare Lesefehler")
+        if int(n.get("percentage_used") or 0) >= 90:
+            level(WARN)
+            h.notes.append(f"Die Speicherzellen sind zu {n['percentage_used']} % verbraucht.")
+    if h.level == UNKNOWN and (status or table or n):
+        h.level = GOOD
+        h.notes.append("keine Auffälligkeiten in den Eigenangaben des Laufwerks")
+    if not h.notes:
+        h.notes.append("Das Laufwerk liefert keine Zustandsdaten (bei manchen USB-Adaptern normal).")
+    return h
+
+
+@dataclass(slots=True)
+class Probe:
+    """Ergebnis der Leseprobe"""
+    tried: int = 0
+    failed: int = 0
+    seconds_ok: float = 0.0                               # mittlere Zeit für ein lesbares Stück
+    seconds_bad: float = 0.0
+    gone: bool = False
+
+    @property
+    def share(self) -> float:
+        return self.failed / self.tried if self.tried else 0.0
+
+
+def probe(reader: Reader, seconds: float = 40, samples: int = 160, areas: list[tuple[int, int]] | None = None, seed: int = 1,
+          on_step: Callable[[Probe], None] = lambda p: None) -> Probe:
+    """Zufällige Stücke lesen. Was gelesen ist, bleibt gespeichert und wird später nicht noch einmal gelesen."""
+    rng, p, end = random.Random(seed), Probe(), time.monotonic() + seconds
+    areas = [(a, n) for a, n in (areas or [(0, reader.size)]) if n >= BLOCK]
+    total = sum(n for _, n in areas)
+    good_time = bad_time = 0.0
+    while p.tried < samples and time.monotonic() < end and total:
+        x = rng.randrange(total)
+        for a, n in areas:
+            if x < n:
+                break
+            x -= n
+        block, before = (a + x) // BLOCK, time.monotonic()
+        try:
+            ok = reader.attempt(block, 1)
+        except SourceGone:
+            p.gone = True
+            break
+        spent = time.monotonic() - before
+        p.tried += 1
+        if ok:
+            good_time += spent
+        else:
+            p.failed += 1
+            bad_time += spent
+        p.seconds_ok, p.seconds_bad = good_time / max(1, p.tried - p.failed), bad_time / max(1, p.failed)
+        on_step(p)
+    return p
+
+
+@dataclass(slots=True)
+class Advice:
+    mode: str                                             # "dateien", "abbild" oder "gesund"
+    title: str
+    text: str
+    laboratory: bool = False
+
+
+def advise(health: Health, p: Probe, ssd: bool) -> Advice:
+    """Vorgehen empfehlen. Grundgedanke: Je kränker das Laufwerk, desto gezielter und kürzer lesen."""
+    lab = "Sind die Daten unersetzlich, ist ein Datenrettungslabor der sicherste Weg – dann jetzt nichts mehr selbst lesen."
+    if p.gone:
+        return Advice("dateien", "Das Laufwerk trennt sich immer wieder", "Bitte Kabel, Netzteil und Anschluss wechseln. Danach die wichtigsten Dateien zuerst retten. " + lab, True)
+    if p.share >= 0.25:
+        return Advice("dateien", "Schwer beschädigt", f"Etwa {round(100 * p.share)} % der Proben waren unlesbar. Rette nur die wichtigsten Dateien. " + lab, True)
+    if p.share >= 0.01:
+        cause = "Das ist typisch für SSDs, die lange ohne Strom lagen: Die gespeicherte Ladung ist verblasst." if ssd else "Die Schäden sind über die Platte verteilt."
+        return Advice("dateien", "Verstreute Schäden", f"Etwa {round(100 * p.share)} % der Proben waren unlesbar. {cause} Am meisten bringt es, gezielt die wichtigen Dateien zu retten, die kleinsten zuerst.", p.share >= 0.05)
+    if p.failed or health.level == BAD:
+        text = "Einzelne Stellen sind unlesbar." if p.failed else "Das Laufwerk meldet Fehler, die Leseprobe war aber sauber."
+        return Advice("abbild", "Angeschlagen", f"{text} Sichere möglichst das ganze Laufwerk als Abbild, solange es noch läuft.", not ssd and health.level == BAD)
+    if health.level == WARN:
+        return Advice("abbild", "Erste Anzeichen von Verschleiß", "Noch lässt sich alles lesen. Ein vollständiges Abbild ist jetzt der beste Schutz.")
+    return Advice("gesund", "Das Laufwerk lässt sich gut lesen", "Kein Hinweis auf einen Defekt. Gelöschte Dateien suchst du am besten in einem Abbild oder direkt mit der Dateiauswahl.")

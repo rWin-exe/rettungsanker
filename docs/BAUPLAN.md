@@ -1,0 +1,53 @@
+# Bauplan und Stand
+
+Stand: 23.12.2026, Version 1.0.0. Alle geplanten Teile sind fertig und getestet.
+
+## Aufbau
+
+| Teil | Aufgabe |
+|---|---|
+| `helper.py` | läuft als einziges mit Administratorrechten: öffnet Laufwerke nur lesend und reicht den Zugriff weiter |
+| `core/source, reader, blockmap, store` | lesen, jedes 4-KB-Stück merken, Lesegröße an die Fehlerquote anpassen, Ausfälle überstehen |
+| `core/recovery` | ein Vorhaben von Anfang bis Ende; hier stehen alle Sicherheitsregeln |
+| `core/rescue, imager, finish, merge, report` | Dateien retten, Abbild, Kopien und Reparatur, Bericht |
+| `core/devices, health, privileges` | Laufwerke, Zielprüfung, SMART, Empfehlung, Rechte |
+| `fs/` | Partitionen, NTFS, FAT, exFAT, ext2/3/4 |
+| `carve/` | Dateien ohne Verzeichnis finden |
+| `repair/` | Reparatur je Dateiart, Prüfung (`verify`) |
+| `native/rettung.c` | Rechenkern: Deflate mit Lücken, JPEG, PNG-Bildmodell, PackBits, Mustersuche |
+| `gui/`, `cli.py` | Oberfläche und Befehlszeile, beide nur auf `Recovery` aufgesetzt |
+
+## Woran es erprobt ist
+
+- Automatische Tests für jeden Teil, die Dateisysteme mit Abbildern echter Werkzeuge (mkntfs, mkfs, mke2fs) und künstlichen Schäden.
+- Gespeicherte Verzeichnisdaten einer echten, kranken SSD: 13.434 Einträge genau wie in der ersten Rettung, 79 zusätzliche.
+- Dieselbe SSD direkt, rein lesend: Partitionen über die GPT-Sicherungskopie gefunden, 11 von 12 Stichproben identisch, die zwölfte traf auf eine unlesbare Stelle.
+- Generalprobe mit allen 279 beschädigten Dateien der ersten Rettung: gut 5 Minuten, kein Absturz. 46 Dateien aus Kopien ergänzt,
+  alle identisch mit dem von Hand geprüften Ergebnis; 124 weitere repariert.
+- **Noch nicht am echten Gerät erprobt:** das Hilfsprogramm über pkexec, die SMART-Abfrage, ein vollständiges Laufwerksabbild.
+
+## Regeln, die nicht aufgeweicht werden dürfen
+
+- Quelle nie schreibend öffnen. Ziel nie überschreiben. Ein Geräteausfall zählt nie als kaputtes Stück.
+- Lücken nur aus Kopien füllen, wenn **die ganze Datei** sonst identisch ist oder danach eine eingebaute Prüfsumme stimmt.
+  Passende Nachbarstellen allein genügen nicht: So wurden früher 3 Energielabels und 1 DLL falsch gefüllt.
+- Quellen, die selbst Lücken haben, liefern Nullen – nie als Inhalt werten.
+- Repariertes immer als geschätzt kennzeichnen und getrennt von Originalen ablegen. Text nie erfinden.
+- Dateien, die der Anwender geändert hat, nie löschen.
+- Fehlt der Kopf eines Fotos, darf das eingebettete Vorschaubild nie als Ergebnis gelten (ist passiert und behoben).
+- Kennzahlen wie „0 % geschätzt“ genügen nicht als Beleg: Ergebnisse auch ansehen.
+- Wiederholtes Lesen lohnt nur gezielt: Ausbeute 9 %, dann 4 %, danach fast null; wichtige Stücke kamen erst in Runde 7.
+
+## Erkenntnisse aus dem Rechenkern
+
+- Nach einer Lücke im Deflate-Strom kann eine falsche Codetabelle scheinbar gültigen Inhalt liefern. Dagegen hilft der Vergleich mit einer
+  Gegenprobe (künstliche Lücke kurz vorher): Zeichenhäufigkeit und Zeichenpaare müssen passen.
+- PNG: Alle Kopien einer verlorenen Stelle haben denselben Wert. Die Grundhäufigkeit eines Werts darf dabei nur einmal zählen, sonst gewinnt immer die Null.
+  Belege nur aus gesicherter Umgebung und aus mehreren Zeilen werten.
+- Ein Löser, der verlorenen Text aus Nachbarzeichen errät, lag zu oft falsch und wurde verworfen.
+
+## Ideen für später
+
+- Btrfs, XFS, HFS+/APFS; BitLocker und LUKS mit Schlüssel öffnen
+- progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
+- Bedienung in weiteren Sprachen, fertige Pakete

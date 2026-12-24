@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rettungsanker"
+description = "Dateien von defekten Laufwerken retten und beschädigte Dateien reparieren"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT-0"
+license-files = ["LICENSE"]
+dynamic = ["version"]
+dependencies = ["numpy>=1.26", "Pillow>=10"]
+
+[project.optional-dependencies]
+oberflaeche = ["PyGObject>=3.42"]
+
+[project.urls]
+Quelltext = "https://github.com/rWin-exe/rettungsanker"
+
+[project.scripts]
+rettungsanker = "rettungsanker.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"rettungsanker.native" = ["rettung.c"]
+
+[tool.setuptools.dynamic]
+version = {attr = "rettungsanker.__version__"}
+
+[tool.ruff]
+line-length = 210
+target-version = "py311"

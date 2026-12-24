@@ -1,0 +1,213 @@
+"""FAT12, FAT16 und FAT32 mit langen Dateinamen; nutzt bei Schäden die zweite FAT und den Ersatz-Startsektor."""
+from __future__ import annotations
+
+import datetime as dt
+import struct
+from collections.abc import Iterator
+
+from ..core.reader import Reader
+from ..errors import RettungError, Unreadable
+from .base import Extent, FileSystem, Layout, Listing, Node, Tick
+
+LFN_PARTS = ((1, 11), (14, 26), (28, 32))
+ILLEGAL = set('"*/:<>?\\|')
+
+
+def dos_time(date: int, time: int) -> float | None:
+    try:
+        return dt.datetime(1980 + (date >> 9), date >> 5 & 15, date & 31, time >> 11, time >> 5 & 63, min(59, (time & 31) * 2)).timestamp()
+    except (ValueError, OverflowError):
+        return None
+
+
+def runs(chain: list[int]) -> list[tuple[int, int]]:
+    """Clusterkette zu zusammenhängenden Bereichen (Anfang, Anzahl) zusammenfassen."""
+    out: list[tuple[int, int]] = []
+    for c in chain:
+        if out and c == out[-1][0] + out[-1][1]:
+            out[-1] = (out[-1][0], out[-1][1] + 1)
+        else:
+            out.append((c, 1))
+    return out
+
+
+class Fat(FileSystem):
+    kind = "FAT"
+    can_undelete = True
+
+    @staticmethod
+    def _boot(reader: Reader, start: int, size: int) -> bytes | None:
+        from . import try_meta
+        for at in (start, start + 6 * 512):
+            b = try_meta(reader, at, 512)
+            if not b or b[510:512] != b"\x55\xaa" or b[3:11] in (b"NTFS    ", b"EXFAT   "):
+                continue
+            sector, per, reserved, fats = struct.unpack_from("<HBHB", b, 11)
+            if sector in (512, 1024, 2048, 4096) and per and not per & (per - 1) and reserved and fats in (1, 2) and (b[21] >= 0xF0):
+                return b
+        return None
+
+    @classmethod
+    def detect(cls, reader: Reader, start: int, size: int) -> bool:
+        return cls._boot(reader, start, size) is not None
+
+    def __init__(self, reader: Reader, start: int, size: int):
+        super().__init__(reader, start, size)
+        b = self._boot(reader, start, size)
+        if b is None:
+            raise RettungError("Der FAT-Startsektor ist unlesbar.")
+        self.sector, per, reserved, self.fats, self.root_entries, small, _, fat16 = struct.unpack_from("<HBHBHHBH", b, 11)
+        total, self.fat_sectors = small or struct.unpack_from("<I", b, 32)[0], fat16 or struct.unpack_from("<I", b, 36)[0]
+        self.cluster, self.fat_at = self.sector * per, reserved * self.sector
+        self.root_at = self.fat_at + self.fats * self.fat_sectors * self.sector
+        self.data_at = self.root_at + -(-self.root_entries * 32 // self.sector) * self.sector
+        self.clusters = max(0, (total * self.sector - self.data_at) // self.cluster)
+        self.bits = 12 if self.clusters < 4085 else 16 if self.clusters < 65525 else 32
+        if not fat16:
+            self.bits = 32
+        self.kind, self.volume_size = f"FAT{self.bits}", min(size, total * self.sector)
+        self.root_cluster = struct.unpack_from("<I", b, 44)[0] if self.bits == 32 else 0
+        self.label = b[71 if self.bits == 32 else 43:][:11].decode("cp850", "replace").strip()
+        self._fat: dict[int, bytes | None] = {}
+
+    # -- Zuordnungstabelle
+    def _fat_bytes(self, pos: int, length: int) -> bytes:
+        """Aus der ersten lesbaren FAT-Kopie, in Stücken zu 4 KB zwischengespeichert."""
+        out = b""
+        while length:
+            page, o = divmod(pos, 4096)
+            if page not in self._fat:
+                self._fat[page] = None
+                size = min(4096, self.fat_sectors * self.sector - page * 4096)
+                for i in range(self.fats):
+                    try:
+                        self._fat[page] = self.meta(self.fat_at + i * self.fat_sectors * self.sector + page * 4096, size, "FAT")
+                        break
+                    except Unreadable:
+                        continue
+            data = self._fat[page]
+            if data is None:
+                raise Unreadable("Die Zuordnungstabelle (FAT) ist hier unlesbar")
+            part = data[o:o + length]
+            if not part:
+                raise Unreadable("Clusternummer außerhalb der FAT")
+            out, pos, length = out + part, pos + len(part), length - len(part)
+        return out
+
+    def _next(self, c: int) -> int:
+        if self.bits == 12:
+            v = struct.unpack("<H", self._fat_bytes(c + c // 2, 2))[0]
+            return v >> 4 if c & 1 else v & 0xFFF
+        if self.bits == 16:
+            return struct.unpack("<H", self._fat_bytes(c * 2, 2))[0]
+        return struct.unpack("<I", self._fat_bytes(c * 4, 4))[0] & 0x0FFFFFFF
+
+    def _chain(self, c: int, limit: int) -> list[int]:
+        out, seen, stop = [], set(), {12: 0xFF8, 16: 0xFFF8, 32: 0x0FFFFFF8}[self.bits]
+        while 2 <= c < self.clusters + 2 and c not in seen and len(out) < limit:
+            out.append(c)
+            seen.add(c)
+            if len(out) < limit:
+                c = self._next(c)
+                if c >= stop:
+                    break
+        return out
+
+    def _at(self, c: int) -> int:
+        return self.data_at + (c - 2) * self.cluster
+
+    # -- Ordner
+    def root(self) -> Node:
+        return Node(0, "", True, key=self.root_cluster)
+
+    def _dir_blocks(self, node: Node) -> Iterator[tuple[int, int]]:
+        if node.id == 0 and self.bits != 32:
+            yield self.root_at, self.root_entries * 32
+            return
+        limit = 65536 * 32 // self.cluster + 1
+        for c in self._chain(int(node.key or 0), limit):    # type: ignore[call-overload]
+            yield self._at(c), self.cluster
+
+    def _scan(self, node: Node, deleted: bool) -> Listing:
+        out, damaged, long = [], 0, []
+        try:
+            for at, size in self._dir_blocks(node):
+                try:
+                    raw = self.meta(at, size, "Ordner")
+                except Unreadable:
+                    damaged, long = damaged + 1, []
+                    continue
+                for o in range(0, len(raw), 32):
+                    e = raw[o:o + 32]
+                    if e[0] == 0:
+                        return Listing(out, damaged)
+                    gone = e[0] == 0xE5
+                    if e[11] & 0x3F == 0x0F:
+                        long.append((gone, b"".join(e[a:b] for a, b in LFN_PARTS)))
+                        continue
+                    parts, long = [t for g, t in long if g == gone], []
+                    if gone != deleted or e[11] & 8 or e[:2] in (b". ", b".."):
+                        continue
+                    n = self._entry(e, parts, self.start + at + o, gone)
+                    if n:
+                        out.append(n)
+        except Unreadable:
+            damaged += 1
+        return Listing(out, damaged)
+
+    def _entry(self, e: bytes, parts: list[bytes], ident: int, gone: bool) -> Node | None:
+        if parts:
+            name = b"".join(reversed(parts)).decode("utf-16le", "replace").split("\0")[0]
+        else:
+            base = (b"_" if gone else b"\xe5" if e[0] == 5 else e[:1]) + e[1:8]
+            stem, ext = base.decode("cp850").rstrip(), e[8:11].decode("cp850").rstrip()
+            stem, ext = (stem.lower() if e[12] & 8 else stem), (ext.lower() if e[12] & 16 else ext)
+            name = f"{stem}.{ext}" if ext else stem
+        if not name or any(c in ILLEGAL or ord(c) < 32 for c in name):
+            return None
+        high, time, date, low, size = struct.unpack_from("<HHHHI", e, 20)
+        first = low | (high << 16 if self.bits == 32 else 0)
+        return Node(ident, name, bool(e[11] & 16), 0 if e[11] & 16 else size, dos_time(date, time), gone, key=first)
+
+    def listdir(self, node: Node) -> Listing:
+        r = self._scan(node, False)
+        r.nodes.sort(key=lambda n: (not n.is_dir, n.name.casefold()))
+        return r
+
+    # -- Inhalt
+    def layout(self, node: Node) -> Layout:
+        first, need = int(node.key or 0), -(-node.size // self.cluster)    # type: ignore[call-overload]
+        if not need:
+            return Layout(0, inline=b"")
+        if node.deleted:                                   # die Kette ist gelöscht: Datei als zusammenhängend annehmen
+            chain, note = [c for c in range(first, first + need) if 2 <= c < self.clusters + 2], "Lage nach dem Löschen geschätzt"
+        else:
+            chain, note = self._chain(first, need), ""
+        if len(chain) < need:
+            raise Unreadable("Die Clusterkette der Datei ist unvollständig")
+        out, pos = Layout(node.size, note=note), 0
+        for a, n in runs(chain):
+            size = min(n * self.cluster, node.size - pos)
+            out.extents.append(Extent(pos, self.start + self._at(a), size))
+            pos += size
+        return out
+
+    def used(self) -> list[tuple[int, int]] | None:
+        try:
+            busy = [c for c in range(2, self.clusters + 2) if self._next(c)]
+        except Unreadable:
+            return None
+        return [(self.start, self.data_at)] + [(self.start + self._at(a), n * self.cluster) for a, n in runs(busy)]
+
+    def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
+        stack, seen = [("", self.root())], set()
+        while stack:
+            path, node = stack.pop()
+            tick()
+            if node.key in seen and node.id:
+                continue
+            seen.add(node.key)
+            for n in self._scan(node, True).nodes:
+                if not n.is_dir:
+                    yield path, n
+            stack += [(f"{path}/{n.name}".lstrip("/"), n) for n in self._scan(node, False).nodes if n.is_dir]
