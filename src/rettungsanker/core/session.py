@@ -84,6 +84,7 @@ class Session:
         elif self.get("ordner") != str(folder):
             self._relocate()
         self.set("ordner", str(folder))
+        self._ready: set[Path] = set()                     # schon angelegte und geprüfte Ergebnisordner
         self.strict = self._target_is_strict()
         shutil.rmtree(folder / WORK, ignore_errors=True)
 
@@ -138,9 +139,11 @@ class Session:
 
     def _place(self, base: Path, parts: list[str], path: str) -> Path:
         folder = base.joinpath(*parts[:-1])
-        folder.mkdir(parents=True, exist_ok=True)
-        if not folder.resolve().is_relative_to(self.folder.resolve()):
-            raise SafetyError("Der Zielpfad verlässt den Rettungsordner.")
+        if folder not in self._ready or not folder.is_dir():
+            folder.mkdir(parents=True, exist_ok=True)
+            if not folder.resolve().is_relative_to(self.folder.resolve()):
+                raise SafetyError("Der Zielpfad verlässt den Rettungsordner.")
+            self._ready.add(folder)
         stem, ext = os.path.splitext(parts[-1])
         for k in range(1, 1000):
             target = folder / (parts[-1] if k == 1 else f"{stem} ({k}){ext}")

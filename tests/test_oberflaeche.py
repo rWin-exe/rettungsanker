@@ -3,6 +3,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import hilfe
 from test_reparatur import desktop, encode
@@ -97,8 +98,15 @@ class Oberflaeche(unittest.TestCase):
         self.assertEqual(self.messages, [])
 
     def test_laufwerk_sichern(self):
+        from rettungsanker.core import devices
         m = self.main
         self.practice()
+        before = self.title
+        with mock.patch.object(devices, "check_target", return_value=devices.TargetCheck(1000)):
+            m._image()
+            self.until(lambda: self.messages)
+        self.assertIn("fehlt Platz", self.messages.pop()[1])
+        self.until(lambda: self.title == before)                     # zurück zur Auswahl des Vorgehens
         source = m.recovery.source
         source.delay = 0.02
         m._image()

@@ -21,18 +21,25 @@ Stand: 24.12.2026, Version 1.1.0. Alle geplanten Teile sind fertig und getestet.
 ## Woran es erprobt ist
 
 - Automatische Tests für jeden Teil, die Dateisysteme mit Abbildern echter Werkzeuge (mkntfs, mkfs, mke2fs) und künstlichen Schäden.
+  GitHub führt sie bei jeder Änderung unter Linux (Python 3.11 und 3.14) und FreeBSD aus.
+- Echte Blockgeräte mit Lesefehlern, die der Kernel meldet (`tests/test_geraet.py`): Loop-Gerät unter Linux, md unter FreeBSD 15.2. Geprüft sind
+  der ganze Ablauf, das Hilfsprogramm, der Schreibschutz und die Ablehnung eingehängter Laufwerke.
+- Zufallstests mit einigen Tausend verfälschten Dateien und Dateisystemen; der Rechenkern dabei unter AddressSanitizer.
 - Gespeicherte Verzeichnisdaten einer echten, kranken SSD: 13.434 Einträge genau wie in der ersten Rettung, 79 zusätzliche.
 - Dieselbe SSD direkt, rein lesend: Partitionen über die GPT-Sicherungskopie gefunden, 11 von 12 Stichproben identisch, die zwölfte traf auf eine unlesbare Stelle.
 - Generalprobe mit allen 279 beschädigten Dateien der ersten Rettung: gut 5 Minuten, kein Absturz. 46 Dateien aus Kopien ergänzt,
   alle identisch mit dem von Hand geprüften Ergebnis; 124 weitere repariert.
-- **Noch nicht am echten Gerät erprobt:** das Hilfsprogramm über pkexec, die SMART-Abfrage, ein vollständiges Laufwerksabbild.
+- **Noch nicht an einem echten kranken Laufwerk erprobt:** das Passwortfenster (pkexec), die SMART-Abfrage hinter USB-Adaptern, ein vollständiges Laufwerksabbild.
 
 ## Regeln, die nicht aufgeweicht werden dürfen
 
 - Quelle nie schreibend öffnen. Ziel nie überschreiben. Ein Geräteausfall zählt nie als kaputtes Stück.
+- Als vollständig gilt nur, was ganz gelesen wurde. Was hinter dem Ende der Quelle läge, ist eine Lücke.
+- Vor dem Fortsetzen prüfen, ob es wirklich dasselbe Laufwerk ist (am Inhalt, nicht am Namen) und ob es niemand eingehängt hat.
+- Eine einzelne Datei darf die Rettung nie abbrechen. Ein volles Ziel hält sie an, solange noch Platz für den Stand ist.
 - Lücken nur aus Kopien füllen, wenn **die ganze Datei** sonst identisch ist oder danach eine eingebaute Prüfsumme stimmt.
   Passende Nachbarstellen allein genügen nicht: So wurden früher 3 Energielabels und 1 DLL falsch gefüllt.
-- Quellen, die selbst Lücken haben, liefern Nullen – nie als Inhalt werten.
+- Quellen, die selbst Lücken haben, liefern Nullen – nie als Inhalt werten, auch nicht bei fremden Kopien ohne Lückenverzeichnis.
 - Repariertes immer als geschätzt kennzeichnen und getrennt von Originalen ablegen. Text nie erfinden.
 - Dateien, die der Anwender geändert hat, nie löschen.
 - Fehlt der Kopf eines Fotos, darf das eingebettete Vorschaubild nie als Ergebnis gelten (ist passiert und behoben).
@@ -51,4 +58,6 @@ Stand: 24.12.2026, Version 1.1.0. Alle geplanten Teile sind fertig und getestet.
 
 - Btrfs, XFS, HFS+/APFS; BitLocker und LUKS mit Schlüssel öffnen
 - progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
-- Bedienung in weiteren Sprachen, fertige Pakete
+- Bedienung in weiteren Sprachen
+- fertige Pakete: [Installwerk](https://github.com/rWin-exe/installwerk) baut `.deb` und `.rpm` aus einer kleinen Projektdatei. Erprobt ist das `.deb` unter
+  Ubuntu 24.04. Für Arch und FreeBSD bleibt `install.sh`, denn dorthin baut Installwerk nicht

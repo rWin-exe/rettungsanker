@@ -190,6 +190,48 @@ class Ziel(Haertefall):
             s.read(7)
         s.close()
 
+    def test_sichern_scheitert(self):
+        """Meldet das Ziel beim Sichern einen Fehler, darf keine der betroffenen Dateien als vollständig gelten."""
+        (self.tmp / "x.img").write_bytes(fixture("ntfs"))
+        real, left = os.fdatasync, [100]
+
+        def failing(fd):
+            left[0] -= 1
+            if left[0] == 0:
+                raise OSError(5, "Input/output error")
+            real(fd)
+        with mock.patch.object(os, "fdatasync", failing), Recovery.start(str(self.tmp / "x.img"), self.tmp) as r:
+            with self.assertRaisesRegex(TargetError, "Ziellaufwerk"):
+                r.rescue_files([("", r.open_volume(r.volumes()[0]).root())], Policy(retries=0))
+            folder = r.session.folder
+        with Session(folder) as s:
+            known = {o for (o,) in s.db.execute("SELECT ausgabe FROM dateien WHERE zustand = 'vollständig'")}
+            self.assertEqual({str(p) for p in (folder / "1_Vollständig").rglob("*") if p.is_file()}, known)
+        with Recovery.resume(folder) as r:
+            r.rescue_files([], Policy(retries=0))
+            rows = dict(r.session.db.execute("SELECT pfad, ausgabe FROM dateien WHERE zustand = 'vollständig'"))
+        self.assertEqual({p: Path(o).read_bytes() for p, o in rows.items() if p in inhalt()}, inhalt())
+        self.assertEqual(list(folder.rglob("*(2)*")), [])
+
+    def test_dateien_liegen_vor_dem_stand_auf_dem_ziel(self):
+        """Nach einem Stromausfall darf der Stand nichts versprechen, was nicht schon auf dem Laufwerk war."""
+        synced, promised, real = set(), [], os.fdatasync
+
+        def note(fd):
+            synced.add(os.fstat(fd).st_ino)
+            real(fd)
+        (self.tmp / "x.img").write_bytes(fixture("ext4"))
+        with mock.patch.object(os, "fdatasync", note), Recovery.start(str(self.tmp / "x.img"), self.tmp) as r:
+            r.reader.CHECKPOINT = 0                                  # so oft wie möglich speichern
+            save = r.reader.map.save
+
+            def check(db):
+                promised.extend(o for (o,) in db.execute("SELECT ausgabe FROM dateien WHERE ausgabe IS NOT NULL") if os.stat(o).st_ino not in synced)
+                save(db)
+            with mock.patch.object(r.reader.map, "save", check):
+                r.rescue_files([("", r.open_volume(r.volumes()[0]).root())], Policy(retries=0))
+        self.assertEqual(promised, [])
+
     def test_volles_ziel_haelt_rechtzeitig_an(self):
         full = mock.Mock(f_bavail=10, f_frsize=4096)
         with mock.patch.object(os, "statvfs", return_value=full), self.assertRaisesRegex(TargetError, "Das Ziel ist voll"):
@@ -246,7 +288,7 @@ class Ziel(Haertefall):
         real = open
 
         def small(path, *a, **k):
-            if DAMAGED in str(path) and "gross" in str(path):
+            if "gross.bin" in str(path):
                 raise OSError(27, "File too large")
             return real(path, *a, **k)
         with mock.patch("rettungsanker.core.rescue.open", small, create=True):
@@ -254,7 +296,7 @@ class Ziel(Haertefall):
         rows = {p: (z, h) for p, z, h in s.db.execute("SELECT pfad, zustand, hinweis FROM dateien")}
         self.assertIn("FAT32", rows["gross.bin"][1])
         self.assertEqual(rows["klein.bin"][0], "vollständig")
-        self.assertEqual(list((s.folder / DAMAGED).rglob("*.*")), [], "nichts Halbes bleibt liegen")
+        self.assertEqual([p.name for p in s.folder.rglob("*.bin")], ["klein.bin"], "nichts Halbes bleibt liegen")
 
 
 class Laufwerke(Haertefall):

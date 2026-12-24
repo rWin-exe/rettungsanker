@@ -68,7 +68,7 @@ class Main(Gtk.Box):
         self.recovery: Recovery | None = None
         self.busy = False                                      # läuft gerade ein Vorgang, den man anhalten sollte?
         self.origin, self.drive, self.practice = "", None, False
-        self.volumes: list = []
+        self.volumes, self.result = [], None                   # Partitionen und Diagnose des geöffneten Laufwerks
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
         self.pack_start(self.stack, True, True, 0)
         self._watch = 0
@@ -529,11 +529,11 @@ class Main(Gtk.Box):
                       lambda text: (self._image_done(None), text and self.tell("Das Abbild wurde nicht gespeichert", text, Gtk.MessageType.WARNING)))
 
     def _search(self) -> None:
-        r = self.recovery
+        r, job = self.recovery, self.recovery.job              # wurde eine Suche unterbrochen, gelten ihre Angaben weiter
         self._progress_page("Dateien werden gesucht")
         step = lambda i, n: GLib.idle_add(lambda: (self.phase.set_text(f"{report.size(i)} von {report.size(n)} durchsucht"), self.bar.set_fraction(i / max(1, n)))[0] and False)
         show = lambda p: GLib.idle_add(self._progress, p.phase, p.round, p.files, p.complete, p.partial, p.lost, p.bytes_done, p.bytes_total, p.recovered, p.remaining, p.current)
-        self._job(lambda: (r.search_files(on_step=step, on_progress=show), self._finish_work(r))[1])
+        self._job(lambda: (r.search_files(kinds=set(job.get("arten") or ()) or None, everywhere=bool(job.get("ueberall")), on_step=step, on_progress=show), self._finish_work(r))[1])
 
     def _finish_work(self, r: Recovery) -> Path:
         step = lambda what, i, n: GLib.idle_add(lambda: (self.phase.set_text(f"{what} ({i} von {n})"), self.bar.set_fraction(i / max(1, n)), self.current.set_text("Bilder, Dokumente und Ton werden so weit wie möglich wiederhergestellt."))[0] and False)
@@ -554,6 +554,9 @@ class Main(Gtk.Box):
         r.clear_stop()
         if r.job.get("art") == "abbild":                       # dort gibt es noch keine Dateien, die ein Bericht nennen könnte
             self._image_halted()
+            return
+        if not r.job and self.result and not report.lines(r.session):   # gar nicht erst losgegangen, z. B. weil Platz fehlt
+            self.diagnosis_page(self.volumes, self.result)
             return
         self.worker.submit(lambda: report.write(r.session), lambda _: self.result_page(stopped=True), self._failed)
 

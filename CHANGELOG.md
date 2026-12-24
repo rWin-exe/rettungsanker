@@ -28,8 +28,9 @@ Eine Durchsicht des ganzen Programms: Alle gefundenen Fehler sind nachgestellt, 
 - Zu lange Pfade, zu große Dateien für FAT32 und verfälschte NTFS-Komprimierung betreffen nur noch die einzelne Datei.
 - `weiter` setzt auch eine angehaltene Suche oder ein angehaltenes Abbild fort. Bis dahin gefundene Dateien bleiben erhalten.
 
-### Bedienung
+### Bedienung und Tempo
 
+- Viele kleine Dateien sind mehr als doppelt so schnell gerettet, weil das Programm sie gemeinsam auf das Ziel sichert.
 - Abbild und Export zeigen Fortschritt, Tempo und Restzeit. Die Restzeit richtet sich nach dem gemessenen Tempo.
 - Verschwindet das Laufwerk, sagt das Programm, dass es auf die Rückkehr wartet.
 - Hinweise auf knappen Platz und auf FAT32-Ziele kommen vor dem Start.

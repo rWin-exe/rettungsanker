@@ -49,6 +49,7 @@ class Reader:
     def __init__(self, source: Source | None, folder: Path, db: sqlite3.Connection, size: int,
                  tick: Callable[[], None] = lambda: None, on_wait: Callable[[bool], None] = lambda waiting: None):
         self.source, self.db, self.size, self.tick, self.on_wait = source, db, size, tick, on_wait
+        self.before_save: Callable[[], None] = lambda: None   # was vor dem Speichern des Stands sicher auf dem Ziel liegen muss
         db.execute("CREATE TABLE IF NOT EXISTS karte (id INTEGER PRIMARY KEY, daten BLOB)")
         self.map = BlockMap(-(-size // BLOCK))
         self.map.load(db)
@@ -194,6 +195,7 @@ class Reader:
             self.checkpoint()
 
     def checkpoint(self) -> None:
+        self.before_save()
         self.store.checkpoint()
         self.map.save(self.db)
         self.db.commit()
