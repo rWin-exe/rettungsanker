@@ -7,7 +7,6 @@ Programmbibliotheken unterscheidet sich gerade der Teil in der Lücke.
 """
 from __future__ import annotations
 
-import os
 import zlib
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -17,8 +16,9 @@ from pathlib import Path
 from .. import native
 from . import gaps as gp
 from .gaps import Gap
+from .store import sync
 
-STEP = 4096
+STEP, SECTOR = 4096, 512
 
 
 @dataclass(slots=True)
@@ -26,6 +26,7 @@ class Item:
     path: Path
     size: int
     gaps: list[Gap]
+    foreign: bool = False                                 # ohne Lückenverzeichnis: Nullen können dort eine unbemerkte Lücke sein
 
 
 def informative(block: bytes) -> bool:
@@ -33,8 +34,8 @@ def informative(block: bytes) -> bool:
     return len(zlib.compress(block, 1)) > max(40, len(block) * 0.15)
 
 
-def _same(a: Item, b: Item) -> bool:
-    """Stimmen alle gemeinsam lesbaren Stellen überein, und sind genügend davon aussagekräftig?"""
+def evidence(a: Item, b: Item) -> int:
+    """Zahl der aussagekräftigen Stellen, an denen beide übereinstimmen (gezählt wird nur bis 2); -1, wenn sie sich irgendwo unterscheiden"""
     proof = 0
     with open(a.path, "rb") as fa, open(b.path, "rb") as fb:
         for pos in range(0, a.size, STEP):
@@ -42,10 +43,18 @@ def _same(a: Item, b: Item) -> bool:
             if gp.overlaps(a.gaps, pos, pos + len(x)) or gp.overlaps(b.gaps, pos, pos + len(y)):
                 continue
             if x != y:
-                return False
+                return -1
             if proof < 2 and informative(x):
                 proof += 1
-    return proof >= 2 or (proof == 1 and a.path.name.casefold() == b.path.name.casefold())
+    return proof
+
+
+def _same(a: Item, b: Item) -> bool:
+    """Ist b sicher eine Kopie von a? Auch eine alte Sicherung kann unlesbare Dateien enthalten oder andere Rechte verlangen."""
+    try:
+        return evidence(a, b) >= (1 if a.path.name.casefold() == b.path.name.casefold() else 2)
+    except OSError:
+        return False
 
 
 def fill_exact(damaged: list[Item], others: Iterable[Item], tick: Callable[[], None] = lambda: None) -> dict[Path, list[tuple[Path, int]]]:
@@ -62,15 +71,20 @@ def fill_exact(damaged: list[Item], others: Iterable[Item], tick: Callable[[], N
             if o.path == d.path or gp.total(gp.subtract(d.gaps, gp.complement(o.gaps, o.size))) == gp.total(d.gaps) or not _same(d, o):
                 continue
             usable = [(max(a, x), min(b, y)) for a, b in d.gaps for x, y in gp.complement(o.gaps, o.size) if max(a, x) < min(b, y)]
+            filled = []
             with open(d.path, "r+b") as out, open(o.path, "rb") as src:
                 for a, b in usable:
                     src.seek(a)
-                    out.seek(a)
-                    out.write(src.read(b - a))
+                    data = src.read(b - a)
+                    for x, y in gp.complement(gp.find_zero_gaps(data, SECTOR), len(data)) if o.foreign else [(0, len(data))]:
+                        out.seek(a + x)
+                        out.write(data[x:y])
+                        filled.append((a + x, a + y))
                 out.flush()
-                os.fdatasync(out.fileno())
-            d.gaps = gp.subtract(d.gaps, usable)
-            done.setdefault(d.path, []).append((o.path, gp.total(usable)))
+                sync(out.fileno())
+            if filled:
+                d.gaps = gp.subtract(d.gaps, filled)
+                done.setdefault(d.path, []).append((o.path, gp.total(filled)))
     return done
 
 

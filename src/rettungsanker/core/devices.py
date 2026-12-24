@@ -6,13 +6,18 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..errors import RettungError, SafetyError
+from . import freebsd
+from .store import free_space
 
+FREEBSD = sys.platform.startswith("freebsd")
 COLUMNS = "NAME,PATH,TYPE,SIZE,MODEL,VENDOR,SERIAL,TRAN,ROTA,RO,FSTYPE,LABEL,PARTLABEL,MOUNTPOINTS,FSAVAIL"
-SMALL_FILES = {"vfat", "msdos"}                           # Dateisysteme mit höchstens 4 GB je Datei
+SMALL_FILES = {"vfat", "msdos", "msdosfs"}               # Dateisysteme mit höchstens 4 GB je Datei
+WINDOWS = (*SMALL_FILES, "exfat", "ntfs", "fuseblk", "fusefs", "cifs", "smb")   # Dateisysteme, die meist auch Windows liest (Anfang des Namens)
 MEMORY = {"tmpfs", "ramfs", "overlay"}
 
 
@@ -80,11 +85,11 @@ def parse(listing: dict, links: dict[str, str] | None = None) -> list[Drive]:
         drive = Drive(d["path"], int(d["size"]), name or ("Abbild" if d["type"] == "loop" else d["name"]), (d.get("serial") or "").strip(), d.get("tran") or "",
                       not d.get("rota") or bool(re.search(r"(?i)\bssd\b|solid.state|nvme", name)), links.get(d["path"], d["path"]), _bridge(d["name"]))
 
-        def walk(x: dict, top: Drive = drive) -> None:
+        def walk(x: dict, top: Drive = drive, d: dict = d) -> None:
             mounts = [m for m in x.get("mountpoints") or [] if m]
             if any(m in ("/", "/boot", "/boot/efi", "/efi", "/home", "/usr", "/var", "[SWAP]") for m in mounts):
                 top.system = True
-            if x.get("type") in ("part", "crypt", "lvm") or (x is d and (mounts or x.get("fstype"))):
+            if x.get("type") in ("part", "crypt", "lvm") or mounts or (x is d and x.get("fstype")):   # auch eingehängte RAID-Verbünde zählen
                 top.partitions.append(Partition(x["path"], int(x.get("size") or 0), x.get("fstype") or "", x.get("label") or x.get("partlabel") or "", mounts))
             for c in x.get("children") or []:
                 walk(c, top)
@@ -93,16 +98,26 @@ def parse(listing: dict, links: dict[str, str] | None = None) -> list[Drive]:
     return drives
 
 
-def drives(*, loops: bool = False) -> list[Drive]:
-    """Alle angeschlossenen Laufwerke, Wechsellaufwerke zuerst."""
+def _listing() -> dict:
+    if FREEBSD:
+        return freebsd.listing()
     tool = shutil.which("lsblk")
     if not tool:
         raise RettungError("Das Programm lsblk (Paket util-linux) fehlt.")
-    r = subprocess.run([tool, "-J", "-b", "-o", COLUMNS], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([tool, "-J", "-b", "-o", COLUMNS], capture_output=True, text=True, timeout=60, check=False)
     if r.returncode:
         raise RettungError(f"Die Laufwerke lassen sich nicht auflisten: {r.stderr.strip()}")
-    found = [d for d in parse(json.loads(r.stdout)) if loops or not d.node.startswith("/dev/loop")]
-    return sorted(found, key=lambda d: (d.system, d.bus != "usb", d.node))
+    return json.loads(r.stdout)
+
+
+def drives(*, loops: bool = False) -> list[Drive]:
+    """Alle angeschlossenen Laufwerke, Wechsellaufwerke zuerst. loops: auch als Gerät eingebundene Abbilder"""
+    try:
+        found = _listing()
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        raise RettungError("Die Laufwerke lassen sich nicht auflisten. Antwortet eines davon nicht mehr?") from e
+    found["blockdevices"] = [d for d in found.get("blockdevices", []) if loops or d.get("type") != "loop"]
+    return sorted(parse(found), key=lambda d: (d.system, d.bus != "usb", d.node))
 
 
 def find(text: str) -> Drive:
@@ -120,35 +135,48 @@ def disks_below(path: Path) -> set[str]:
     at = path
     while not at.exists():
         at = at.parent
+    if FREEBSD:
+        source, kind, _ = mount_of(at)
+        return freebsd.disks_below(source, kind)
     number = os.stat(at).st_dev
-    start = f"/sys/dev/block/{os.major(number)}:{os.minor(number)}"
-    if not os.path.exists(start):                          # Btrfs und andere vergeben eigene Nummern
-        source = _mount(at)[0]
+    start = [f"/sys/dev/block/{os.major(number)}:{os.minor(number)}"]
+    if not os.path.exists(start[0]):                       # Btrfs und andere vergeben eigene Nummern
+        source = mount_of(at)[0]
         if not source.startswith("/dev/"):
             return set()
-        start = f"/sys/class/block/{os.path.basename(os.path.realpath(source))}"
-    out, todo = set(), [os.path.realpath(start)]
+        name = os.path.basename(os.path.realpath(source))
+        pool = next((names for p in Path("/sys/fs/btrfs").glob("*/devices") if name in (names := os.listdir(p))), [name])   # Btrfs über mehrere Laufwerke
+        start = [f"/sys/class/block/{n}" for n in pool]
+    out, todo = set(), [os.path.realpath(x) for x in start]
     while todo:
         x = todo.pop()
+        x = os.path.dirname(x) if os.path.exists(f"{x}/partition") else x
         below = os.listdir(f"{x}/slaves") if os.path.isdir(f"{x}/slaves") else []
         if below:
             todo += [os.path.realpath(f"/sys/class/block/{n}") for n in below]
         else:
-            out.add("/dev/" + os.path.basename(os.path.dirname(x) if os.path.exists(f"{x}/partition") else x))
+            out.add("/dev/" + os.path.basename(x))
     return out
 
 
-def _mount(path: Path) -> tuple[str, str, str]:
+def _mountinfo(text: str) -> list[freebsd.Mount]:
+    """/proc/self/mountinfo auswerten: (Einhängepunkt, Gerät, Dateisystem, Optionen)"""
+    out = []
+    for line in text.splitlines():
+        a, b = line.split(" - ", 1)
+        kind, source, options = (b.split(" ", 2) + [""])[:3]
+        at = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), a.split(" ")[4])   # Leerzeichen und Ähnliches stehen dort als \040
+        out.append((at, source, kind, a.split(" ")[5] + "," + options))
+    return out
+
+
+def mount_of(path: Path) -> tuple[str, str, str]:
     """(Gerät, Dateisystem, Optionen) des Einhängepunkts, zu dem path gehört"""
-    best = ("", "", "", "")
-    real = os.path.realpath(path)
-    with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as f:
-        for line in f:
-            a, b = line.rstrip("\n").split(" - ", 1)
-            at = a.split()[4].encode("latin1", "ignore").decode("unicode_escape", "ignore") if "\\" in a.split()[4] else a.split()[4]
-            if (real == at or real.startswith(at.rstrip("/") + "/")) and len(at) >= len(best[0]):
-                kind, source, options = (b.split(" ", 2) + [""])[:3]
-                best = (at, source, kind, a.split()[5] + "," + options)
+    table = freebsd.mounts() if FREEBSD else _mountinfo(Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape"))
+    best, real = ("", "", "", ""), os.path.realpath(path)
+    for m in table:
+        if (real == m[0] or real.startswith(m[0].rstrip("/") + "/")) and len(m[0]) >= len(best[0]):
+            best = m
     return best[1:]
 
 
@@ -169,11 +197,10 @@ def check_target(folder: Path, source: Drive | None, need: int = 0, *, allow_sam
     disks = disks_below(at)
     if source and source.node in disks:
         raise SafetyError("Das Ziel liegt auf dem defekten Laufwerk selbst. Dort würde das Speichern Daten überschreiben. Bitte ein anderes Laufwerk wählen.")
-    _, kind, options = _mount(at)
+    _, kind, options = mount_of(at)
     if "ro" in options.split(",") or not os.access(at, os.W_OK):
         raise SafetyError(f"In {at} darf nicht geschrieben werden.")
-    info = os.statvfs(at)
-    out = TargetCheck(info.f_bavail * info.f_frsize)
+    out = TargetCheck(free_space(at))
     if need > out.free:
         raise SafetyError(f"Auf dem Ziel sind nur {size(out.free)} frei, gebraucht werden etwa {size(need)}.")
     if source and source.bridge:
@@ -184,8 +211,10 @@ def check_target(folder: Path, source: Drive | None, need: int = 0, *, allow_sam
             out.warnings.append("Quelle und Ziel hängen am selben USB-Gerät.")
     if kind in MEMORY:
         out.warnings.append("Dieser Ordner liegt im Arbeitsspeicher und ist nach einem Neustart weg.")
-    if kind in SMALL_FILES and need > 4 << 30:
-        raise SafetyError("Das Ziel ist mit FAT32 formatiert und kann keine Dateien über 4 GB speichern. Bitte ein anderes Ziel wählen.")
+    if kind in SMALL_FILES:
+        if need > 4 << 30:
+            raise SafetyError("Das Ziel ist mit FAT32 formatiert und kann keine Dateien über 4 GB speichern. Bitte ein anderes Ziel wählen.")
+        out.warnings.append("Das Ziel ist mit FAT32 formatiert, dort endet die Rettung nach 4 GB. Besser ist ein Laufwerk mit exFAT, NTFS oder ext4.")
     if out.free < 2 << 30:
         out.warnings.append(f"Auf dem Ziel sind nur noch {size(out.free)} frei.")
     return out

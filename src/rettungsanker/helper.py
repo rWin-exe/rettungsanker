@@ -4,6 +4,7 @@ Alles andere (Dateisysteme auswerten, reparieren, Oberfläche) läuft mit normal
 der mehr darf, klein genug zum Nachlesen. Er nimmt nur fünf Befehle an und keine frei wählbaren Pfade oder Programme.
 Diese Datei benutzt nur die Standardbibliothek und wird als eigenständiges Skript gestartet (python3 -I helper.py).
 """
+import errno
 import fcntl
 import json
 import os
@@ -15,18 +16,32 @@ import subprocess
 import sys
 
 VERSION = 1
-DEVICE = re.compile(r"/dev/(?:sd[a-z]{1,3}|vd[a-z]{1,2}|nvme\d{1,3}n\d{1,3}|mmcblk\d{1,3}|loop\d{1,4}|sr\d{1,3})(?:p?\d{1,3})?")
+LINUX = sys.platform == "linux"
+DEVICE = re.compile(r"/dev/(?:sd[a-z]{1,3}|vd[a-z]{1,2}|nvme\d{1,3}n\d{1,3}|mmcblk\d{1,3}|loop\d{1,4}|sr\d{1,3})(?:p?\d{1,3})?" if LINUX else
+                    r"/dev/(?:ada|da|nda|nvd|vtbd|mmcsd|cd|md)\d{1,3}(?:[ps]\d{1,3}[a-h]?)?")   # FreeBSD
+is_drive = stat.S_ISBLK if LINUX else stat.S_ISCHR       # FreeBSD kennt keine Blockgeräte, Laufwerke sind dort Zeichengeräte
+READ_ONLY = os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC | os.O_NOFOLLOW
 BLKROSET = 0x125D
 MAX_REPLY = 150_000
 
 
 def checked(path: str) -> str:
-    """Nur echte Blockgeräte mit üblichem Namen zulassen."""
+    """Nur echte Laufwerke mit üblichem Namen zulassen."""
     if not isinstance(path, str) or not DEVICE.fullmatch(path) or os.path.realpath(path) != path:
         raise ValueError("Unzulässiger Gerätename")
-    if not stat.S_ISBLK(os.stat(path).st_mode):
+    if not is_drive(os.stat(path).st_mode):
         raise ValueError("Kein Laufwerk")
     return path
+
+
+def claim(path: str) -> int:
+    """Nur lesend öffnen und das Laufwerk möglichst beanspruchen: Solange der Zugriff offen ist, kann Linux es nicht einhängen."""
+    try:
+        return os.open(path, READ_ONLY | (os.O_EXCL if LINUX else 0))
+    except OSError as e:
+        if e.errno != errno.EBUSY:
+            raise
+        return os.open(path, READ_ONLY)                    # schon in Gebrauch, z. B. durch LVM: gelesen werden darf trotzdem
 
 
 def disk_of(path: str) -> str:
@@ -37,8 +52,8 @@ def disk_of(path: str) -> str:
 
 
 def open_readonly(path: str) -> int:
-    fd = os.open(checked(path), os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC | os.O_NOFOLLOW)
-    if not stat.S_ISBLK(os.fstat(fd).st_mode):
+    fd = claim(checked(path))
+    if not is_drive(os.fstat(fd).st_mode):
         os.close(fd)
         raise ValueError("Kein Laufwerk")
     return fd
@@ -46,7 +61,10 @@ def open_readonly(path: str) -> int:
 
 def protect(path: str, on: bool) -> dict:
     """Laufwerk im System auf 'nur lesen' stellen, damit auch kein anderes Programm darauf schreibt."""
-    fd = os.open(checked(path), os.O_RDONLY | os.O_CLOEXEC)
+    checked(path)
+    if not LINUX:
+        raise ValueError("Diesen Schreibschutz gibt es nur unter Linux")
+    fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
     try:
         fcntl.ioctl(fd, BLKROSET, int(bool(on)).to_bytes(4, sys.byteorder))
     finally:
@@ -56,7 +74,7 @@ def protect(path: str, on: bool) -> dict:
 
 def smart(path: str) -> dict:
     checked(path)
-    tool = shutil.which("smartctl", path="/usr/sbin:/usr/bin:/sbin:/bin")
+    tool = shutil.which("smartctl", path="/usr/sbin:/usr/bin:/sbin:/bin" if LINUX else "/usr/local/sbin")
     if not tool:
         return {"fehlt": "smartctl"}
     best: dict = {}
@@ -93,7 +111,7 @@ def steady(path: str) -> dict:
 
 
 def revive(path: str) -> dict:
-    """Ein vom System abgeschaltetes Laufwerk wieder einschalten."""
+    """Ein vom System abgeschaltetes Laufwerk wieder einschalten (Linux)."""
     state = f"/sys/class/block/{disk_of(checked(path))}/device/state"
     with open(state) as f:
         old = f.read().strip()

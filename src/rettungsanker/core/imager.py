@@ -1,53 +1,99 @@
 """Ganzes Laufwerk oder nur die belegten Bereiche sichern (Strategie wie ddrescue, plus anpassungsfähige Lesegröße)."""
 from __future__ import annotations
 
-import os
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..errors import SafetyError, TargetError
 from .blockmap import CHUNK_FAILED, FIRST_BAD, OK, UNTRIED
 from .reader import Reader
 from .source import BLOCK
+from .store import make_room, sync
 
 Areas = list[tuple[int, int]]
 SKIP_START, SKIP_MAX = 16, 4096                            # 64 KB bis 16 MB
+STEP = 256                                                 # Stücke je Schreibvorgang beim Export
+ZERO = bytes(STEP * BLOCK)
+
+
+@dataclass(slots=True)
+class Reading:
+    """Momentaufnahme beim Sichern eines Laufwerks (Bytes)"""
+
+    phase: str = ""
+    total: int = 0
+    done: int = 0                                         # gelesen oder als kaputt erkannt
+    bad: int = 0
+    speed: float = 0.0                                    # Bytes je Sekunde
+    remaining: float | None = None
 
 
 class Imager:
     """Phasen: 1 zügig lesen und Fehlerzonen überspringen, 2 Übersprungenes rückwärts, 3 einzelne Stücke, 4 Wiederholungen."""
 
-    def __init__(self, reader: Reader, areas: Areas | None = None, *, on_phase: Callable[[str], None] = lambda s: None):
-        self.reader, self.phase = reader, on_phase
+    def __init__(self, reader: Reader, areas: Areas | None = None, *, on_phase: Callable[[str], None] = lambda s: None, on_progress: Callable[[Reading], None] = lambda p: None):
+        self.reader, self._on_phase, self._notify = reader, on_phase, on_progress
         areas = areas or [(0, reader.size)]
         self.areas = [(a // BLOCK, -(-(a + n) // BLOCK) - a // BLOCK) for a, n in areas]
+        self.progress, self._last = Reading(total=sum(n for _, n in self.areas) * BLOCK), 0.0
+        self._open = 0                                    # noch nie versuchte Stücke
+        self._history: list[tuple[float, int]] = []
 
     def run(self, retries: int = 1, min_yield: float = 0.03) -> None:
-        self.phase("Heile Bereiche zügig lesen")
+        self._open = sum(n for a, size in self.areas for _, n in self.reader.map.untried(a, size))
+        self._phase("Heile Bereiche zügig lesen")
         for a, n in self.areas:
             for first, count in self.reader.map.untried(a, n):
                 self._sweep(first, count)
-        self.phase("Übersprungene Bereiche lesen")
+        self._phase("Übersprungene Bereiche lesen")
         for a, n in reversed(self.areas):
             for first, count in reversed(self.reader.map.untried(a, n)):
                 self._backward(first, count)
-        self.phase("Fehlerzonen Stück für Stück lesen")
+        self._phase("Fehlerzonen Stück für Stück lesen")
         self._singles(lambda s: s == CHUNK_FAILED)
         for r in range(retries):
             before = self.reader.map.bad
             if not before:
                 break
-            self.phase(f"Kaputte Stücke erneut lesen ({r + 1}. Wiederholung)")
+            self._phase(f"Kaputte Stücke erneut lesen ({r + 1}. Wiederholung)")
             self._singles(lambda s: (s >= FIRST_BAD) & (s < OK))
             if (before - self.reader.map.bad) / before < min_yield:
                 break
         self.reader.checkpoint()
+        self._show(force=True)
+
+    def _phase(self, name: str) -> None:
+        self.progress.phase = name
+        self._history.clear()
+        self._on_phase(name)
+        self._show(force=True)
+
+    def _show(self, *, force: bool = False) -> None:
+        """Fortschritt melden; das Tempo stammt aus der letzten halben Minute."""
+        now, p, m = time.monotonic(), self.progress, self.reader.map
+        if not force and now - self._last < 0.5:
+            return
+        self._last = now
+        p.done, p.bad = max(0, p.total - (self._open + m.pending) * BLOCK), m.bad * BLOCK
+        self._history = [*(h for h in self._history if now - h[0] < 30), (now, p.done)]
+        seconds = now - self._history[0][0]
+        p.speed = (p.done - self._history[0][1]) / seconds if seconds > 1 else 0.0
+        p.remaining = (p.total - p.done) / p.speed if p.speed > 0 else None
+        self._notify(p)
+
+    def _attempt(self, first: int, count: int, *, known: bool = False) -> bool:
+        good = self.reader.attempt(first, count)
+        self._open -= 0 if known else count
+        self._show()
+        return good
 
     def _sweep(self, first: int, count: int) -> None:
         end, skip = first + count, SKIP_START
         while first < end:
             n = min(end - first, self.reader.model.best(end - first))
-            if self.reader.attempt(first, n):
+            if self._attempt(first, n):
                 first, skip = first + n, SKIP_START
             else:
                 first += n + skip
@@ -57,38 +103,46 @@ class Imager:
         end = first + count
         while end > first:
             n = min(end - first, self.reader.model.best(end - first))
-            self.reader.attempt(end - n, n)
+            self._attempt(end - n, n)
             end -= n
 
     def _singles(self, test) -> None:
         for a, n in self.areas:
             for first, count in list(self.reader.map.runs(a, n, test)):
                 for b in range(first, first + count):
-                    self.reader.attempt(b, 1)
+                    self._attempt(b, 1, known=True)
 
 
-def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda: None) -> int:
+def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda: None, on_step: Callable[[int, int], None] = lambda done, total: None) -> int:
     """Rohes Abbild (mit Löchern) und ddrescue-Mapfile schreiben. -> Zahl fehlender Bytes"""
     for p in (target, target.with_suffix(".mapfile")):
         if p.exists():
             raise SafetyError(f"{p} existiert bereits. Es wird nichts überschrieben.")
+    done = 0
     try:
         with open(target, "xb") as f:
             f.truncate(reader.size)
             for first, count in reader.map.runs(0, reader.map.blocks, lambda s: s == OK):
-                for b in range(first, first + count, 256):
+                for b in range(first, first + count, STEP):
                     tick()
-                    n = min(256, first + count - b)
+                    n = min(STEP, first + count - b)
                     data, _ = reader.get(b * BLOCK, n * BLOCK)
-                    if any(data):
+                    if data != ZERO[:len(data)]:
+                        make_room(f.fileno(), len(data))
                         f.seek(b * BLOCK)
                         f.write(data)
+                    done += n
+                    on_step(done * BLOCK, reader.map.ok * BLOCK)
             f.flush()
-            os.fsync(f.fileno())
+            sync(f.fileno())
         target.with_suffix(".mapfile").write_text(reader.map.to_ddrescue(BLOCK, reader.size), encoding="ascii", errors="replace")
-    except OSError as e:
-        raise TargetError(f"Das Abbild lässt sich nicht schreiben: {e.strerror}") from e
+    except BaseException as e:
+        if not isinstance(e, FileExistsError):
+            target.unlink(missing_ok=True)                 # ein halbes Abbild sähe aus wie ein ganzes
+        if isinstance(e, OSError):
+            raise TargetError(f"Das Abbild lässt sich nicht schreiben: {e.strerror}") from e
+        raise
     return sum(n for _, n in reader.map.runs(0, reader.map.blocks, lambda s: s != OK)) * BLOCK
 
 
-__all__ = ["UNTRIED", "Areas", "Imager", "export_image"]
+__all__ = ["UNTRIED", "Areas", "Imager", "Reading", "export_image"]

@@ -1,6 +1,7 @@
 """Dateisysteme an echten, mit fremden Werkzeugen erzeugten Abbildern – heil und beschädigt."""
 import lzma
 import random
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -8,6 +9,7 @@ import unittest
 from pathlib import Path
 
 import hilfe
+from fixtures import gpt
 from fixtures.erzeugen import inhalt, zerstueckelt
 
 from rettungsanker.core.reader import Reader
@@ -196,6 +198,9 @@ class Partitionen(Basis):
         p = self.tmp / f"platte_{table}.img"
         if not p.exists():
             body = self.image("ntfs.img").read_bytes()
+            if not shutil.which("sfdisk"):                          # gibt es nur unter Linux
+                p.write_bytes(gpt.table(len(body) // 512, body) if table == "gpt" else gpt.old_table(len(body) // 512, body))
+                return p
             p.write_bytes(bytes(1 << 20) + body + bytes(3 << 20))
             spec = f"label: {table}\nstart=2048, size={len(body) // 512}, type={'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7' if table == 'gpt' else '7'}\n"
             subprocess.run(["sfdisk", "-q", str(p)], input=spec, text=True, check=True, capture_output=True)

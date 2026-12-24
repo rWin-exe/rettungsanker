@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..errors import SourceGone
+from .blockmap import FIRST_BAD, OK
 from .reader import Reader
 from .source import BLOCK
 
@@ -87,18 +88,20 @@ def probe(reader: Reader, seconds: float = 40, samples: int = 160, areas: list[t
           on_step: Callable[[Probe], None] = lambda p: None) -> Probe:
     """Zufällige Stücke lesen. Was gelesen ist, bleibt gespeichert und wird später nicht noch einmal gelesen."""
     rng, p, end = random.Random(seed), Probe(), time.monotonic() + seconds
-    areas = [(a, n) for a, n in (areas or [(0, reader.size)]) if n >= BLOCK]
+    areas = [(a, m) for a, n in (areas or [(0, reader.size)]) if (m := min(n, reader.size - a)) >= BLOCK]   # ein abgebrochenes Abbild endet früher
     total = sum(n for _, n in areas)
     good_time = bad_time = 0.0
     while p.tried < samples and time.monotonic() < end and total:
-        x = rng.randrange(total)
-        for a, n in areas:
+        x, at = rng.randrange(total), 0
+        for start, n in areas:                             # x-te Stelle über alle Bereiche hinweg
+            at = start + x
             if x < n:
                 break
             x -= n
-        block, before = (a + x) // BLOCK, time.monotonic()
+        block, before = at // BLOCK, time.monotonic()
+        state = int(reader.map.view(block, 1)[0])
         try:
-            ok = reader.attempt(block, 1)
+            ok = state == OK if state >= FIRST_BAD else reader.attempt(block, 1)   # bereits Bekanntes nicht noch einmal lesen
         except SourceGone:
             p.gone = True
             break

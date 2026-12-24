@@ -1,0 +1,59 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Älteste und neueste unterstützte Python-Version
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.version }}
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dosfstools ffmpeg p7zip-full qpdf
+      - run: pip install "numpy>=1.26" "Pillow>=10" ruff
+      - run: ruff check src tests
+      - run: python -m unittest discover -s tests
+
+  # Mit den Paketen von Ubuntu: Oberfläche, Einrichtung und echte Blockgeräte
+  system:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          python3-numpy python3-pil python3-gi gir1.2-gtk-3.0 adwaita-icon-theme pkexec smartmontools
+          desktop-file-utils dmsetup shellcheck xvfb
+      - run: shellcheck install.sh rettungsanker && desktop-file-validate daten/*.desktop
+      - run: ./install.sh && ~/.local/bin/rettungsanker --version && ./install.sh --entfernen
+      - run: xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -p test_oberflaeche.py -v
+      - run: sudo RETTUNGSANKER_GERAETETEST=1 /usr/bin/python3 -m unittest discover -s tests -p test_geraet.py -v
+
+  freebsd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: |
+            pkg install -y python3
+            v=py$(python3 -c 'import sys; print("%d%d" % sys.version_info[:2])')
+            pkg install -y $v-sqlite3 $v-numpy $v-pillow smartmontools
+          run: |
+            python3 -m unittest discover -s tests
+            RETTUNGSANKER_GERAETETEST=1 python3 -m unittest discover -s tests -p test_geraet.py -v

@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from rettungsanker.core.reader import Reader, SpeedModel  # noqa: E402
-from rettungsanker.core.source import BLOCK, FaultySource, ImageSource  # noqa: E402
-from rettungsanker.errors import Cancelled, Unreadable  # noqa: E402
+from rettungsanker.core.reader import Reader, SpeedModel
+from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
+from rettungsanker.errors import Cancelled, Unreadable
 
 
 class Kern(unittest.TestCase):
@@ -73,6 +73,61 @@ class Kern(unittest.TestCase):
         r.fetch(0, len(self.data))
         self.check(r, self.bad)
         self.assertFalse(any(r.map.view(0, 601)[b] == 0 for b in range(601)))
+
+    def test_blockspeicher_merkt_sich_bereiche(self):
+        """Ein Eintrag je Stück wäre bei einem ganzen Laufwerk größer als der Arbeitsspeicher."""
+        r = self.reader(ImageSource(self.image))
+        r.fetch(0, len(self.data))
+        r.close()
+        db = sqlite3.connect(self.path / "s.sqlite")
+        rows = db.execute("SELECT stueck, platz, anzahl FROM plaetze").fetchall()
+        self.assertLessEqual(len(rows), 3)
+        self.assertEqual(sum(n for _, _, n in rows), 601)
+        with db:                                           # so legte Version 1.0.0 es ab: ein Eintrag je Stück, ohne Anzahl
+            db.execute("DROP TABLE plaetze")
+            db.execute("CREATE TABLE plaetze (stueck INTEGER PRIMARY KEY, platz INTEGER)")
+            db.executemany("INSERT INTO plaetze VALUES (?, ?)", [(a + i, s + i) for a, s, n in rows for i in range(n)])
+        db.close()
+        r = self.reader(None)
+        self.check(r, set())
+        self.assertEqual(sum(len(x.first) for x in r.store._runs.values()), 1)
+
+    def test_blockspeicher_in_beliebiger_reihenfolge(self):
+        r, rng = self.reader(ImageSource(self.image)), random.Random(3)
+        starts = list(range(0, 601, 7))
+        rng.shuffle(starts)
+        for k, b in enumerate(starts):
+            r.fetch(b * BLOCK, 7 * BLOCK)
+            if k % 20 == 0:
+                r.checkpoint()
+        self.check(r, set())
+        r.close()
+        r = self.reader(None)
+        self.check(r, set())
+        for _ in range(200):
+            a = rng.randrange(len(self.data))
+            n = rng.randrange(1, 90000)
+            self.assertEqual(r.get(a, n), (self.data[a:a + n], []))
+
+    def test_leere_bereiche_brauchen_keinen_platz(self):
+        rng, data = random.Random(8), bytearray()
+        for _ in range(60):                                # Inhalt und Nullen im Wechsel, mal kurz, mal lang
+            data += rng.randbytes(rng.choice((1, 3, 20, 300)) * BLOCK) + bytes(rng.choice((1, 5, 15, 16, 17, 400)) * BLOCK)
+        data += b"Ende"
+        self.image.write_bytes(data)
+        self.data = bytes(data)
+        r = self.reader(ImageSource(self.image))
+        r.model.fail_rate = 1e-6
+        r.fetch(0, len(data))
+        self.assertEqual(r.get(0, len(data)), (self.data, []))
+        r.close()
+        filled = sum(any(data[i:i + BLOCK]) for i in range(0, len(data), BLOCK)) * BLOCK
+        self.assertLess((self.path / "bloecke.dat").stat().st_size, filled * 1.1)
+        r = self.reader(None)
+        self.assertEqual(r.get(0, len(data)), (self.data, []))
+        for _ in range(200):
+            a, n = rng.randrange(len(data)), rng.randrange(1, 90000)
+            self.assertEqual(r.get(a, n), (self.data[a:a + n], []))
 
     def test_verwaltungsdaten_melden_luecken(self):
         r = self.reader(FaultySource(ImageSource(self.image), {3}))

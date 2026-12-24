@@ -211,7 +211,7 @@ def exfat(tmp: Path) -> Path:
     run("mkfs.exfat", "-c", "4096", "-L", "TESTEXFAT", str(img))
     d = bytearray(img.read_bytes())
     fat, _, heap, clusters, root = struct.unpack_from("<IIIII", d, 80)
-    base, at = heap * 512, lambda c: heap * 512 + (c - 2) * 4096
+    at = lambda c: heap * 512 + (c - 2) * 4096
     entries, pos, bitmap = [], at(root), 0
     while d[pos]:
         if d[pos] == 0x81:

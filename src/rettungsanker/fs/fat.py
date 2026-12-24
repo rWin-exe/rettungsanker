@@ -36,9 +36,9 @@ class Fat(FileSystem):
     can_undelete = True
 
     @staticmethod
-    def _boot(reader: Reader, start: int, size: int) -> bytes | None:
+    def _boot(reader: Reader, start: int, size: int, copies: bool = True) -> bytes | None:
         from . import try_meta
-        for at in (start, start + 6 * 512):
+        for at in (start, start + 6 * 512)[:2 if copies else 1]:
             b = try_meta(reader, at, 512)
             if not b or b[510:512] != b"\x55\xaa" or b[3:11] in (b"NTFS    ", b"EXFAT   "):
                 continue
@@ -48,8 +48,8 @@ class Fat(FileSystem):
         return None
 
     @classmethod
-    def detect(cls, reader: Reader, start: int, size: int) -> bool:
-        return cls._boot(reader, start, size) is not None
+    def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:
+        return cls._boot(reader, start, size, copies) is not None
 
     def __init__(self, reader: Reader, start: int, size: int):
         super().__init__(reader, start, size)
@@ -125,8 +125,24 @@ class Fat(FileSystem):
             yield self.root_at, self.root_entries * 32
             return
         limit = 65536 * 32 // self.cluster + 1
-        for c in self._chain(int(node.key or 0), limit):    # type: ignore[call-overload]
+        for c in self._grave(node) if node.deleted else self._chain(int(node.key or 0), limit):    # type: ignore[call-overload]
             yield self._at(c), self.cluster
+
+    def _grave(self, node: Node) -> Iterator[int]:
+        """Cluster eines gelöschten Ordners. Seine Kette ist gelöscht: Fortsetzungen gelten nur, solange der Inhalt wirklich eine Ordnerliste ist."""
+        c = first = int(node.key or 0)                     # type: ignore[call-overload]
+        while 2 <= c < self.clusters + 2 and (c == first or not self._next(c)):
+            raw = self.meta(self._at(c), self.cluster, "Ordner")
+            if c == first and (raw[:11] != b".          " or raw[32:43] != b"..         "):
+                return                                     # inzwischen überschrieben
+            entries = [raw[o:o + 32] for o in range(0, len(raw), 32)]
+            end = next((i for i, e in enumerate(entries) if not e[0]), len(entries))
+            if not end or not all(e[12:13] + e[26:28] == bytes(3) if e[11] & 0x3F == 0x0F else e[11] < 0x40 and e[1] >= 32 for e in entries[:end]):
+                return
+            yield c
+            if end < len(entries):
+                return
+            c += 1
 
     def _scan(self, node: Node, deleted: bool) -> Listing:
         out, damaged, long = [], 0, []
@@ -143,27 +159,44 @@ class Fat(FileSystem):
                         return Listing(out, damaged)
                     gone = e[0] == 0xE5
                     if e[11] & 0x3F == 0x0F:
-                        long.append((gone, b"".join(e[a:b] for a, b in LFN_PARTS)))
+                        long.append(e)
                         continue
-                    parts, long = [t for g, t in long if g == gone], []
+                    above, long = [x for x in long if (x[0] == 0xE5) == gone], []
                     if gone != deleted or e[11] & 8 or e[:2] in (b". ", b".."):
                         continue
-                    n = self._entry(e, parts, self.start + at + o, gone)
+                    n = self._entry(e, above, self.start + at + o, gone)
                     if n:
                         out.append(n)
         except Unreadable:
             damaged += 1
         return Listing(out, damaged)
 
-    def _entry(self, e: bytes, parts: list[bytes], ident: int, gone: bool) -> Node | None:
-        if parts:
-            name = b"".join(reversed(parts)).decode("utf-16le", "replace").split("\0")[0]
-        else:
-            base = (b"_" if gone else b"\xe5" if e[0] == 5 else e[:1]) + e[1:8]
-            stem, ext = base.decode("cp850").rstrip(), e[8:11].decode("cp850").rstrip()
-            stem, ext = (stem.lower() if e[12] & 8 else stem), (ext.lower() if e[12] & 16 else ext)
-            name = f"{stem}.{ext}" if ext else stem
-        if not name or any(c in ILLEGAL or ord(c) < 32 for c in name):
+    @staticmethod
+    def _long(above: list[bytes], short: bytes, gone: bool) -> tuple[str, bool]:
+        """Langer Name aus den Einträgen vor dem kurzen, letztes Stück zuerst. -> (Name, vollständig?)"""
+        total = 0
+        for c in short:
+            total = ((total & 1) << 7 | total >> 1) + c & 0xFF
+        total = above[-1][13] if above and gone else total   # beim Löschen geht das erste Zeichen verloren, die Prüfsumme lässt sich nur noch untereinander vergleichen
+        raw, whole = b"", gone
+        for k, e in enumerate(reversed(above), 1):
+            if e[13] != total or not gone and e[0] & 0x3F != k:
+                break                                      # Rest eines anderen Namens
+            raw += b"".join(e[a:b] for a, b in LFN_PARTS)
+            whole = whole or bool(e[0] & 0x40)
+        return raw.decode("utf-16le", "replace").split("\0")[0], whole
+
+    def _entry(self, e: bytes, above: list[bytes], ident: int, gone: bool) -> Node | None:
+        base = (b"_" if gone else b"\xe5" if e[0] == 5 else e[:1]) + e[1:8]
+        stem, ext = base.decode("cp850").rstrip(), e[8:11].decode("cp850").rstrip()
+        stem, ext = (stem.lower() if e[12] & 8 else stem), (ext.lower() if e[12] & 16 else ext)
+        name, whole = self._long(above, e[:11], gone)
+        if name and ext and not whole:                     # das Ende stand in einem unlesbaren Stück: wenigstens die Endung stimmt so wieder
+            start, dot, rest = name.rpartition(".")
+            name = f"{start if dot and ext.casefold().startswith(rest.casefold()) else name}.{ext}"
+        legal = lambda n: n and not any(c in ILLEGAL or ord(c) < 32 for c in n)
+        name = next(filter(legal, (name, f"{stem}.{ext}" if ext else stem)), None)
+        if name is None:
             return None
         high, time, date, low, size = struct.unpack_from("<HHHHI", e, 20)
         first = low | (high << 16 if self.bits == 32 else 0)
@@ -192,22 +225,20 @@ class Fat(FileSystem):
             pos += size
         return out
 
+    def _busy(self) -> list[int]:
+        """Alle belegten Cluster"""
+        if self.bits == 12:
+            return [c for c in range(2, self.clusters + 2) if self._next(c)]
+        import numpy as np
+        table = np.frombuffer(self._fat_bytes(0, (self.clusters + 2) * self.bits // 8), "<u2" if self.bits == 16 else "<u4")
+        return (np.flatnonzero(table[2:] & (0xFFFF if self.bits == 16 else 0x0FFFFFFF)) + 2).tolist()
+
     def used(self) -> list[tuple[int, int]] | None:
         try:
-            busy = [c for c in range(2, self.clusters + 2) if self._next(c)]
+            busy = self._busy()
         except Unreadable:
             return None
         return [(self.start, self.data_at)] + [(self.start + self._at(a), n * self.cluster) for a, n in runs(busy)]
 
     def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
-        stack, seen = [("", self.root())], set()
-        while stack:
-            path, node = stack.pop()
-            tick()
-            if node.key in seen and node.id:
-                continue
-            seen.add(node.key)
-            for n in self._scan(node, True).nodes:
-                if not n.is_dir:
-                    yield path, n
-            stack += [(f"{path}/{n.name}".lstrip("/"), n) for n in self._scan(node, False).nodes if n.is_dir]
+        return self._buried(tick, self._scan, lambda n: n.key)

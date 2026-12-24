@@ -1,10 +1,13 @@
 """Oberfläche unsichtbar durchspielen: Übung vom Start bis zum Ergebnis, Anhalten, Fortsetzen, Dateien reparieren."""
+import lzma
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import hilfe
+from fixtures.gpt import several
 from test_reparatur import desktop, encode
 
 try:
@@ -74,6 +77,66 @@ class Oberflaeche(unittest.TestCase):
         self.assertTrue((m.recovery.session.folder / "BERICHT.html").exists())
         self.assertEqual(m.recovery.session.db.execute("SELECT count(*) FROM dateien").fetchone()[0], 9)
 
+    def test_baum_mit_sehr_vielen_dateien(self):
+        """Ein Windows-Laufwerk hat leicht 300.000 Dateien. Zeilen entstehen deshalb erst beim Aufklappen."""
+        from rettungsanker.fs.base import Listing, Node
+        from rettungsanker.gui.tree import SelectionTree
+
+        class Many:
+            def root(self):
+                return Node(0, "", True)
+
+            def listdir(self, n):
+                if n.id == 0:
+                    return Listing([Node(1 + i, f"Ordner {i:02d}", True) for i in range(60)] + [Node(99, "Verweis", True, link="Verknüpfung")])
+                return Listing([Node(n.id * 10000 + i, f"datei {i:04d}.txt", False, 1000) for i in range(1000 if n.id > 1 else 0)], damaged=int(n.id == 2))
+        tree = SelectionTree(self.main.worker, lambda: None)
+        start = time.time()
+        tree.load(Many())
+        self.until(lambda: not tree.scanning, 20)
+        self.assertLess(time.time() - start, 10)
+        self.assertEqual((tree.root.files, tree.root.size, tree.root.damaged), (59000, 59000000, 1))
+        rows = [list(r) for r in tree.store]
+        self.assertEqual([r[3] for r in rows], [f"Ordner {i:02d}" for i in range(60)] + ["Verweis →"])
+        self.assertEqual((rows[1][5], rows[1][7]), ("1.000", "1 Listenteile unlesbar"))
+        self.assertFalse(tree.store.iter_has_child(tree.root.children[0].row), "ein leerer Ordner lässt sich nicht aufklappen")
+        self.assertIsNone(tree.root.children[2].children[0].row)
+        window = Gtk.OffscreenWindow()
+        window.add(tree)
+        window.show_all()
+        self.addCleanup(window.destroy)
+        tree.view.expand_row(Gtk.TreePath.new_from_string("2"), False)
+        folder = tree.store[Gtk.TreePath.new_from_string("2")]
+        self.assertEqual([r[3] for r in folder.iterchildren()], [f"datei {i:04d}.txt" for i in range(1000)])
+        tree.toggle(tree.root.children[2].children[5])
+        self.assertEqual((folder[0], folder[1], tree.selected()[0][0]), (False, True, "Ordner 02/datei 0005.txt"))
+
+    def test_zwei_partitionen_nacheinander(self):
+        from rettungsanker.core.recovery import Recovery
+        m, disk = self.main, self.tmp / "platte.img"
+        disk.write_bytes(several(*(lzma.decompress((hilfe.FIXTURES / f"{x}.img.xz").read_bytes()) for x in ("ext2", "ntfs"))))
+        m.practice = True                                            # nur, damit die Leseprobe kurz ausfällt
+        page = m._waiting("Vorbereitung", "")
+        m.worker.submit(lambda: Recovery.start(str(disk), self.tmp), lambda r: m._opened(r, page), m._failed)
+        self.until(lambda: m.result)
+
+        def choice(w=None):
+            """Auswahlfeld der Partitionen auf der gezeigten Seite"""
+            w = w or m.stack.get_visible_child()
+            return w if isinstance(w, Gtk.ComboBoxText) else next(filter(None, map(choice, w.get_children())), None) if isinstance(w, Gtk.Container) else None
+        for k, count in ((0, 160), (1, 320)):
+            m.selection_page()
+            choice().set_active(k)
+            self.assertIs(m.tree.fs, m.volumes[k][1])
+            self.until(lambda: not m.tree.scanning)
+            m.tree.toggle(m.tree.root)
+            m._start_files()
+            self.until(lambda: self.title == "Rettung abgeschlossen")
+            self.assertGreaterEqual(m.recovery.session.db.execute("SELECT count(*) FROM dateien WHERE zustand = 'vollständig'").fetchone()[0], count, "gleichnamige Dateien fehlen")
+            m.selection_page()
+            self.assertEqual(choice().get_active(), k, "das Auswahlfeld nennt eine andere Partition, als der Baum zeigt")
+        self.assertEqual(self.messages, [])
+
     def test_anhalten_und_fortsetzen(self):
         m = self.main
         self.practice()
@@ -95,6 +158,36 @@ class Oberflaeche(unittest.TestCase):
         m._run_files([])
         self.until(lambda: self.title == "Rettung abgeschlossen")
         self.assertEqual(self.messages, [])
+
+    def test_laufwerk_sichern(self):
+        from rettungsanker.core import devices
+        m = self.main
+        self.practice()
+        before = self.title
+        with mock.patch.object(devices, "check_target", return_value=devices.TargetCheck(1000)):
+            m._image()
+            self.until(lambda: self.messages)
+        self.assertIn("fehlt Platz", self.messages.pop()[1])
+        self.until(lambda: self.title == before)                     # zurück zur Auswahl des Vorgehens
+        source = m.recovery.source
+        source.delay = 0.02
+        m._image()
+        self.until(lambda: "von 269 MB" in m.remaining.get_text() and m.bar.get_fraction() > 0)
+        m._note("warnung", "Das Laufwerk antwortet nicht mehr.")
+        self.until(lambda: m.stack.get_visible_child().notes.get_children())
+        m._stop_now()
+        self.until(lambda: self.title == "Angehalten")
+        source.delay = 0
+        m._read_image()
+        self.until(lambda: self.title == "Das Laufwerk ist gesichert")
+        m.choose_folder = lambda *a: self.tmp
+        m._export()
+        self.until(lambda: self.messages)
+        self.assertEqual(self.messages[0][0], "Abbild gespeichert")
+        self.assertEqual((self.tmp / "laufwerk.img").stat().st_size, source.size)
+        m.selection_page()
+        m._deleted()
+        self.until(lambda: self.title == "0 gelöschte Dateien")
 
     def test_seiten_oeffnen(self):
         m = self.main

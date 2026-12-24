@@ -11,9 +11,21 @@ import sys
 import threading
 from pathlib import Path
 
+from .. import helper
 from ..errors import RettungError, SourceGone
 
-HELPER = Path(__file__).resolve().parents[1] / "helper.py"
+HELPER = Path(helper.__file__).resolve()
+
+
+def elevate() -> list[str]:
+    """Womit das Hilfsprogramm Administratorrechte bekommt: Passwortfenster, im Textterminal notfalls sudo oder doas."""
+    if os.geteuid() == 0:
+        return []
+    if shutil.which("pkexec"):
+        return ["pkexec"]
+    if sys.stdin and sys.stdin.isatty() and (tool := next(filter(shutil.which, ("sudo", "doas")), None)):
+        return [tool]
+    raise RettungError("Für den Zugriff auf Laufwerke wird das Programm pkexec (Paket polkit) benötigt.")
 
 
 class Access:
@@ -28,14 +40,11 @@ class Access:
             return
         command = self._command
         if command is None:
-            python = os.path.realpath(sys.executable)
-            if os.geteuid() == 0:
-                command = [python, "-I", str(HELPER)]
-            elif shutil.which("pkexec"):
-                command = ["pkexec", python, "-I", str(HELPER)]
-            else:
-                raise RettungError("Für den Zugriff auf Laufwerke wird das Programm pkexec (Paket polkit) benötigt.")
+            command = [*elevate(), os.path.realpath(sys.executable), "-I", str(HELPER)]
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        for s in (ours, theirs):                           # FreeBSD erlaubt sonst nur 8 KB je Nachricht, SMART-Werte sind länger
+            for option in (socket.SO_SNDBUF, socket.SO_RCVBUF):
+                s.setsockopt(socket.SOL_SOCKET, option, 1 << 18)
         try:
             self._process = subprocess.Popen(command, stdin=theirs, stdout=subprocess.DEVNULL)
         except OSError as e:
@@ -49,7 +58,7 @@ class Access:
         except RettungError as e:
             self.close()
             raise RettungError("Ohne Passwort kann das Programm nicht auf das Laufwerk zugreifen.") from e
-        if hello.get("version") != 1:
+        if hello.get("version") != helper.VERSION:
             self.close()
             raise RettungError("Das Hilfsprogramm passt nicht zu dieser Programmversion.")
 
@@ -57,11 +66,13 @@ class Access:
         assert self._sock is not None
         try:
             self._sock.sendall(json.dumps(message).encode())
-            data, fds, _, _ = socket.recv_fds(self._sock, 1 << 18, 1)
+            # nicht socket.recv_fds: Das reserviert für den Dateizeiger zu wenig Platz, und FreeBSD verwirft ihn dann
+            data, extra, _, _ = self._sock.recvmsg(1 << 18, socket.CMSG_SPACE(4))
         except OSError as e:
             raise RettungError("Die Verbindung zum Hilfsprogramm ist abgebrochen.") from e
         if not data:
             raise RettungError("Das Hilfsprogramm wurde beendet.")
+        fds = [int.from_bytes(d[:4], sys.byteorder) for level, kind, d in extra if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS)]
         return json.loads(data), fds[0] if fds else -1
 
     def ask(self, command: str, path: str, **more: object) -> tuple[dict, int]:
@@ -73,7 +84,7 @@ class Access:
     def open(self, node: str) -> int:
         """Laufwerk ausschließlich lesend öffnen."""
         try:
-            return os.open(node, os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC)
+            return helper.claim(node)
         except PermissionError:
             pass
         except OSError as e:
@@ -93,10 +104,10 @@ class Access:
         reply, _ = self.ask("smart", node)
         return reply.get("smart", {})
 
-    def prepare(self, node: str) -> None:
-        """Schreibschutz im System setzen und Stromsparen abschalten; Misserfolg ist kein Hindernis."""
-        for command in ("schutz", "ruhig"):
-            self.ask(command, node)
+    def prepare(self, node: str) -> bool:
+        """Schreibschutz im System setzen und Stromsparen abschalten; Misserfolg ist kein Hindernis. -> Schreibschutz aktiv?"""
+        replies = [self.ask(command, node)[0] for command in ("schutz", "ruhig")]
+        return "fehler" not in replies[0]
 
     def revive(self, node: str) -> None:
         self.ask("wecken", node)

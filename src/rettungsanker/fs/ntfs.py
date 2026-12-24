@@ -6,14 +6,17 @@ from bisect import bisect_right
 from collections.abc import Iterator
 
 from ..core.reader import Reader
-from ..errors import RettungError, Unreadable
-from .base import HOLE, Extent, FileSystem, Layout, Listing, Node, Tick, Unit
+from ..errors import NotStored, RettungError, Unreadable
+from .base import ABSENT, HOLE, ONLINE, Extent, FileSystem, Layout, Listing, Node, Tick, Unit
 
 EPOCH = 11644473600
 REF = 0xFFFFFFFFFFFF
-STANDARD, ATTR_LIST, FILE_NAME, DATA, INDEX_ROOT, INDEX_ALLOC, BITMAP = 0x10, 0x20, 0x30, 0x80, 0x90, 0xA0, 0xB0
+STANDARD, ATTR_LIST, FILE_NAME, DATA, INDEX_ROOT, INDEX_ALLOC, BITMAP, REPARSE_POINT = 0x10, 0x20, 0x30, 0x80, 0x90, 0xA0, 0xB0, 0xC0
 IN_USE, DIRECTORY = 1, 2
-REPARSE = 0x400
+# Analysepunkte (Reparse Points) kennzeichnen Verknüpfungen, aber auch Cloud-Ordner wie OneDrive und ausgelagerte Inhalte. Welche Art es ist, sagt die Kennung.
+REPARSE, ALIAS = 0x400, 0x20000000                        # Dateiattribut; Bit der Kennung: steht für einen anderen Ort, also eine Verknüpfung
+PACKED = {0x80000017: "Windows hat diese Datei platzsparend gepackt (CompactOS). Das lässt sich noch nicht lesen.",
+          0x80000013: "Der Inhalt liegt im Deduplizierungsspeicher von Windows Server. Das lässt sich noch nicht lesen."}
 Run = tuple[int, int, int | None]                          # (VCN, Anzahl Cluster, LCN oder None = Loch)
 
 
@@ -133,18 +136,19 @@ class Ntfs(FileSystem):
 
     # -- Öffnen
     @staticmethod
-    def _boot(reader: Reader, start: int, size: int) -> bytes | None:
+    def _boot(reader: Reader, start: int, size: int, copies: bool = True) -> bytes | None:
         """Startsektor oder seine Sicherungskopie am Ende der Partition."""
         from . import try_meta
-        for at in (start, start + size - 512, start + size - 4096):
+        for at in (start, start + size - 512, start + size - 4096)[:3 if copies else 1]:
             b = try_meta(reader, at, 512)
-            if b and b[3:11] == b"NTFS    " and struct.unpack_from("<H", b, 11)[0] in (512, 1024, 2048, 4096):
-                return b
+            if b and b[3:11] == b"NTFS    " and (sector := struct.unpack_from("<H", b, 11)[0]) in (512, 1024, 2048, 4096):
+                if at == start or start + struct.unpack_from("<Q", b, 40)[0] * sector == at:   # sonst gehört die Kopie zu einer anderen Partition
+                    return b
         return None
 
     @classmethod
-    def detect(cls, reader: Reader, start: int, size: int) -> bool:
-        return cls._boot(reader, start, size) is not None
+    def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:
+        return cls._boot(reader, start, size, copies) is not None
 
     def __init__(self, reader: Reader, start: int, size: int):
         super().__init__(reader, start, size)
@@ -154,8 +158,8 @@ class Ntfs(FileSystem):
         sector, per = struct.unpack_from("<H", b, 11)[0], b[13]
         self.cluster = sector * (per if per <= 128 else 1 << (256 - per))
         sectors, mft, mirror = struct.unpack_from("<QQQ", b, 40)
-        self.volume_size = min(size, (sectors + 1) * sector) if sectors else size
-        self.clusters = self.volume_size // self.cluster
+        whole = (sectors + 1) * sector if sectors else size  # kann bei abgebrochenen Abbildern über das Ende hinausreichen
+        self.volume_size, self.clusters = min(size, whole), whole // self.cluster
         n = struct.unpack_from("<b", b, 64)[0]
         self.record_size = 1 << -n if n < 0 else n * self.cluster
         if self.record_size not in (1024, 2048, 4096):
@@ -303,9 +307,11 @@ class Ntfs(FileSystem):
         """$FILE_NAME auswerten; reine DOS-Kurznamen werden übergangen."""
         if len(c) < 66 or c[65] == 2:
             return None
-        size, flags = struct.unpack_from("<QI", c, 48)
-        name = c[66:66 + 2 * c[64]].decode("utf-16le", "replace")
-        return Node(ref, name, bool(flags & 0x10000000), size, filetime(struct.unpack_from("<Q", c, 16)[0]), link="Verknüpfung" if flags & REPARSE else "")
+        used, size, flags, tag = struct.unpack_from("<QQII", c, 40)
+        name, link = c[66:66 + 2 * c[64]].decode("utf-16le", "replace"), ""
+        if flags & REPARSE:
+            link = "Verknüpfung" if tag & ALIAS else ONLINE if size and not used and tag not in PACKED else ""
+        return Node(ref, name, bool(flags & 0x10000000), 0 if link == ONLINE else size, filetime(struct.unpack_from("<Q", c, 16)[0]), link=link)
 
     # -- Inhalt
     def layout(self, node: Node) -> Layout:
@@ -323,8 +329,11 @@ class Ntfs(FileSystem):
         parts = sorted((a for a in attrs if a.type == DATA and not a.name), key=lambda a: a.vcn)
         if not parts:
             return Layout(0, inline=b"", note="kein Inhalt gespeichert (Platzhalter)")
-        head = parts[0]
+        head, tag = parts[0], self._tag(attrs)
+        away = bool(tag) and not tag & ALIAS               # unbelegte Stellen sind dann keine Nullen: Ihr Inhalt liegt woanders, meist in der Cloud
         if head.content is not None:
+            if away and head.content and not any(head.content):
+                raise self._elsewhere(tag)
             return Layout(len(head.content), inline=head.content)
         if head.vcn:
             raise Unreadable("Der Anfang der Datenzuordnung fehlt")
@@ -332,10 +341,28 @@ class Ntfs(FileSystem):
             raise RettungError("Die Datei ist mit Windows (EFS) verschlüsselt.")
         runs = [r for a in parts for r in a.runs]
         size, valid = head.size, min(head.init, head.size)
-        return self._packed(runs, size, valid, 1 << head.unit) if head.flags & 1 and head.unit else self._plain(runs, size, valid)
+        if away and size and all(lcn is None for _, _, lcn in runs):
+            raise self._elsewhere(tag)
+        if head.flags & 1 and head.unit:
+            return self._packed(runs, size, valid, 1 << head.unit)
+        out = self._plain(runs, size, valid)
+        if away:                                           # nur zum Teil heruntergeladen
+            spots = [(vcn * self.cluster, (vcn + n) * self.cluster) for vcn, n, lcn in runs if lcn is None] + [(sum(n for _, n, _ in runs) * self.cluster, size)]
+            out.extents = [e for e in out.extents if e.source != HOLE] + [Extent(a, ABSENT, min(b, size) - a) for a, b in spots if a < min(b, size)]
+        return out
+
+    def _tag(self, attrs: list[Attr]) -> int:
+        """Kennung des Analysepunkts, 0 ohne"""
+        a = next((a for a in attrs if a.type == REPARSE_POINT), None)
+        raw = b"" if a is None else self._read_runs(a.runs, 0, 4, "Kennung") if a.content is None else a.content
+        return int.from_bytes(raw[:4], "little")
+
+    @staticmethod
+    def _elsewhere(tag: int) -> RettungError:
+        return RettungError(PACKED[tag]) if tag in PACKED else NotStored("Hier liegt nur ein Platzhalter. Den Inhalt gibt es beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive.")
 
     def _check(self, lcn: int, count: int) -> None:
-        if lcn < 0 or (lcn + count) * self.cluster > self.volume_size + self.cluster:
+        if lcn < 0 or lcn + count > self.clusters + 1:
             raise RettungError("Die Datenzuordnung ist beschädigt.")
 
     def _plain(self, runs: list[Run], size: int, valid: int) -> Layout:

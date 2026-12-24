@@ -14,6 +14,10 @@ class SafetyError(RettungError):
     """Eine Sicherheitsprüfung hat den Vorgang verweigert."""
 
 
+class NotStored(RettungError):
+    """Auf dem Laufwerk liegt nur ein Platzhalter für eine Datei in der Cloud."""
+
+
 class Cancelled(Exception):
     """Der Anwender hat angehalten. Der Stand ist gespeichert."""
 

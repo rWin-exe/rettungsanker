@@ -148,6 +148,13 @@ def checkable(data: bytes, name: str = "") -> bool:
 
 def verify(data: bytes, name: str = "") -> Verdict:
     """Unversehrtheit bestimmen. Nur strong=True belegt, dass wirklich jedes Byte stimmt."""
+    try:
+        return _verify(data, name)
+    except (ValueError, LookupError, ArithmeticError, struct.error, zlib.error):
+        return Verdict(False, False, "Aufbau beschädigt")
+
+
+def _verify(data: bytes, name: str) -> Verdict:
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return _png(data)
     if data[:4] in (b"PK\x03\x04", b"PK\x05\x06"):

@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import numpy as np
-from gi.repository import Gdk, GLib, Gtk, Pango
+from gi.repository import Gdk, Gtk, Pango
 
 CSS = b"""
 .titel { font-size: 170%; font-weight: 600; }
@@ -35,7 +35,7 @@ def add_class(w: Gtk.Widget, *names: str) -> Gtk.Widget:
 
 
 def label(text: str = "", *classes: str, wrap: bool = True, select: bool = False, xalign: float = 0.0, width: int = -1) -> Gtk.Label:
-    x = Gtk.Label(label=text, xalign=xalign, selectable=select)
+    x = Gtk.Label(label=text.encode("utf-8", "replace").decode(), xalign=xalign, selectable=select)   # Namen alter Systeme sind nicht immer gültiges UTF-8
     if wrap:
         x.set_line_wrap(True)
         x.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -82,13 +82,19 @@ def tag(text: str, kind: str = "") -> Gtk.Label:
 class Page(Gtk.Box):
     """Seite mit Überschrift, Erklärung, Inhalt und Fußleiste"""
 
-    def __init__(self, title: str, text: str = "", *, scroll: bool = True):
+    def __init__(self, title: str, text: str = "", *, scroll: bool = True, logo: str = ""):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.title = title
-        head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_start=28, margin_end=28, margin_top=22, margin_bottom=12)
+        head = Gtk.Box(spacing=16, margin_start=28, margin_end=28, margin_top=22, margin_bottom=12)
+        if logo and Gtk.IconTheme.get_default().lookup_icon(logo, 64, 0):    # has_icon kennt nur eingerichtete Symbole
+            image = Gtk.Image.new_from_icon_name(logo, Gtk.IconSize.DIALOG)
+            image.set_pixel_size(64)
+            head.pack_start(image, False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
         self.heading, self.intro = label(title, "titel"), label(text, width=100)
-        head.pack_start(self.heading, False, False, 0)
-        head.pack_start(self.intro, False, False, 0)
+        words.pack_start(self.heading, False, False, 0)
+        words.pack_start(self.intro, False, False, 0)
+        head.pack_start(words, True, True, 0)
         self.intro.set_no_show_all(not text)
         self.pack_start(head, False, False, 0)
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=28, margin_end=28, margin_top=6, margin_bottom=16)
@@ -100,17 +106,6 @@ class Page(Gtk.Box):
             self.pack_start(self.body, True, True, 0)
         self.foot = Gtk.Box(spacing=10, margin_start=28, margin_end=28, margin_top=12, margin_bottom=18)
         self.pack_end(self.foot, False, False, 0)
-
-    def say(self, text: str) -> None:
-        self.intro.set_text(text)
-        self.intro.set_no_show_all(False)
-        self.intro.show()
-
-    def clear(self) -> None:
-        for box in (self.body, self.foot):
-            for c in box.get_children():
-                box.remove(c)
-                c.destroy()
 
 
 def notice(text: str, kind: str = "") -> Gtk.Widget:
@@ -161,7 +156,3 @@ class BlockMapView(Gtk.DrawingArea):
                 cr.set_source_rgba(0.90, 0.45, 0.05, 1)
                 cr.fill()
         return False
-
-
-def later(milliseconds: int, action: Callable[[], object]) -> int:
-    return GLib.timeout_add(milliseconds, lambda: action() and False)

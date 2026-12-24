@@ -250,6 +250,10 @@ KINDS: tuple[tuple[str, int, bytes, Callable[[View], int | None]], ...] = (
     ("7z", 0, b"7z\xbc\xaf\x27\x1c", _seven), ("mp3", 0, b"ID3", _mp3), ("bmp", 0, b"BM", _bmp))
 
 
+FAMILY = {**dict.fromkeys("docx xlsx pptx odt ods odp epub jar apk".split(), "zip"), **dict.fromkeys(("m4a", "mov", "heic"), "mp4"), **dict.fromkeys(("avi", "webp"), "wav"),
+          **dict.fromkeys(("xls", "ppt"), "doc")}       # genauere Endung -> Art, an deren Dateianfang sie zunächst erkannt wird
+
+
 def _extension(ext: str, v: View) -> str:
     if ext == "zip":
         d = v(0, 6000)
@@ -269,10 +273,10 @@ def _extension(ext: str, v: View) -> str:
 
 def search(reader: Reader, areas: list[tuple[int, int]] | None = None, *, kinds: set[str] | None = None, step: int = 512, tick: Callable[[], None] = lambda: None,
            on_step: Callable[[int, int], None] = lambda done, total: None) -> Iterator[Find]:
-    """Bereiche nach Dateianfängen absuchen. areas: (Anfang, Länge), z. B. nur die freien Bereiche."""
-    areas = areas or [(0, reader.size)]
+    """Bereiche nach Dateianfängen absuchen. areas: (Anfang, Länge), z. B. nur die freien Bereiche. kinds: nur diese Endungen; "zip" schließt docx usw. ein"""
+    areas = [(0, reader.size)] if areas is None else areas
     total, done = sum(n for _, n in areas), 0
-    wanted = [k for k in KINDS if kinds is None or k[0] in kinds]
+    wanted = [k for k in KINDS if kinds is None or k[0] in kinds or any(FAMILY.get(x) == k[0] for x in kinds)]
     for start, length in areas:
         at, end, resume = start // step * step, min(start + length, reader.size), 0
         while at < end:
@@ -296,6 +300,8 @@ def search(reader: Reader, areas: list[tuple[int, int]] | None = None, *, kinds:
                 if size is None or abs(size) < 64:
                     continue
                 found = Find(offset, min(abs(size), reader.size - offset), _extension(ext, v), size > 0)
+                if kinds is not None and not {ext, found.ext} & kinds:
+                    continue
                 if found.sure and found.ext in ("docx", "xlsx", "pptx", "odt", "ods", "odp", "zip", "pdf", "psd", "jar", "apk", "epub"):
                     resume = max(resume, offset + found.size)   # eingebettete Bilder nicht einzeln melden
                 yield found
