@@ -18,6 +18,7 @@
 ## Funktionen
 
 - **Retten:** Dateien und Ordner auswählen, die kleinsten zuerst. Jederzeit anhalten und an derselben Stelle weitermachen, auch wenn das Laufwerk zwischendurch ausfällt.
+- **Abbild:** Ein noch gut lesbares Laufwerk ganz sichern. Leere Bereiche brauchen auf dem Ziel keinen Platz.
 - **Diagnose:** Eigenangaben des Laufwerks und eine Leseprobe ergeben eine klare Empfehlung.
 - **Dateisysteme:** NTFS, FAT12/16/32, exFAT und ext2/3/4, auch mit beschädigten Verzeichnissen oder zerstörter Partitionstabelle.
 - **Gelöschtes:** Dateien samt Namen und Ordner bei NTFS, FAT und exFAT. Ganz ohne Verzeichnis findet die Suche 13 Dateiarten an ihrem Aufbau, auch in gelöschten Partitionen.

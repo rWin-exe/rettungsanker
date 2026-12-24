@@ -18,6 +18,7 @@
 ## Features
 
 - **Recover:** Choose files and folders, smallest first. Stop at any time and carry on where you left off, even if the drive drops out in between.
+- **Image:** Save a drive that is still readable as a whole. Empty areas take no space on the target.
 - **Diagnose:** The drive's own health data and a read test lead to a clear recommendation.
 - **File systems:** NTFS, FAT12/16/32, exFAT and ext2/3/4, even with damaged directories or a destroyed partition table.
 - **Deleted files:** With their names and folders on NTFS, FAT and exFAT. Without any directory, the search recognises 13 file types by their structure, even in deleted partitions.

@@ -24,6 +24,7 @@ Stand: 24.12.2026, Version 1.1.0. Alle geplanten Teile sind fertig und getestet.
   GitHub führt sie bei jeder Änderung unter Linux (Python 3.11 und 3.14) und FreeBSD aus.
 - Echte Blockgeräte mit Lesefehlern, die der Kernel meldet (`tests/test_geraet.py`): Loop-Gerät unter Linux, md unter FreeBSD 15.2. Geprüft sind
   der ganze Ablauf, das Hilfsprogramm, der Schreibschutz und die Ablehnung eingehängter Laufwerke.
+- Größenordnung: Auswahl mit 320.000 Dateien, Bericht mit 300.000, Verwaltung eines Abbilds mit 64 GB (rund 0,1 GB Arbeitsspeicher je TB).
 - Sitzungen der Version 1.0.0 lassen sich fortsetzen, auch wenn danach die Partition gewechselt wird.
 - Zufallstests mit einigen Tausend verfälschten Dateien und Dateisystemen; der Rechenkern dabei unter AddressSanitizer.
 - Gespeicherte Verzeichnisdaten einer echten, kranken SSD: 13.434 Einträge genau wie in der ersten Rettung, 79 zusätzliche.
@@ -31,6 +32,7 @@ Stand: 24.12.2026, Version 1.1.0. Alle geplanten Teile sind fertig und getestet.
 - Generalprobe mit allen 279 beschädigten Dateien der ersten Rettung: gut 5 Minuten, kein Absturz. 46 Dateien aus Kopien ergänzt,
   alle identisch mit dem von Hand geprüften Ergebnis; 124 weitere repariert.
 - **Noch nicht an einem echten kranken Laufwerk erprobt:** das Passwortfenster (pkexec), die SMART-Abfrage hinter USB-Adaptern, ein vollständiges Laufwerksabbild.
+  OneDrive-Ordner und Platzhalter sind nach der Dokumentation von Microsoft nachgestellt, nicht an einem echten Windows geprüft.
 
 ## Regeln, die nicht aufgeweicht werden dürfen
 
