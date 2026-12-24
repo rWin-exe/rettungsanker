@@ -1,4 +1,4 @@
-"""Partitionstabellen mit einer einzigen Partition ab 1 MB schreiben, damit die Tests ohne sfdisk auskommen."""
+"""Partitionstabellen schreiben, damit die Tests ohne sfdisk auskommen. Die erste Partition beginnt bei 1 MB."""
 import struct
 import uuid
 import zlib
@@ -19,6 +19,16 @@ def table(sectors: int, body: bytes, rest: int = 3 << 20) -> bytes:
     disk[446:462] = b"\0\0\x02\0\xee\xff\xff\xff" + struct.pack("<II", 1, last)
     disk[510:512] = b"\x55\xaa"
     return bytes(disk)
+
+
+def several(*bodies: bytes) -> bytes:
+    """Bis zu vier Partitionen hintereinander, Tabelle im alten Format (MBR)"""
+    table, at = bytearray(1 << 20), 2048
+    for i, body in enumerate(bodies):
+        struct.pack_into("<4xB3xII", table, 446 + 16 * i, 7, at, len(body) // 512)
+        at += len(body) // 512
+    table[510:512] = b"\x55\xaa"
+    return b"".join([table, *bodies])
 
 
 def old_table(sectors: int, body: bytes, rest: int = 3 << 20) -> bytes:

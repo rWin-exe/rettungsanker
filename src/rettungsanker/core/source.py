@@ -24,6 +24,15 @@ MEDIA_SIZE = 0x80081272 if sys.platform == "linux" else 0x40086481   # BLKGETSIZ
 _GONE = {errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.EBADF, errno.ESHUTDOWN}
 
 
+def readable(name: str | bytes | os.PathLike[str]) -> str:
+    """Dateiname oder Pfad eines Linux-Systems als Text. Alte Systeme schrieben Umlaute in Latin-1 statt in UTF-8."""
+    raw = os.fsencode(name)
+    try:
+        return raw.decode()
+    except UnicodeDecodeError:
+        return "/".join(map(readable, raw.split(b"/"))) if b"/" in raw else raw.decode("latin-1")
+
+
 class Source:
     """Gemeinsame Schnittstelle. offset und length sind Vielfache von BLOCK (außer am Quellenende)."""
 
@@ -53,7 +62,7 @@ class ImageSource(Source):
         except OSError as e:
             raise RettungError(f"Abbild lässt sich nicht öffnen: {self.path} ({e.strerror})") from e
         self.size = os.lseek(self._fd, 0, os.SEEK_END)
-        self.name = self.path.name
+        self.name = readable(self.path.name)
         self.identity = f"abbild:{self.path.resolve()}:{self.size}"
 
     def read(self, offset: int, length: int) -> bytes:

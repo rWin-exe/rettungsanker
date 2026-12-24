@@ -4,6 +4,7 @@ from __future__ import annotations
 import struct
 
 from ..core.reader import Reader
+from ..core.source import readable
 from ..errors import RettungError, Unreadable
 from .base import HOLE, Extent, FileSystem, Layout, Listing, Node
 
@@ -168,9 +169,9 @@ class Ext(FileSystem):
                 ino, length, n, kind = struct.unpack_from("<IHBB", raw, pos)
                 if length < 8 or pos + length > len(raw):
                     break
-                name = raw[pos + 8:pos + 8 + n].decode("utf-8", "replace")
+                name = readable(stored := raw[pos + 8:pos + 8 + n])
                 if ino and n and name not in (".", "..") and not (node.id == 2 and name == "lost+found"):
-                    out[name] = Node(ino, name, kind == 2, key=kind)
+                    out[stored] = Node(ino, name, kind == 2, key=kind)
                 pos += length
         for n in out.values():
             try:

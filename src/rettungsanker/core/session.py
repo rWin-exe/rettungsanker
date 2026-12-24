@@ -11,7 +11,8 @@ import sqlite3
 import time
 import unicodedata
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from itertools import count, islice
 from pathlib import Path
 
 from .. import __version__
@@ -34,17 +35,24 @@ RESERVED = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", re.I)
 
 def safe_name(name: str, strict: bool = False) -> str:
     """Namen aus beschädigten Verzeichnissen entschärfen. strict: auch für exFAT/NTFS-Ziele zulässig."""
-    name = unicodedata.normalize("NFC", name).replace("/", "_").replace("\0", "_")
+    name = unicodedata.normalize("NFC", name).encode("utf-8", "replace").decode().replace("/", "_").replace("\0", "_")
     if strict:
         name = "".join("_" if c in '<>:"\\|?*' or ord(c) < 32 else c for c in name).rstrip(" .") or "_"
         if RESERVED.match(name):
             name = "_" + name
-    raw = name.encode("utf-8", "replace")
+    raw = name.encode()
     if len(raw) > 240:                                     # Dateisysteme erlauben höchstens 255 Bytes
         _, dot, ext = name.rpartition(".")
         ext = dot + ext if dot and len(ext) < 12 else ""
         name = raw[:240 - len(ext.encode())].decode("utf-8", "ignore") + ext
     return name if name not in ("", ".", "..") else "_unbenannt"
+
+
+def numbered(path: str) -> Iterator[str]:
+    """brief.txt, brief (2).txt, brief (3).txt …"""
+    stem, ext = os.path.splitext(path)
+    yield path
+    yield from (f"{stem} ({k}){ext}" for k in count(2))
 
 
 def free_name(target: Path, name: str) -> Path:
@@ -56,6 +64,10 @@ class Session:
     def __init__(self, folder: Path, *, create: bool = False, observer: Callable[[str, str], None] | None = None):
         folder = folder.absolute()                         # ein relativer Pfad gälte nur bis zum nächsten Aufruf aus einem anderen Ordner
         self.folder, self._observer = folder, observer
+        try:
+            str(folder).encode()
+        except UnicodeEncodeError as e:                    # stammt von einem alten System; der Stand ließe sich dort nicht speichern
+            raise RettungError("Der Name dieses Ordners enthält Zeichen, die kein gültiges UTF-8 sind. Bitte umbenennen oder einen anderen Ordner wählen.") from e
         if create:
             try:
                 folder.mkdir(parents=False)                # schlägt absichtlich fehl, wenn es den Ordner schon gibt
@@ -90,7 +102,7 @@ class Session:
 
     # -- Einstellungen und Protokoll
     def set(self, key: str, value: object) -> None:
-        self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, json.dumps(value, ensure_ascii=False)))
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, json.dumps(value)))
         self.db.commit()
 
     def get(self, key: str, default: object = None):
@@ -144,11 +156,9 @@ class Session:
             if not folder.resolve().is_relative_to(self.folder.resolve()):
                 raise SafetyError("Der Zielpfad verlässt den Rettungsordner.")
             self._ready.add(folder)
-        stem, ext = os.path.splitext(parts[-1])
-        for k in range(1, 1000):
-            target = folder / (parts[-1] if k == 1 else f"{stem} ({k}){ext}")
+        for name in islice(numbered(parts[-1]), 1000):
             try:
-                os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+                os.close(os.open(target := folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
                 return target
             except FileExistsError:
                 continue

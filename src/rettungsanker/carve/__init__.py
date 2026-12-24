@@ -274,7 +274,7 @@ def _extension(ext: str, v: View) -> str:
 def search(reader: Reader, areas: list[tuple[int, int]] | None = None, *, kinds: set[str] | None = None, step: int = 512, tick: Callable[[], None] = lambda: None,
            on_step: Callable[[int, int], None] = lambda done, total: None) -> Iterator[Find]:
     """Bereiche nach Dateianfängen absuchen. areas: (Anfang, Länge), z. B. nur die freien Bereiche. kinds: nur diese Endungen; "zip" schließt docx usw. ein"""
-    areas = areas or [(0, reader.size)]
+    areas = [(0, reader.size)] if areas is None else areas
     total, done = sum(n for _, n in areas), 0
     wanted = [k for k in KINDS if kinds is None or k[0] in kinds or any(FAMILY.get(x) == k[0] for x in kinds)]
     for start, length in areas:

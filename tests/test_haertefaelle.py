@@ -1,12 +1,15 @@
 """Härtefälle: Was früher zu falschen Ergebnissen, verlorenen Dateien oder einem Abbruch der ganzen Rettung führte."""
 import contextlib
 import io
+import json
 import lzma
 import os
 import random
 import shutil
 import sqlite3
 import struct
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -15,11 +18,12 @@ from unittest import mock
 
 import hilfe
 from fixtures.erzeugen import inhalt
+from fixtures.gpt import several
 from test_nachbereitung import Speicher, image
 
 from rettungsanker import cli
-from rettungsanker.core import devices, finish, practice, report, store
-from rettungsanker.core.finish import Finisher
+from rettungsanker.core import devices, finish, merge, practice, report, store
+from rettungsanker.core.finish import Finisher, _Workshop
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery, match
 from rettungsanker.core.rescue import FileRescue, Policy
@@ -121,6 +125,128 @@ class Partitionen(Haertefall):
             d[offset:offset + len(magic)] = magic
             with self.assertRaisesRegex(RettungError, word):
                 open_fs(self.reader(d), 0, len(d))
+
+
+class ZweiPartitionen(Haertefall):
+    """In einer Sitzung lassen sich nacheinander mehrere Partitionen retten, etwa C: und D:."""
+
+    def setUp(self):
+        """Zwei Partitionen mit denselben Pfaden und Eintragsnummern, aber anderem Inhalt in einer Datei"""
+        super().setUp()
+        self.want = [inhalt(), inhalt()]
+        bodies = [fixture("ntfs"), fixture("ntfs")]
+        at = bodies[1].index(self.want[1]["groß.bin"][:4096])
+        bodies[1][at:at + 4096] = random.Random(9).randbytes(4096)
+        self.want[1]["groß.bin"] = bytes(bodies[1][at:at + 4096]) + self.want[1]["groß.bin"][4096:]
+        (self.tmp / "platte.img").write_bytes(several(*bodies))
+        self.r = Recovery.start(str(self.tmp / "platte.img"), self.tmp)
+        self.addCleanup(lambda: self.r.close())
+        fs = self.r.open_volume(self.r.volumes()[0])
+        big = next(n for n in fs.listdir(fs.root()).nodes if n.name == "groß.bin")
+        self.lost = (fs.start + fs._record_offset(big.id)) // BLOCK
+
+    def rescue(self, k, items=None):
+        fs = self.r.open_volume(self.r.volumes()[k])
+        self.r.rescue_files([("", fs.root())] if items is None else items, Policy(retries=1))
+
+    def compare(self, k, folder=""):
+        """-> Pfade, die als vollständig gelten; jeder einzelne muss stimmen"""
+        good = {p.removeprefix(folder): Path(o).read_bytes() for p, z, o in self.r.session.db.execute("SELECT pfad, zustand, ausgabe FROM dateien") if z == "vollständig" and p.startswith(folder)}
+        for p, d in good.items():
+            if p in self.want[k]:
+                self.assertEqual(d, self.want[k][p], p)
+        return set(good)
+
+    def test_nichts_vermischt_sich(self):
+        self.r.reader.source = FaultySource(self.r.source, {self.lost})       # Dateieintrag von groß.bin in der ersten Partition unlesbar
+        self.r.reader.map.mark_bad(self.lost)
+        self.rescue(0)
+        self.assertNotIn("groß.bin", self.compare(0))
+        self.rescue(1)
+        folder = self.r.session.get("partitionen")[1][2] + "/"
+        self.assertTrue(folder.startswith("Partition 2"), folder)
+        self.assertLessEqual(set(self.want[1]), self.compare(1, folder), "gleichnamige Dateien der zweiten Partition fehlen")
+        state = self.r.session.db.execute("SELECT zustand FROM dateien WHERE pfad = 'groß.bin'").fetchone()
+        self.assertNotEqual(state, ("vollständig",), "der Inhalt stammt aus der falschen Partition")
+        self.rescue(0, [])
+        self.assertEqual(len(self.r.session.get("partitionen")), 2)
+
+    def test_sitzung_der_version_1_0_0(self):
+        """Damals fehlte die Angabe der Partition. Offene Dateien gehören zu der, aus der zuletzt gerettet wurde."""
+        with mock.patch.object(FileRescue, "_round", side_effect=Cancelled), self.assertRaises(Cancelled):
+            self.rescue(0)
+        s = self.r.session
+        s.db.execute("DELETE FROM meta WHERE k = 'partitionen'")
+        for table, column in (("auswahl", "eintrag"), ("dateien", "knoten")):
+            s.db.execute(f"UPDATE {table} SET {column} = replace({column}, ', \"partition\": 0', '')")
+        self.r.close()
+        self.r = Recovery.resume(s.folder)
+        self.rescue(1)
+        self.assertLessEqual(set(self.want[0]), self.compare(0))
+        self.assertLessEqual(set(self.want[1]), self.compare(1, self.r.session.get("partitionen")[1][2] + "/"))
+
+
+class AlteNamen(Haertefall):
+    """Linux-Systeme vor 2005 schrieben Umlaute meist in Latin-1."""
+
+    def old_file(self, name, data=b"x"):
+        try:
+            path = self.tmp / os.fsdecode(name)
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(data)
+        except (OSError, UnicodeError):
+            self.skipTest("Dieses Dateisystem erlaubt nur UTF-8")
+        return path
+
+    def test_ext_mit_latin_1(self):
+        data = fixture("ext4")
+        for old, new in ((b"Datei_0001.txt", b"Gr\xf6\xdfen_001.txt"), (b"Datei_0002.txt", b"Gr\xe4\xdfen_001.txt"), (b"Datei_0003.txt", "Größen_1.txt".encode()), (b"Datei_0004.txt", b"Gr\xf6\xdfen_1.txt")):
+            self.assertEqual(data.count(old), 1)
+            at = data.index(old)
+            data[at - 2], data[at:at + len(new)] = len(new), new
+        (self.tmp / "alt.img").write_bytes(data)
+        with Recovery.start(str(self.tmp / "alt.img"), self.tmp) as r:
+            fs = r.open_volume(r.volumes()[0])
+            self.assertEqual(len(match(fs, "**/Gr??en_1.txt")), 2)
+            r.rescue_files([("", fs.root())], Policy(retries=0))
+            folder, want = r.session.folder / "1_Vollständig" / "Viele", inhalt()
+            self.assertEqual(len(list(folder.iterdir())), 150)
+            self.assertEqual((folder / "Größen_001.txt").read_bytes(), want["Viele/Datei_0001.txt"])
+            self.assertEqual((folder / "Gräßen_001.txt").read_bytes(), want["Viele/Datei_0002.txt"])
+            self.assertEqual({(folder / f"Größen_1{x}.txt").read_bytes() for x in ("", " (2)")}, {want["Viele/Datei_0003.txt"], want["Viele/Datei_0004.txt"]})
+
+    def test_alte_sicherung(self):
+        """Fremde Namen oder unlesbare Dateien in der Sicherung brachen früher die ganze Nachbereitung ab."""
+        data = random.Random(4).randbytes(40000)
+        self.old_file(b"sicherung/gesperrt.bin", data)
+        self.old_file(b"sicherung/M\xe4rz.bin", data)
+        s, r = self.rescued({"brief.bin": data}, {("brief.bin", 3)})
+        real = merge.evidence
+
+        def evidence(a, b):
+            if b.path.name == "gesperrt.bin":
+                raise PermissionError
+            return real(a, b)
+        with mock.patch.object(merge, "evidence", evidence):
+            Finisher(s, r).run([self.tmp / "sicherung"])
+        line = report.lines(s)[0]
+        self.assertEqual((line.state, Path(line.file).read_bytes()), ("ergänzt", data))
+        self.assertIn("sicherung/März.bin", line.note)
+
+    def test_abbild_und_ziel(self):
+        path = self.old_file(b"M\xe4rz.img", bytes(fixture("ext2")))
+        with Recovery.start(str(path), self.tmp) as r:
+            self.assertRegex(r.session.folder.name, "^Rettung März.img")
+        with Recovery.resume(r.session.folder) as r:
+            self.assertEqual(r.session.get("quelle"), "März.img")
+        folder = self.tmp / os.fsdecode(b"Z\xe4hler")
+        with self.assertRaisesRegex(RettungError, "UTF-8"):
+            Session(folder, create=True)
+        self.assertFalse(folder.exists())
+
+    def test_terminal_ohne_unicode(self):
+        r = subprocess.run([sys.executable, "-m", "rettungsanker", "--help"], env={**os.environ, "PYTHONIOENCODING": "ascii", "PYTHONPATH": str(hilfe.ROOT / "src")}, capture_output=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr.decode())
 
 
 class Vollstaendigkeit(Haertefall):
@@ -378,6 +504,62 @@ class Nachbereitung(Haertefall):
         self.assertLess(time.monotonic() - end, 5)
         self.assertEqual([p for p in s.folder.rglob("*") if p.is_file() and (REPAIRED in p.parts or WORK in p.parts)], [])
 
+    def test_gute_fassungen_bleiben(self):
+        """Nach dem Vergleich mit einer alten Sicherung wird oft noch einmal nachbereitet, wenn sie nicht mehr angeschlossen ist."""
+        data, other, backup = random.Random(4).randbytes(40000), random.Random(5).randbytes(40000), self.tmp / "sicherung"
+        text = hilfe.text(3000).encode()
+        s, r = self.rescued({"ganz.bin": data, "halb.bin": other, "notiz.txt": text}, {("ganz.bin", 3), ("halb.bin", 2), ("halb.bin", 5), ("notiz.txt", 1)})
+        backup.mkdir()
+        (backup / "a.bin").write_bytes(data)
+        (backup / "b.bin").write_bytes(other[:2 * 4096] + bytes(4096) + other[3 * 4096:])   # dieselbe Stelle fehlt auch hier
+        s.db.commit()
+
+        def state():
+            """Datei -> (Zustand, Fassung, Inhalt)"""
+            return {x.path: (x.state, x.file, Path(x.file).read_bytes()) for x in report.lines(s)}
+        Finisher(s, r).run([backup])
+        good = state()
+        self.assertEqual({p: z for p, (z, _, _) in good.items()}, {"ganz.bin": "ergänzt", "halb.bin": "beschädigt", "notiz.txt": "repariert"})
+        self.assertEqual(good["ganz.bin"][2], data)
+        self.assertEqual(good["halb.bin"][2], other[:2 * 4096] + bytes(4096) + other[3 * 4096:])
+        Finisher(s, r).run()                                         # die Sicherung ist noch da
+        self.assertEqual(state(), good)
+        shutil.rmtree(backup)
+        Finisher(s, r).run()
+        self.assertEqual(state(), good)
+        with mock.patch.object(_Workshop, "run", side_effect=Cancelled), self.assertRaises(Cancelled):   # angehalten, bevor etwas Neues fertig ist
+            Finisher(s, r).run()
+        self.assertEqual(state(), good)
+        self.assertFalse((s.folder / WORK).exists())
+        shutil.rmtree(s.folder / DAMAGED)                            # aufgeräumt: Ohne Rohfassung ließe sich nichts neu erzeugen
+        Finisher(s, r).run()
+        self.assertEqual(state(), good)
+
+    def test_widerlegte_fassung_verschwindet(self):
+        """Eine Kopie passte überall, wo gelesen wurde. Später Gelesenes zeigt, dass sie doch von einer anderen Datei stammt."""
+        data = random.Random(4).randbytes(40000)
+        s, r = self.rescued({"brief.bin": data}, {("brief.bin", 3), ("brief.bin", 6)})
+        (self.tmp / "sicherung").mkdir()
+        (self.tmp / "sicherung/anders.bin").write_bytes(data[:3 * 4096] + random.Random(6).randbytes(4096) + data[4 * 4096:])
+        Finisher(s, r).run([self.tmp / "sicherung"])
+        self.assertEqual(report.lines(s)[0].state, "ergänzt")
+        layout, out = s.db.execute("SELECT lage, ausgabe FROM dateien").fetchone()
+        block = json.loads(layout)["extents"][0][1] // BLOCK + 3
+        r.source.bad.clear()
+        r.fetch(block * BLOCK, BLOCK, retry=True)
+        with open(out, "r+b") as f:
+            f.seek(3 * BLOCK)
+            f.write(data[3 * BLOCK:4 * BLOCK])
+        Finisher(s, r).run()
+        line = report.lines(s)[0]
+        self.assertEqual((line.state, Path(line.file).read_bytes()), ("beschädigt", data[:6 * BLOCK] + bytes(BLOCK) + data[7 * BLOCK:]))
+
+    def test_weggeraeumte_fotos_werden_uebergangen(self):
+        """Schon verschobene Ergebnisse kommen als Vorlage für andere Fotos nicht mehr in Frage."""
+        s, r = self.rescued({f"Fotos/{x}.jpg": random.Random(i).randbytes(9000) for i, x in enumerate("abc")}, {("Fotos/a.jpg", 0)})
+        (s.folder / "1_Vollständig/Fotos/b.jpg").unlink()
+        self.assertEqual([Path(p).name for p, _ in Finisher(s, r)._photos()("Fotos/a.jpg", 9000)], ["c.jpg"])
+
     def test_nullen_waren_wirklich_nullen(self):
         """Steht in der Lücke ohnehin nur Null, belegt die eingebaute Prüfsumme das Original."""
         f = io.BytesIO()
@@ -487,7 +669,7 @@ class Ablauf(Haertefall):
 
     def test_abbild_und_suche_fortsetzen(self):
         practice.build(self.tmp / "x.img")
-        for command, more in (("abbild", []), ("suchen", ["--typ", "jpeg, wav"])):
+        for command, more in (("abbild", []), ("suchen", ["--typ", "jpeg, wav", "--ueberall"])):
             target = self.tmp / command
             target.mkdir()
             real, left = Reader._try, [60]
@@ -510,6 +692,23 @@ class Ablauf(Haertefall):
                     self.assertEqual(kinds, {"jpg", "wav"})
                 else:
                     self.assertIn("unlesbar: 0 Bytes", text)
+
+    def test_suche_umfasst_geloeschte_partitionen(self):
+        """Durchsucht wird alles, was zu keiner vorhandenen Datei gehört, nicht nur der freie Platz einer Partition."""
+        gif = b"GIF89a" + struct.pack("<HHBBB", 8, 8, 0, 0, 0) + b"," + struct.pack("<HHHHB", 0, 0, 8, 8, 0) + b"\x02\xff" + bytes(255) + b"\0;"
+        here = fixture("ext4")
+        at = here.index(inhalt()["groß.bin"][:4096])
+        here[at:at + len(gif)] = gif                                 # ein Bild in einer vorhandenen Datei
+        gone = bytearray(1 << 20)
+        gone[8192:8192 + len(gif)] = gif                             # und eines in einer Partition, die nicht mehr in der Tabelle steht
+        (self.tmp / "platte.img").write_bytes(several(here) + gone)
+        for options, count in (([], 1), (["--ueberall"], 2), (["--partition", 1], 0), (["--partition", 1, "--ueberall"], 1)):
+            code, text = call("suchen", self.tmp / "platte.img", "--ziel", self.tmp, "--typ", "gif", *options)
+            self.assertEqual((code, text.count(f"\n{count} Dateien gefunden")), (0, 1), text)
+        self.assertIn("gibt es nicht", call("suchen", self.tmp / "platte.img", "--ziel", self.tmp, "--partition", 9)[1])
+        with Recovery.start(str(self.tmp / "platte.img"), self.tmp) as r:   # so sucht das Fenster: eine Partition ist schon geöffnet
+            r.open_volume(r.volumes()[0])
+            self.assertEqual(r.search_files(kinds={"gif"}), 1)
 
     def test_unbekannte_dateiart_bei_der_suche(self):
         practice.build(self.tmp / "x.img")

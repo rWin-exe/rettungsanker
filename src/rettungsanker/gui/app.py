@@ -338,7 +338,7 @@ class Main(Gtk.Box):
                     volumes.append((v, None))
             usable = [x for x in volumes if x[1] is not None]
             if usable:
-                r.open_volume(max(usable, key=lambda x: x[0].size)[0])
+                r.use(max(usable, key=lambda x: x[0].size)[1])
             step = lambda p: GLib.idle_add(lambda: page.status.set_text(f"Leseprobe: {p.tried} Stellen geprüft, {p.failed} unlesbar") and False)
             return volumes, r.diagnose(12 if self.practice else 40, step)
         self.worker.submit(work, lambda x: self.diagnosis_page(*x), self._failed)
@@ -380,13 +380,14 @@ class Main(Gtk.Box):
             choice = Gtk.ComboBoxText()
             for v, fs in usable:
                 choice.append_text(f"{v.label or fs.kind} ({report.size(v.size)})")
-            choice.set_active(max(range(len(usable)), key=lambda i: usable[i][0].size))
-            choice.connect("changed", lambda c: self._volume(usable[c.get_active()][0]))
+            choice.set_active(next((i for i, (_, fs) in enumerate(usable) if fs is r.fs), 0))
+            choice.connect("changed", lambda c: self._load(usable[c.get_active()][1]))
             bar.pack_start(choice, False, False, 0)
         bar.pack_start(button("_Eigene Dateien vorschlagen", self._suggest, icon="user-home"), False, False, 0)
         bar.pack_start(button("Alle Haken _entfernen", lambda: self.tree.clear_all()), False, False, 0)
-        if r.fs.can_undelete:
-            bar.pack_end(button("_Gelöschte Dateien …", self._deleted, icon="user-trash"), False, False, 0)
+        self.undelete = button("_Gelöschte Dateien …", self._deleted, icon="user-trash")
+        self.undelete.set_no_show_all(True)
+        bar.pack_end(self.undelete, False, False, 0)
         p.body.pack_start(bar, False, False, 0)
         self.summary = label("", wrap=False)
         self.next_button = button("_Rettung starten", self._start_files, main=True, icon="media-playback-start")
@@ -395,13 +396,12 @@ class Main(Gtk.Box):
         p.foot.pack_end(self.next_button, False, False, 0)
         p.foot.pack_end(self.summary, False, False, 12)
         self._show(p, lambda: (self.worker.forget(), self.diagnosis_page(self.volumes, self.result)))
-        self.tree.load(r)
-        self._totals()
+        self._load(r.fs)
 
-    def _volume(self, v) -> None:
+    def _load(self, fs) -> None:
         self.worker.forget()
-        r = self.recovery
-        self.worker.submit(lambda: r.open_volume(v), lambda _: self.tree.load(r), lambda t: self.tell("Partition nicht lesbar", t))
+        self.undelete.show() if fs.can_undelete else self.undelete.hide()
+        self.tree.load(fs)
 
     def _suggest(self) -> None:
         if not self.tree.suggest():
@@ -419,15 +419,15 @@ class Main(Gtk.Box):
         self.summary.set_text(f"{files:,} Dateien, {report.size(size)}{'' if whole else ' (wird noch gezählt)'} – {spoken(seconds)}".replace(",", ".", files // 1000 and 1))
 
     def _deleted(self) -> None:
-        r = self.recovery
+        r, fs = self.recovery, self.tree.fs
         self.worker.forget()
         page = self._waiting("Gelöschte Dateien werden gesucht", "Das kann einige Minuten dauern.", stop=False)
         page.foot.pack_end(button("A_bbrechen", lambda: r.stop()), False, False, 0)
         page.show_all()
         r.clear_stop()
-        self.worker.submit(r.deleted_files, self.deleted_page, lambda t: (t and self.tell("Suche abgebrochen", t), self.selection_page()))
+        self.worker.submit(lambda: r.deleted_files(fs), lambda found: self.deleted_page(found, fs), lambda t: (t and self.tell("Suche abgebrochen", t), self.selection_page()))
 
-    def deleted_page(self, found: list) -> None:
+    def deleted_page(self, found: list, fs) -> None:
         p = Page(f"{len(found)} gelöschte Dateien", "Ob der Inhalt noch stimmt, zeigt sich erst nach dem Retten: Freigegebener Platz kann inzwischen überschrieben sein.", scroll=False)
         store = Gtk.ListStore(bool, str, str, int)
         for i, (path, n) in enumerate(found[:200000]):
@@ -462,7 +462,7 @@ class Main(Gtk.Box):
         def go() -> None:
             items = [(f"Gelöscht/{found[row[3]][0]}", found[row[3]][1]) for row in store if row[0]]
             if items:
-                self._run_files(items)
+                self._run_files(items, fs)
         p.foot.pack_end(button("_Rettung starten", go, main=True), False, False, 0)
         self._show(p, self.selection_page)
 
@@ -477,14 +477,14 @@ class Main(Gtk.Box):
         except SafetyError as e:
             if not self.ask("Der Platz könnte knapp werden", f"{e} Das Programm hält von selbst an, wenn das Ziel voll ist.", "Trotzdem starten"):
                 return
-        self._run_files(items)
+        self._run_files(items, self.tree.fs)
 
-    def _run_files(self, items: list) -> None:
+    def _run_files(self, items: list, fs=None) -> None:
         self.worker.forget()
         r = self.recovery
         self._progress_page("Dateien werden gerettet")
         show = lambda p: GLib.idle_add(self._progress, p.phase, p.round, p.files, p.complete, p.partial, p.lost, p.bytes_done, p.bytes_total, p.recovered, p.remaining, p.current)
-        self._job(lambda: (r.rescue_files(items, Policy(), show), self._finish_work(r))[1])
+        self._job(lambda: (r.rescue_files(items, Policy(), show, fs), self._finish_work(r))[1])
 
     def _image(self) -> None:
         r = self.recovery
@@ -529,11 +529,11 @@ class Main(Gtk.Box):
                       lambda text: (self._image_done(None), text and self.tell("Das Abbild wurde nicht gespeichert", text, Gtk.MessageType.WARNING)))
 
     def _search(self) -> None:
-        r, job = self.recovery, self.recovery.job              # wurde eine Suche unterbrochen, gelten ihre Angaben weiter
+        r = self.recovery
         self._progress_page("Dateien werden gesucht")
         step = lambda i, n: GLib.idle_add(lambda: (self.phase.set_text(f"{report.size(i)} von {report.size(n)} durchsucht"), self.bar.set_fraction(i / max(1, n)))[0] and False)
         show = lambda p: GLib.idle_add(self._progress, p.phase, p.round, p.files, p.complete, p.partial, p.lost, p.bytes_done, p.bytes_total, p.recovered, p.remaining, p.current)
-        self._job(lambda: (r.search_files(kinds=set(job.get("arten") or ()) or None, everywhere=bool(job.get("ueberall")), on_step=step, on_progress=show), self._finish_work(r))[1])
+        self._job(lambda: (r.search_files(**r.search_options, on_step=step, on_progress=show), self._finish_work(r))[1])
 
     def _finish_work(self, r: Recovery) -> Path:
         step = lambda what, i, n: GLib.idle_add(lambda: (self.phase.set_text(f"{what} ({i} von {n})"), self.bar.set_fraction(i / max(1, n)), self.current.set_text("Bilder, Dokumente und Ton werden so weit wie möglich wiederhergestellt."))[0] and False)

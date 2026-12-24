@@ -6,6 +6,8 @@ Eine Durchsicht des ganzen Programms: Alle gefundenen Fehler sind nachgestellt, 
 
 ### Richtige Ergebnisse
 
+- Wurden in einer Sitzung zwei Partitionen nacheinander gerettet, etwa C: und D:, konnten Dateien der ersten den Inhalt aus der zweiten bekommen, und gleichnamige Dateien der zweiten fehlten ohne Hinweis. Jeder Eintrag merkt sich jetzt seine Partition, und ab der zweiten hat jede einen eigenen Ergebnisordner.
+- Aus einer alten Sicherung ergänzte Dateien gingen bei der nächsten Nachbereitung wieder verloren, wenn die Sicherung dabei nicht angegeben war. Frühere Fassungen verschwinden jetzt erst, wenn eine mindestens gleich gute neue fertig ist.
 - Bei einem abgebrochenen Abbild galten Dateien hinter dem Ende als vollständig, obwohl sie Nullen enthielten. Sie zählen jetzt als Lücke, und das fehlende Stück wird gemeldet.
 - War das Ziel fast voll, konnte ein nur teilweise geschriebener Block unbemerkt bleiben. Die Rettung prüft jetzt jeden Schreibvorgang und hält an, solange noch Platz für den Stand ist.
 - Eine alte Sicherung mit denselben Lücken galt als vollständige Kopie. Nullen aus fremden Dateien sind kein Beleg mehr.
@@ -14,6 +16,8 @@ Eine Durchsicht des ganzen Programms: Alle gefundenen Fehler sind nachgestellt, 
 
 ### Mehr gerettete Dateien
 
+- Die Suche ohne Verzeichnis umfasst jetzt alles, was zu keiner vorhandenen Datei gehört, auch gelöschte Partitionen. Bisher durchsuchte das Fenster nur den freien Platz einer einzigen Partition, die Befehlszeile dagegen immer alles.
+- Umlaute in Latin-1, wie sie alte Linux-Systeme schrieben, werden richtig gelesen. Bisher fielen Namen wie „März.txt“ und „Mörz.txt“ zusammen, und nur eine der Dateien wurde gerettet.
 - Gelöschte Dateien behalten ihren Namen. Vorher wurde je Ordner nur eine gerettet, und sie hieß wie der Ordner.
 - Bei FAT und exFAT werden auch Dateien aus gelöschten Ordnern gefunden. Ist ihr Platz schon neu vergeben, steht das im Bericht.
 - Sind Teile einer NTFS-Ordnerliste unlesbar, wird die Dateitabelle nach den fehlenden Einträgen durchsucht.
@@ -26,6 +30,7 @@ Eine Durchsicht des ganzen Programms: Alle gefundenen Fehler sind nachgestellt, 
 - Stürzt eine Reparatur ab, betrifft das nur noch diese eine Datei.
 - Anhalten wirkt während der Reparatur sofort und lässt keine leeren Dateien zurück.
 - Zu lange Pfade, zu große Dateien für FAT32 und verfälschte NTFS-Komprimierung betreffen nur noch die einzelne Datei.
+- Unlesbare Dateien oder alte Umlaute in einer Sicherung brechen die Nachbereitung nicht mehr ab.
 - `weiter` setzt auch eine angehaltene Suche oder ein angehaltenes Abbild fort. Bis dahin gefundene Dateien bleiben erhalten.
 
 ### Bedienung und Tempo

@@ -35,7 +35,7 @@ def add_class(w: Gtk.Widget, *names: str) -> Gtk.Widget:
 
 
 def label(text: str = "", *classes: str, wrap: bool = True, select: bool = False, xalign: float = 0.0, width: int = -1) -> Gtk.Label:
-    x = Gtk.Label(label=text, xalign=xalign, selectable=select)
+    x = Gtk.Label(label=text.encode("utf-8", "replace").decode(), xalign=xalign, selectable=select)   # Namen alter Systeme sind nicht immer gültiges UTF-8
     if wrap:
         x.set_line_wrap(True)
         x.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)

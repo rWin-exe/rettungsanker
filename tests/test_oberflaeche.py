@@ -1,4 +1,5 @@
 """Oberfläche unsichtbar durchspielen: Übung vom Start bis zum Ergebnis, Anhalten, Fortsetzen, Dateien reparieren."""
+import lzma
 import tempfile
 import time
 import unittest
@@ -6,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import hilfe
+from fixtures.gpt import several
 from test_reparatur import desktop, encode
 
 try:
@@ -74,6 +76,32 @@ class Oberflaeche(unittest.TestCase):
         self.assertEqual(self.messages, [])
         self.assertTrue((m.recovery.session.folder / "BERICHT.html").exists())
         self.assertEqual(m.recovery.session.db.execute("SELECT count(*) FROM dateien").fetchone()[0], 9)
+
+    def test_zwei_partitionen_nacheinander(self):
+        from rettungsanker.core.recovery import Recovery
+        m, disk = self.main, self.tmp / "platte.img"
+        disk.write_bytes(several(*(lzma.decompress((hilfe.FIXTURES / f"{x}.img.xz").read_bytes()) for x in ("ext2", "ntfs"))))
+        m.practice = True                                            # nur, damit die Leseprobe kurz ausfällt
+        page = m._waiting("Vorbereitung", "")
+        m.worker.submit(lambda: Recovery.start(str(disk), self.tmp), lambda r: m._opened(r, page), m._failed)
+        self.until(lambda: m.result)
+
+        def choice(w=None):
+            """Auswahlfeld der Partitionen auf der gezeigten Seite"""
+            w = w or m.stack.get_visible_child()
+            return w if isinstance(w, Gtk.ComboBoxText) else next(filter(None, map(choice, w.get_children())), None) if isinstance(w, Gtk.Container) else None
+        for k, count in ((0, 160), (1, 320)):
+            m.selection_page()
+            choice().set_active(k)
+            self.assertIs(m.tree.fs, m.volumes[k][1])
+            self.until(lambda: not m.tree.scanning)
+            m.tree.toggle(m.tree.root)
+            m._start_files()
+            self.until(lambda: self.title == "Rettung abgeschlossen")
+            self.assertGreaterEqual(m.recovery.session.db.execute("SELECT count(*) FROM dateien WHERE zustand = 'vollständig'").fetchone()[0], count, "gleichnamige Dateien fehlen")
+            m.selection_page()
+            self.assertEqual(choice().get_active(), k, "das Auswahlfeld nennt eine andere Partition, als der Baum zeigt")
+        self.assertEqual(self.messages, [])
 
     def test_anhalten_und_fortsetzen(self):
         m = self.main

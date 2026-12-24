@@ -18,7 +18,7 @@ Am besten machst du einmal die Übung („Erst einmal üben“). Dabei kann nich
    - *Dateien auswählen* bei verstreuten Schäden: lieber wenige wichtige Dateien als alles.
    - *Ganzes Laufwerk sichern*, solange es noch gut lesbar ist. Danach brauchst du das alte Laufwerk nicht mehr.
    - *Verlorene Dateien suchen* bei gelöschten Dateien, nach dem Formatieren oder ohne lesbares Verzeichnis.
-5. **Auswählen und starten.** „Eigene Dateien vorschlagen“ kreuzt Desktop, Dokumente, Bilder usw. an.
+5. **Auswählen und starten.** „Eigene Dateien vorschlagen“ kreuzt Desktop, Dokumente, Bilder usw. an. Mehrere Partitionen, etwa C: und D:, rettest du nacheinander: Oben links lässt sich die Partition wechseln, und ab der zweiten bekommt jede im Ergebnis einen eigenen Ordner, zum Beispiel `Partition 4 (Daten)`.
 6. **Laufen lassen.** Der Rechner geht dabei nicht in den Ruhezustand. Anhalten geht jederzeit. Das alte Laufwerk ist bis zum nächsten Anstecken schreibgeschützt. Fällt es aus, wartet das Programm bis zu 15 Minuten auf seine Rückkehr.
 
 Am Ende liegen im Rettungsordner:
@@ -35,8 +35,9 @@ Am Ende liegen im Rettungsordner:
 ## Mehr herausholen
 
 - **Gelöschte Dateien:** In der Dateiauswahl unter „Gelöschte Dateien …“, bei NTFS, FAT und exFAT mit Namen und Ordner, auch wenn der ganze Ordner gelöscht wurde. Der Bericht nennt, wenn ihr Platz schon neu vergeben und der Inhalt deshalb wahrscheinlich überschrieben ist.
+- **Verlorene Dateien suchen:** Durchsucht wird alles, was zu keiner vorhandenen Datei gehört, auch gelöschte und unlesbare Partitionen. Auf der Befehlszeile nimmt `--ueberall` die vorhandenen Dateien dazu, `--partition` beschränkt die Suche.
 - **Kaputte Stellen weiter versuchen:** Bei SSDs, die lange ohne Strom lagen, kommen manche Stellen erst nach mehreren Versuchen zurück.
-- **Mit einer alten Sicherung vergleichen:** Findet Kopien derselben Dateien auch unter anderem Namen und füllt damit Lücken. Stellen, an denen die Kopie nur Nullen enthält, gelten nicht als Beleg: Sie könnten dort ebenfalls fehlen.
+- **Mit einer alten Sicherung vergleichen:** Findet Kopien derselben Dateien auch unter anderem Namen und füllt damit Lücken. Stellen, an denen die Kopie nur Nullen enthält, gelten nicht als Beleg: Sie könnten dort ebenfalls fehlen. Was einmal ergänzt ist, bleibt erhalten, auch wenn die Sicherung später nicht mehr angeschlossen ist.
 - **Dateien einzeln reparieren:** auf der Startseite. Das Original bleibt unverändert, die reparierte Fassung liegt daneben.
 
 ## Was „repariert“ bedeutet

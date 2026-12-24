@@ -6,9 +6,8 @@ from collections.abc import Callable
 
 from gi.repository import Gtk, Pango
 
-from ..core.recovery import Recovery
 from ..core.report import size as human
-from ..fs.base import Listing, Node
+from ..fs.base import FileSystem, Listing, Node
 from .worker import LATER, NOW, Worker
 
 OFF, ON, MIXED = 0, 1, 2
@@ -33,7 +32,7 @@ class SelectionTree(Gtk.Box):
     def __init__(self, worker: Worker, on_change: Callable[[], None]):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.worker, self.on_change = worker, on_change
-        self.recovery: Recovery | None = None
+        self.fs: FileSystem | None = None                     # dazu gehören alle Einträge; die Rettung bekommt es mit der Auswahl
         self.entries: list[Entry] = []
         self.root: Entry | None = None
         self.scanning = False
@@ -61,18 +60,24 @@ class SelectionTree(Gtk.Box):
         self.pack_start(window, True, True, 0)
 
     # -- Aufbau
-    def load(self, recovery: Recovery) -> None:
-        assert recovery.fs is not None
-        self.recovery = recovery
+    def load(self, fs: FileSystem) -> None:
         self.store.clear()
         self.entries.clear()
-        self.root = Entry(recovery.fs.root(), "", None)
+        self.fs, self.scanning = fs, True
+        self.root = Entry(fs.root(), "", None)
         self.root.asked = True
+        self.on_change()
         self._list(self.root, lambda: self._scan_later())
 
     def _list(self, e: Entry, then: Callable[[], None] | None = None) -> None:
-        fs = self.recovery.fs
-        self.worker.submit(lambda: fs.listdir(e.node), lambda x: (self._fill(e, x), then and then()), lambda text: self._fill(e, Listing([], 1)), NOW)
+        fs, root = self.fs, self.root
+
+        def done(listing: Listing) -> None:
+            if self.root is root:                              # sonst wurde inzwischen eine andere Partition gewählt
+                self._fill(e, listing)
+                if then:
+                    then()
+        self.worker.submit(lambda: fs.listdir(e.node), done, lambda text: done(Listing([], 1)), NOW)
 
     def _row(self, e: Entry) -> list:
         n = e.node
@@ -131,7 +136,6 @@ class SelectionTree(Gtk.Box):
 
     def _scan_later(self) -> None:
         """Alle Ordner nach und nach lesen, damit Größen und Dateizahlen stimmen. Aufklappen hat immer Vorrang."""
-        self.scanning = True
         todo = [e for e in self.entries if e.node.is_dir and not e.node.link and e.children is None]
         todo.sort(key=lambda e: (e.path.split("/")[0].casefold() in SYSTEM, e.path.count("/")), reverse=True)
         self._todo = todo
@@ -147,7 +151,7 @@ class SelectionTree(Gtk.Box):
             self.scanning = False
             self.on_change()
             return
-        fs = self.recovery.fs
+        fs, root = self.fs, self.root
 
         def work() -> list[tuple[Entry, Listing]]:
             out, end = [], time.monotonic() + 0.15
@@ -158,6 +162,8 @@ class SelectionTree(Gtk.Box):
             return out
 
         def done(found: list[tuple[Entry, Listing]]) -> None:
+            if self.root is not root:
+                return
             finished = {id(e) for e, _ in found}
             self._todo += [e for e in reversed(batch) if id(e) not in finished]
             for e, listing in found:
@@ -167,7 +173,7 @@ class SelectionTree(Gtk.Box):
                 self._changed = False
                 self.on_change()
             self._scan_step()
-        self.worker.submit(work, done, lambda text: self._scan_step(), LATER)
+        self.worker.submit(work, done, lambda text: self.root is root and self._scan_step(), LATER)
 
     # -- Bedienung
     def _expanded(self, _: Gtk.TreeView, it: Gtk.TreeIter, __: Gtk.TreePath) -> None:

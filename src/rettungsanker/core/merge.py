@@ -34,8 +34,8 @@ def informative(block: bytes) -> bool:
     return len(zlib.compress(block, 1)) > max(40, len(block) * 0.15)
 
 
-def _same(a: Item, b: Item) -> bool:
-    """Stimmen alle gemeinsam lesbaren Stellen überein, und sind genügend davon aussagekräftig?"""
+def evidence(a: Item, b: Item) -> int:
+    """Zahl der aussagekräftigen Stellen, an denen beide übereinstimmen (gezählt wird nur bis 2); -1, wenn sie sich irgendwo unterscheiden"""
     proof = 0
     with open(a.path, "rb") as fa, open(b.path, "rb") as fb:
         for pos in range(0, a.size, STEP):
@@ -43,10 +43,18 @@ def _same(a: Item, b: Item) -> bool:
             if gp.overlaps(a.gaps, pos, pos + len(x)) or gp.overlaps(b.gaps, pos, pos + len(y)):
                 continue
             if x != y:
-                return False
+                return -1
             if proof < 2 and informative(x):
                 proof += 1
-    return proof >= 2 or (proof == 1 and a.path.name.casefold() == b.path.name.casefold())
+    return proof
+
+
+def _same(a: Item, b: Item) -> bool:
+    """Ist b sicher eine Kopie von a? Auch eine alte Sicherung kann unlesbare Dateien enthalten oder andere Rechte verlangen."""
+    try:
+        return evidence(a, b) >= (1 if a.path.name.casefold() == b.path.name.casefold() else 2)
+    except OSError:
+        return False
 
 
 def fill_exact(damaged: list[Item], others: Iterable[Item], tick: Callable[[], None] = lambda: None) -> dict[Path, list[tuple[Path, int]]]:

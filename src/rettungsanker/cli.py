@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import signal
 import sqlite3
@@ -70,7 +71,7 @@ def _parser() -> argparse.ArgumentParser:
         if source:
             q.add_argument("quelle", metavar="QUELLE", help="Laufwerk, Abbilddatei oder Rettungsordner")
             q.add_argument("--ziel", type=Path, metavar="ORDNER", help="hier wird der Rettungsordner angelegt (nur bei neuer Rettung nötig)")
-            q.add_argument("--partition", type=int, metavar="NR", help="Nummer der Partition (siehe 'dateien'); sonst die größte mit Dateien")
+            q.add_argument("--partition", type=int, metavar="NR", help="Nummer der Partition (siehe 'dateien'); sonst " + ("alle" if name == "suchen" else "die größte mit Dateien"))
             dock(q)
         return q
 
@@ -99,7 +100,7 @@ def _parser() -> argparse.ArgumentParser:
     q.add_argument("--datei", type=Path, help="gewöhnliche Abbilddatei samt ddrescue-Mapfile hier ablegen")
     q = add("suchen", "Dateien ohne Verzeichnis suchen (gelöscht, formatiert)", source=True)
     q.add_argument("--typ", default="", help="nur diese Endungen, z. B. jpg,png,pdf,zip")
-    q.add_argument("--ueberall", action="store_true", help="auch belegte Bereiche durchsuchen")
+    q.add_argument("--ueberall", action="store_true", help="auch dort suchen, wo vorhandene Dateien liegen")
     q = add("geloescht", "Gelöschte Dateien anzeigen oder retten", source=True)
     q.add_argument("--pfad", action="append", default=[], metavar="MUSTER", help="nur diese retten; ohne Angabe nur anzeigen")
     q = add("nachbereiten", "Kopien zusammenführen und reparieren (ohne Laufwerk)")
@@ -176,9 +177,9 @@ def _image(r, screen: Screen, *, used_only: bool, retries: int) -> None:
     screen.line(f"Gelesen: {size(r.reader.map.ok * 4096)}, unlesbar: {size(r.reader.map.bad * 4096)}")
 
 
-def _search(r, screen: Screen, *, kinds: set[str] | None, everywhere: bool) -> None:
+def _search(r, screen: Screen, **options) -> None:
     from .core.report import size
-    count = r.search_files(kinds=kinds, everywhere=everywhere, on_step=lambda i, n: screen.status(f"Suche: {size(i)} von {size(n)}"), on_progress=_progress(screen))
+    count = r.search_files(**options, on_step=lambda i, n: screen.status(f"Suche: {size(i)} von {size(n)}"), on_progress=_progress(screen))
     screen.line(f"{count} Dateien gefunden.")
     _finish(r, screen)
 
@@ -228,7 +229,7 @@ def _drive_commands(a: argparse.Namespace, screen: Screen) -> int:
             elif a.befehl == "weiter" and r.job.get("art") == "abbild":
                 _image(r, screen, used_only=r.job["belegt"], retries=r.job["wiederholungen"])
             elif a.befehl == "weiter" and r.job.get("art") == "suchen":
-                _search(r, screen, kinds=set(r.job["arten"] or ()) or None, everywhere=r.job["ueberall"])
+                _search(r, screen, **r.search_options)
             elif a.befehl in ("retten", "weiter"):
                 items: list = []
                 if a.befehl == "retten":
@@ -261,7 +262,13 @@ def _drive_commands(a: argparse.Namespace, screen: Screen) -> int:
                     missing = r.export(a.datei, lambda i, n: screen.status(f"Abbild schreiben: {size(i)} von {size(n)}"))
                     screen.line(f"Abbild: {a.datei} ({size(missing)} fehlen, siehe Mapfile)")
             elif a.befehl == "suchen":
-                _search(r, screen, kinds=kinds, everywhere=a.ueberall)
+                within = None
+                if a.partition:                            # muss nicht lesbar sein, gerade dann lohnt die Suche
+                    v = next(iter(r.volumes()[a.partition - 1:a.partition]), None)
+                    if not v:
+                        raise RettungError(f"Partition {a.partition} gibt es nicht.")
+                    within = v.start, v.size
+                _search(r, screen, kinds=kinds, everywhere=a.ueberall, within=within)
             elif a.befehl == "geloescht":
                 import fnmatch
                 fs = _volume(r, a, screen)
@@ -338,6 +345,9 @@ def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError):          # umgeleitet auf etwas, das kein echter Datenstrom ist
+            stream.reconfigure(errors="replace")           # ein Zeichen, das das Terminal nicht kennt, ist kein Grund abzubrechen
     parser, screen = _parser(), Screen()
     a = parser.parse_args(argv)
     try:

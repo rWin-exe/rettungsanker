@@ -20,7 +20,7 @@
 - **Recover:** Choose files and folders, smallest first. Stop at any time and carry on where you left off, even if the drive drops out in between.
 - **Diagnose:** The drive's own health data and a read test lead to a clear recommendation.
 - **File systems:** NTFS, FAT12/16/32, exFAT and ext2/3/4, even with damaged directories or a destroyed partition table.
-- **Deleted files:** With their names and folders on NTFS, FAT and exFAT. Without any directory, the search recognises 13 file types by their structure.
+- **Deleted files:** With their names and folders on NTFS, FAT and exFAT. Without any directory, the search recognises 13 file types by their structure, even in deleted partitions.
 - **Repair:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A and text.
 - **Use copies:** Fill gaps from identical copies or an old backup.
 - **Honest report:** For every file, it says whether it is original, completed, repaired or damaged.
@@ -47,7 +47,7 @@ It also works without installation:
 
 Python 3.11 or later with numpy and Pillow, GTK 3 with PyGObject, a C compiler and polkit. smartmontools is recommended for the drives' own health data. Everything comes from the package manager.
 
-Two safeguards are missing on FreeBSD because the system does not offer them: the additional write protection at device level, and the warning if source and target share a USB dock.
+Two safeguards are missing on FreeBSD: the additional write protection at device level, which the system does not offer, and the warning if source and target share a USB dock.
 </details>
 
 ## Command line

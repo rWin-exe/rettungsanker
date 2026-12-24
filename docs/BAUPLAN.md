@@ -24,6 +24,7 @@ Stand: 24.12.2026, Version 1.1.0. Alle geplanten Teile sind fertig und getestet.
   GitHub führt sie bei jeder Änderung unter Linux (Python 3.11 und 3.14) und FreeBSD aus.
 - Echte Blockgeräte mit Lesefehlern, die der Kernel meldet (`tests/test_geraet.py`): Loop-Gerät unter Linux, md unter FreeBSD 15.2. Geprüft sind
   der ganze Ablauf, das Hilfsprogramm, der Schreibschutz und die Ablehnung eingehängter Laufwerke.
+- Sitzungen der Version 1.0.0 lassen sich fortsetzen, auch wenn danach die Partition gewechselt wird.
 - Zufallstests mit einigen Tausend verfälschten Dateien und Dateisystemen; der Rechenkern dabei unter AddressSanitizer.
 - Gespeicherte Verzeichnisdaten einer echten, kranken SSD: 13.434 Einträge genau wie in der ersten Rettung, 79 zusätzliche.
 - Dieselbe SSD direkt, rein lesend: Partitionen über die GPT-Sicherungskopie gefunden, 11 von 12 Stichproben identisch, die zwölfte traf auf eine unlesbare Stelle.
@@ -35,13 +36,15 @@ Stand: 24.12.2026, Version 1.1.0. Alle geplanten Teile sind fertig und getestet.
 
 - Quelle nie schreibend öffnen. Ziel nie überschreiben. Ein Geräteausfall zählt nie als kaputtes Stück.
 - Als vollständig gilt nur, was ganz gelesen wurde. Was hinter dem Ende der Quelle läge, ist eine Lücke.
+- Angaben eines Dateisystems gelten nur in seiner Partition. Jeder Eintrag merkt sich deshalb, aus welcher er stammt; in einer anderen stünde an derselben Stelle eine fremde Datei.
+- Keine Datei still weglassen: Heißen zwei verschiedene gleich, wird durchgezählt.
 - Vor dem Fortsetzen prüfen, ob es wirklich dasselbe Laufwerk ist (am Inhalt, nicht am Namen) und ob es niemand eingehängt hat.
 - Eine einzelne Datei darf die Rettung nie abbrechen. Ein volles Ziel hält sie an, solange noch Platz für den Stand ist.
 - Lücken nur aus Kopien füllen, wenn **die ganze Datei** sonst identisch ist oder danach eine eingebaute Prüfsumme stimmt.
   Passende Nachbarstellen allein genügen nicht: So wurden früher 3 Energielabels und 1 DLL falsch gefüllt.
 - Quellen, die selbst Lücken haben, liefern Nullen – nie als Inhalt werten, auch nicht bei fremden Kopien ohne Lückenverzeichnis.
 - Repariertes immer als geschätzt kennzeichnen und getrennt von Originalen ablegen. Text nie erfinden.
-- Dateien, die der Anwender geändert hat, nie löschen.
+- Dateien, die der Anwender geändert hat, nie löschen. Eine frühere eigene Fassung verschwindet erst, wenn eine mindestens gleich gute neue fertig ist.
 - Fehlt der Kopf eines Fotos, darf das eingebettete Vorschaubild nie als Ergebnis gelten (ist passiert und behoben).
 - Kennzahlen wie „0 % geschätzt“ genügen nicht als Beleg: Ergebnisse auch ansehen.
 - Wiederholtes Lesen lohnt nur gezielt: Ausbeute 9 %, dann 4 %, danach fast null; wichtige Stücke kamen erst in Runde 7.

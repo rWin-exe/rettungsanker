@@ -21,7 +21,7 @@ from .imager import Imager, Reading, export_image
 from .privileges import Access, Awake
 from .reader import Reader
 from .rescue import FileRescue, Policy, Progress
-from .session import Session, free_name, safe_name
+from .session import Session, free_name, numbered, safe_name
 from .source import BLOCK, DeviceSource, ImageSource, Source
 
 WATCH = 600                                               # so oft (Sekunden) wird das Ziellaufwerk überprüft
@@ -38,11 +38,13 @@ class Recovery:
         self.reader = Reader(source, session.folder, session.db, size, self._tick, self._waiting)
         if isinstance(source, DeviceSource):
             source.on_return = self._returned
-        self.volume: Volume | None = None
         self.fs: FileSystem | None = None
         self._target: dict[str, health.Health] = {}
         self._checked = time.monotonic()
         self._short = False                               # wurde schon gesagt, dass das Abbild unvollständig ist?
+        self._found: list[Volume] = []
+        if (used := session.get("partition")) and not session.get("partitionen") and session.db.execute("SELECT count(*) FROM auswahl").fetchone()[0]:
+            session.set("partitionen", [[*used, ""]])     # Version 1.0.0 hielt Partitionen noch nicht auseinander
         self.hint = ""                                    # warum eine Sitzung nur ohne Laufwerk geöffnet wurde
 
     # -- Beginn
@@ -183,6 +185,12 @@ class Recovery:
         """Der zuletzt unterbrochene Vorgang"""
         return self.session.get("auftrag") or {}
 
+    @property
+    def search_options(self) -> dict:
+        """Angaben einer unterbrochenen Suche, passend für search_files"""
+        job = self.job
+        return {"kinds": set(job.get("arten") or ()) or None, "everywhere": bool(job.get("ueberall")), "within": job.get("bereich")}
+
     def guard(self) -> None:
         """Vor längerem Lesen: Schreibschutz setzen, Ruhezustand sperren, Ziellaufwerk überwachen."""
         if self.drive and self.access:
@@ -236,7 +244,7 @@ class Recovery:
 
     # -- Dateisystem
     def volumes(self) -> list[Volume]:
-        found = find_volumes(self.reader, self._tick)
+        found = self._found = find_volumes(self.reader, self._tick)
         lost = max((v.start + v.size for v in found), default=0) - self.reader.size
         if lost > 1 << 20 and not self._short:
             self._short = True
@@ -244,9 +252,13 @@ class Recovery:
         return found
 
     def open_volume(self, volume: Volume) -> FileSystem:
-        self.fs, self.volume = open_fs(self.reader, volume.start, volume.size), volume
-        self.session.set("partition", [volume.start, volume.size])
-        return self.fs
+        return self.use(open_fs(self.reader, volume.start, volume.size))
+
+    def use(self, fs: FileSystem) -> FileSystem:
+        """Mit dieser Partition weiterarbeiten, auch nach dem nächsten Öffnen der Sitzung"""
+        self.fs = fs
+        self.session.set("partition", [fs.start, fs.volume_size])
+        return fs
 
     def reopen_volume(self) -> FileSystem:
         """Die in der Sitzung benutzte Partition wieder öffnen."""
@@ -256,26 +268,23 @@ class Recovery:
         self.fs = open_fs(self.reader, *saved)
         return self.fs
 
-    def deleted_files(self) -> list[tuple[str, Node]]:
+    def deleted_files(self, fs: FileSystem | None = None) -> list[tuple[str, Node]]:
         """Gelöschte Dateien mit vollem früherem Pfad. Mehrfach gelöschte Namen werden durchgezählt, sonst ginge nur der erste nicht verloren."""
-        fs = self.fs or self.reopen_volume()
+        fs = fs or self.fs or self.reopen_volume()
         out: dict[str, Node] = {}
         for folder, n in fs.deleted(self._tick):
-            path = f"{folder}/{n.name}".lstrip("/")
-            stem, ext = os.path.splitext(path)
-            k = 1
-            while path in out:
-                path = f"{stem} ({(k := k + 1)}){ext}"
-            out[path] = n
+            out[next(p for p in numbered(f"{folder}/{n.name}".lstrip("/")) if p not in out)] = n
         return sorted(out.items(), key=lambda x: x[0].casefold())
 
     # -- Retten
-    def rescue_files(self, items: Iterable[tuple[str, Node]], policy: Policy | None = None, on_progress: Callable[[Progress], None] = lambda p: None) -> FileRescue:
-        fs = self.fs or self.reopen_volume()
+    def rescue_files(self, items: Iterable[tuple[str, Node]], policy: Policy | None = None, on_progress: Callable[[Progress], None] = lambda p: None, fs: FileSystem | None = None) -> FileRescue:
+        """fs: die Partition, aus der items stammen (ohne Angabe die zuletzt geöffnete)"""
+        fs = self.use(fs) if fs else self.fs or self.reopen_volume()
         self.guard()
         self._job("dateien")
         r = FileRescue(self.session, self.reader, fs, policy=policy, on_progress=on_progress)
-        r.select(items)
+        number = next((f" {i}" for i, v in enumerate(self._found, 1) if v.start == fs.start), "")
+        r.select(items, f"Partition{number}{f' ({fs.label})' if fs.label else ''}".replace("/", "_"))
         try:
             r.run()
             self._job(None)
@@ -287,22 +296,32 @@ class Recovery:
         """So viele Bytes der Bereiche müssten noch vom Laufwerk auf das Ziel"""
         return sum(n for a, size in areas for _, n in self.reader.map.missing(a // BLOCK, -(-(a + size) // BLOCK) - a // BLOCK)) * BLOCK
 
-    def search_files(self, *, kinds: set[str] | None = None, everywhere: bool = False, on_step: Callable[[int, int], None] = lambda a, b: None,
-                     on_progress: Callable[[Progress], None] = lambda p: None) -> int:
-        """Dateien ohne Verzeichnis suchen und retten. Bei bekanntem Dateisystem werden nur freie Bereiche durchsucht."""
+    def _unused(self) -> list[gp.Gap]:
+        """Alles, was zu keiner vorhandenen Datei gehört: freier Platz aller Partitionen, dazu gelöschte und unlesbare Partitionen"""
+        used: list[tuple[int, int]] = []
+        for v in self._found or self.volumes():
+            try:
+                used += open_fs(self.reader, v.start, v.size).used() or ()
+            except RettungError:                           # nichts über die Belegung bekannt
+                continue
+        size = self.reader.size
+        return gp.complement(gp.clip(gp.normalize((a, a + n) for a, n in used), 0, size), size)
+
+    def search_files(self, *, kinds: set[str] | None = None, everywhere: bool = False, within: tuple[int, int] | None = None,
+                     on_step: Callable[[int, int], None] = lambda a, b: None, on_progress: Callable[[Progress], None] = lambda p: None) -> int:
+        """Dateien ohne Verzeichnis suchen und retten. everywhere: auch dort, wo vorhandene Dateien liegen. within: nur in diesem Bereich (Anfang, Größe)"""
         from ..carve import as_file, search
-        areas = None
+        first, size = within or (0, self.reader.size)
+        spots = [(0, self.reader.size)] if everywhere else self._unused()
+        areas = [(a, b - a) for a, b in gp.clip(spots, first, first + size, relative=False)]
         fs = self.fs
         if fs is None and self.session.get("partition"):
             fs = self.reopen_volume()
-        if fs is not None and not everywhere and (used := fs.used()) is not None:
-            areas = gp.complement(gp.normalize((a, a + n) for a, n in used), fs.start + fs.volume_size)
-            areas = [(max(a, fs.start), b - max(a, fs.start)) for a, b in areas if b > fs.start]
-        need, free = self._unread(areas or [(0, self.reader.size)]), devices.check_target(self.session.folder, None).free
+        need, free = self._unread(areas), devices.check_target(self.session.folder, None).free
         if need > free:
             self.session.log(f"Die Suche liest bis zu {report.size(need)} und legt alles auf dem Ziel ab, dort sind nur {report.size(free)} frei. Sie hält rechtzeitig an.", "warnung")
         self.guard()
-        self._job("suchen", arten=sorted(kinds) if kinds else None, ueberall=everywhere)
+        self._job("suchen", arten=sorted(kinds) if kinds else None, ueberall=everywhere, bereich=within)
         r = FileRescue(self.session, self.reader, fs or FileSystem(self.reader, 0, self.reader.size), policy=Policy(retries=1), on_progress=on_progress)
         count = r.add_finds(as_file(f) for f in search(self.reader, areas, kinds=kinds, tick=self._tick, on_step=on_step))
         self.session.log(f"Suche ohne Verzeichnis: {count} Dateien gefunden")
@@ -367,7 +386,7 @@ def match(fs: FileSystem, pattern: str, tick: Callable[[], None] = lambda: None)
     if not parts:
         return [("", fs.root())]
     regex = [None if p == "**" else re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in p), re.I | re.S) for p in parts]
-    out: dict[str, Node] = {}
+    out: dict[tuple[str, int], Node] = {}                  # auch zwei verschiedene Dateien können gleich heißen
     todo: list[tuple[str, Node, int]] = [("", fs.root(), 0)]
     seen: set[tuple[int, int]] = set()
     while todo:
@@ -383,16 +402,16 @@ def match(fs: FileSystem, pattern: str, tick: Callable[[], None] = lambda: None)
                     todo.append((at, n, k))
                 j = k + 1
                 if j == len(regex):
-                    out[at] = n
+                    out[at, n.id] = n
                     continue
             else:
                 j = k
             if regex[j].fullmatch(n.name):
                 if j == len(regex) - 1:
-                    out[at] = n
+                    out[at, n.id] = n
                 elif n.is_dir:
                     todo.append((at, n, j + 1))
-    whole = {p for p, n in out.items() if n.is_dir}
+    whole = {p for (p, _), n in out.items() if n.is_dir}
 
     def inside(path: str) -> bool:
         """Steckt schon in einem gefundenen Ordner"""
@@ -400,7 +419,7 @@ def match(fs: FileSystem, pattern: str, tick: Callable[[], None] = lambda: None)
             if path in whole:
                 return True
         return False
-    return [(p, out[p]) for p in sorted(out) if not inside(p)]
+    return [(p, out[p, i]) for p, i in sorted(out) if not inside(p)]
 
 
 def is_session(folder: Path) -> bool:

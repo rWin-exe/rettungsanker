@@ -20,7 +20,7 @@
 - **Retten:** Dateien und Ordner auswählen, die kleinsten zuerst. Jederzeit anhalten und an derselben Stelle weitermachen, auch wenn das Laufwerk zwischendurch ausfällt.
 - **Diagnose:** Eigenangaben des Laufwerks und eine Leseprobe ergeben eine klare Empfehlung.
 - **Dateisysteme:** NTFS, FAT12/16/32, exFAT und ext2/3/4, auch mit beschädigten Verzeichnissen oder zerstörter Partitionstabelle.
-- **Gelöschtes:** Dateien samt Namen und Ordner bei NTFS, FAT und exFAT. Ganz ohne Verzeichnis findet die Suche 13 Dateiarten an ihrem Aufbau.
+- **Gelöschtes:** Dateien samt Namen und Ordner bei NTFS, FAT und exFAT. Ganz ohne Verzeichnis findet die Suche 13 Dateiarten an ihrem Aufbau, auch in gelöschten Partitionen.
 - **Reparieren:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A und Text.
 - **Kopien nutzen:** Lücken aus identischen Kopien oder einer alten Sicherung füllen.
 - **Ehrlicher Bericht:** Für jede Datei steht fest, ob sie original, ergänzt, repariert oder beschädigt ist.
@@ -47,7 +47,7 @@ Es geht auch ohne Installation:
 
 Python ab 3.11 mit numpy und Pillow, GTK 3 mit PyGObject, ein C-Compiler und polkit. Empfohlen ist smartmontools für die Eigenangaben der Laufwerke. Alles kommt aus der Paketverwaltung.
 
-Unter FreeBSD fehlen zwei Schutzfunktionen, weil das System sie nicht anbietet: der zusätzliche Schreibschutz auf Geräteebene und die Warnung, wenn Quelle und Ziel am selben USB-Dock hängen.
+Unter FreeBSD fehlen zwei Schutzfunktionen: der zusätzliche Schreibschutz auf Geräteebene, den das System nicht anbietet, und die Warnung, wenn Quelle und Ziel am selben USB-Dock hängen.
 </details>
 
 ## Befehlszeile
