@@ -197,7 +197,8 @@ class FileRescue:
                 self.session.log("Weitere Wiederholungen lohnen sich nicht: zu geringe Ausbeute.")
                 break
         if n := self._count(ONLINE):
-            self.session.log(f"{n} Dateien gibt es nur online, auf diesem Laufwerk liegen bloß Platzhalter. Ihren Inhalt bekommst du beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive.", "warnung")
+            from .report import files
+            self.session.log(f"Nur online vorhanden: {files(n)}. Auf diesem Laufwerk liegt davon bloß ein Platzhalter, den Inhalt bekommst du beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive.", "warnung")
         self._phase("Fertig", self.progress.round)
         self.reader.checkpoint()
 

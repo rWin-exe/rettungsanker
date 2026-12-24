@@ -267,7 +267,7 @@ class Cloud(Haertefall):
         self.assertEqual((node.link, node.size), ("nur online", 0))
         lines, warnings = self.rescue()
         self.assertEqual((lines["groß.bin"].state, lines["groß.bin"].file), ("nur online", ""))
-        self.assertIn("1 Dateien gibt es nur online", warnings)
+        self.assertIn("Nur online vorhanden: 1 Datei.", warnings)
         self.assertEqual(lines["liesmich.txt"].state, "vollständig")
 
     def test_halb_heruntergeladen_ist_eine_luecke(self):
@@ -894,7 +894,7 @@ class Ablauf(Haertefall):
         (self.tmp / "platte.img").write_bytes(several(here) + gone)
         for options, count in (([], 1), (["--ueberall"], 2), (["--partition", 1], 0), (["--partition", 1, "--ueberall"], 1)):
             code, text = call("suchen", self.tmp / "platte.img", "--ziel", self.tmp, "--typ", "gif", *options)
-            self.assertEqual((code, text.count(f"\n{count} Dateien gefunden")), (0, 1), text)
+            self.assertEqual((code, text.count(f"\n{report.files(count)} gefunden")), (0, 1), text)
         self.assertIn("gibt es nicht", call("suchen", self.tmp / "platte.img", "--ziel", self.tmp, "--partition", 9)[1])
         with Recovery.start(str(self.tmp / "platte.img"), self.tmp) as r:   # so sucht das Fenster: eine Partition ist schon geöffnet
             r.open_volume(r.volumes()[0])

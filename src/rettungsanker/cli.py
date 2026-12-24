@@ -178,9 +178,9 @@ def _image(r, screen: Screen, *, used_only: bool, retries: int) -> None:
 
 
 def _search(r, screen: Screen, **options) -> None:
-    from .core.report import size
+    from .core.report import files, size
     count = r.search_files(**options, on_step=lambda i, n: screen.status(f"Suche: {size(i)} von {size(n)}"), on_progress=_progress(screen))
-    screen.line(f"{count} Dateien gefunden.")
+    screen.line(f"{files(count)} gefunden.")
     _finish(r, screen)
 
 
@@ -192,7 +192,7 @@ def _finish(r, screen: Screen, extra: list[Path] = [], *, repair: bool = True) -
         page = report.write(r.session)
     screen.line()
     for state, n, total in report.summary(report.lines(r.session)):
-        screen.line(f"  {state:15s} {n:6d} Dateien  {report.size(total):>9s}")
+        screen.line(f"  {state:15s} {report.files(n, 6)}  {report.size(total):>9s}")
     screen.line(f"\nErgebnisse: {r.session.folder}\nBericht:    {page}")
 
 

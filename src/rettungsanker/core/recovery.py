@@ -327,7 +327,7 @@ class Recovery:
         self._job("suchen", arten=sorted(kinds) if kinds else None, ueberall=everywhere, bereich=within)
         r = FileRescue(self.session, self.reader, fs or FileSystem(self.reader, 0, self.reader.size), policy=Policy(retries=1), on_progress=on_progress)
         count = r.add_finds(as_file(f) for f in search(self.reader, areas, kinds=kinds, tick=self._tick, on_step=on_step))
-        self.session.log(f"Suche ohne Verzeichnis: {count} Dateien gefunden")
+        self.session.log(f"Suche ohne Verzeichnis: {report.files(count)} gefunden")
         r.run()
         self._job(None)
         return count

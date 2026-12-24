@@ -49,6 +49,11 @@ def size(n: float) -> str:
     return ""
 
 
+def files(n: int, width: int = 0) -> str:
+    """"1 Datei", "2 Dateien"; mit width für Spalten, in denen die Zahlen untereinander stehen"""
+    return f"{n:{width}d} {'Datei' if n == 1 else 'Dateien'}".ljust(width + 8 if width else 0)
+
+
 def percent(x: float) -> str:
     return "unter 0,1 %" if 0 < x < 0.001 else f"{100 * x:.1f} %".replace(".", ",")
 
@@ -88,7 +93,7 @@ def text(session: Session, items: list[Line] | None = None) -> str:
     items = lines(session) if items is None else items
     out = ["RETTUNGSBERICHT", f"Laufwerk: {session.get('quelle', 'unbekannt')}", f"Stand:    {time.strftime('%d.%m.%Y %H:%M')}", ""]
     for state, n, total in summary(items):
-        out.append(f"{state:15s} {n:7d} Dateien  {size(total):>9s}   {meaning(session, state)}")
+        out.append(f"{state:15s} {files(n, 7)}  {size(total):>9s}   {meaning(session, state)}")
     out += ["", "Ordner:", f"  {COMPLETE}: unveränderte Originale", f"  {REPAIRED}: benutzbare Fassungen mit berechneten Teilen", f"  {DAMAGED}: Rohfassungen mit Lücken (bitte aufheben)", ""]
     for state, _, _ in reversed(summary(items)):
         out += ["", state.upper(), "-" * len(state)]
