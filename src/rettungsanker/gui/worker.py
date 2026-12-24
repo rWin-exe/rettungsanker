@@ -10,6 +10,7 @@ from collections.abc import Callable
 from gi.repository import GLib
 
 from ..errors import Cancelled, RettungError, SourceGone
+from ..language import tr
 
 NOW, NORMAL, LATER = 0, 1, 9
 
@@ -39,12 +40,12 @@ class Worker:
             except Cancelled:
                 self._report(failed, "")
             except SourceGone:
-                self._report(failed, "Das Laufwerk antwortet nicht mehr. Der Stand ist gespeichert. Bitte Kabel und Strom prüfen und danach die Rettung fortsetzen.")
+                self._report(failed, tr("Das Laufwerk antwortet nicht mehr. Der Stand ist gespeichert. Bitte Kabel und Strom prüfen und danach die Rettung fortsetzen."))
             except (RettungError, OSError) as e:
                 self._report(failed, str(e) if isinstance(e, RettungError) else f"{e.strerror or e}")
             except Exception as e:                             # noqa: BLE001 – ein Programmfehler darf die Oberfläche nicht lahmlegen
                 traceback.print_exc()
-                self._report(failed, f"Unerwarteter Fehler: {type(e).__name__}: {e}")
+                self._report(failed, tr("Unerwarteter Fehler: {}: {}", type(e).__name__, e))
             else:
                 if done:
                     GLib.idle_add(lambda d=done, r=result: d(r) and False)

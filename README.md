@@ -25,6 +25,7 @@
 - **Reparieren:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A und Text.
 - **Kopien nutzen:** Lücken aus identischen Kopien oder einer alten Sicherung füllen.
 - **Ehrlicher Bericht:** Für jede Datei steht fest, ob sie original, ergänzt, repariert oder beschädigt ist.
+- **Deutsch und Englisch:** Die Sprache richtet sich nach dem System und lässt sich auf der Startseite umschalten.
 
 ## Installation
 

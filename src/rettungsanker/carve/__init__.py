@@ -310,7 +310,7 @@ def search(reader: Reader, areas: list[tuple[int, int]] | None = None, *, kinds:
             on_step(done, total)
 
 
-def as_file(f: Find) -> tuple[str, Node, Layout]:
-    """Fund als Datei für die gewöhnliche Rettung beschreiben."""
-    name = f"{f.offset // BLOCK:010d}{'' if f.sure else ' (Länge geschätzt)'}.{f.ext}"
-    return f"Ohne Verzeichnis/{f.ext}/{name}", Node(-f.offset - 1, name, False, f.size, key="fund"), Layout(f.size, [Extent(0, f.offset, f.size)])
+def as_file(f: Find, tr: Callable[[str], str]) -> tuple[str, Node, Layout]:
+    """Fund als Datei für die gewöhnliche Rettung beschreiben. tr: Session.tr, denn beim Fortsetzen muss derselbe Fund wieder genauso heißen"""
+    name = f"{f.offset // BLOCK:010d}{'' if f.sure else tr(' (Länge geschätzt)')}.{f.ext}"
+    return f"{tr('Ohne Verzeichnis')}/{f.ext}/{name}", Node(-f.offset - 1, name, False, f.size, key="fund"), Layout(f.size, [Extent(0, f.offset, f.size)])

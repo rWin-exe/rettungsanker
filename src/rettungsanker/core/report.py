@@ -8,7 +8,9 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import language
 from ..fs.base import ONLINE
+from ..language import number, tr
 from .rescue import DONE, FAILED, PARTIAL
 from .session import COMPLETE, DAMAGED, REPAIRED, Session
 
@@ -37,25 +39,26 @@ class Line:
 
 def meaning(session: Session, state: str) -> str:
     if state == "beschädigt" and not session.get("nachbereitet"):
-        return "mit Lücken, noch nicht repariert"
-    return MEANING[state]
+        return tr("mit Lücken, noch nicht repariert")
+    return tr(MEANING[state])
 
 
 def size(n: float) -> str:
     for unit in ("Bytes", "KB", "MB", "GB", "TB"):
         if n < 999.5 or unit == "TB":
-            return f"{n:.0f} {unit}" if unit == "Bytes" or n >= 100 else f"{n:.1f} {unit}".replace(".", ",")
+            return f"{number(n, 0 if unit == 'Bytes' or n >= 100 else 1)} {tr(unit)}"
         n /= 1000
     return ""
 
 
 def files(n: int, width: int = 0) -> str:
     """"1 Datei", "2 Dateien"; mit width für Spalten, in denen die Zahlen untereinander stehen"""
-    return f"{n:{width}d} {'Datei' if n == 1 else 'Dateien'}".ljust(width + 8 if width else 0)
+    count = f"{n:{width}d}"
+    return (tr("{} Datei", count) if n == 1 else tr("{} Dateien", count)).ljust(width + 8 if width else 0)
 
 
 def percent(x: float) -> str:
-    return "unter 0,1 %" if 0 < x < 0.001 else f"{100 * x:.1f} %".replace(".", ",")
+    return tr("unter 0,1 %") if 0 < x < 0.001 else tr("{} %", number(100 * x, 1))
 
 
 def lines(session: Session) -> list[Line]:
@@ -71,11 +74,11 @@ def lines(session: Session) -> list[Line]:
             if fixed and r.get("gut") is not False:
                 kind, file = ("ergänzt" if r.get("belegt") or (r.get("verfahren") == "Kopie" and r.get("anteil") == 0) else "repariert"), fixed
                 if kind == "repariert" and r.get("anteil"):
-                    word = "fehlen" if r.get("verfahren", "").startswith(("Archiv", "Text", "Office")) else "geschätzt"
-                    notes.insert(0, f"{percent(r['anteil'])} {word}")
+                    gone = r.get("verfahren", "").startswith(("Archiv", "Text", "Office"))
+                    notes.insert(0, tr("{} fehlen", percent(r["anteil"])) if gone else tr("{} geschätzt", percent(r["anteil"])))
             else:
                 kind, file = "beschädigt", fixed or file
-                notes.insert(0, f"{percent(missing / max(1, n))} fehlen")
+                notes.insert(0, tr("{} fehlen", percent(missing / max(1, n))))
         else:
             kind = state
         out.append(Line(path, kind, n, missing, "; ".join(notes), file))
@@ -91,18 +94,19 @@ def summary(items: list[Line]) -> list[tuple[str, int, int]]:
 
 def text(session: Session, items: list[Line] | None = None) -> str:
     items = lines(session) if items is None else items
-    out = ["RETTUNGSBERICHT", f"Laufwerk: {session.get('quelle', 'unbekannt')}", f"Stand:    {time.strftime('%d.%m.%Y %H:%M')}", ""]
+    out = [tr("RETTUNGSBERICHT"), tr("Laufwerk: {}", session.get("quelle", tr("unbekannt"))), tr("Stand:    {}", time.strftime(tr("%d.%m.%Y %H:%M"))), ""]
     for state, n, total in summary(items):
-        out.append(f"{state:15s} {files(n, 7)}  {size(total):>9s}   {meaning(session, state)}")
-    out += ["", "Ordner:", f"  {COMPLETE}: unveränderte Originale", f"  {REPAIRED}: benutzbare Fassungen mit berechneten Teilen", f"  {DAMAGED}: Rohfassungen mit Lücken (bitte aufheben)", ""]
+        out.append(f"{tr(state):15s} {files(n, 7)}  {size(total):>9s}   {meaning(session, state)}")
+    out += ["", tr("Ordner:"), tr("  {}: unveränderte Originale", session.tr(COMPLETE)), tr("  {}: benutzbare Fassungen mit berechneten Teilen", session.tr(REPAIRED)),
+            tr("  {}: Rohfassungen mit Lücken (bitte aufheben)", session.tr(DAMAGED)), ""]
     for state, _, _ in reversed(summary(items)):
-        out += ["", state.upper(), "-" * len(state)]
+        out += ["", tr(state).upper(), "-" * len(tr(state))]
         for x in items:
             if x.state == state:
                 out.append(f"  {x.path}  ({size(x.size)})" + (f"\n      {x.note}" if x.note else ""))
     damaged = session.db.execute("SELECT pfad, schaeden FROM ordner WHERE schaeden > 0 ORDER BY pfad").fetchall()
     if damaged:
-        out += ["", "ORDNER MIT UNLESBAREN LISTENTEILEN (dort können Dateien fehlen)", *(f"  {p}" for p, _ in damaged)]
+        out += ["", tr("ORDNER MIT UNLESBAREN LISTENTEILEN (dort können Dateien fehlen)"), *(f"  {p}" for p, _ in damaged)]
     return "\n".join(out) + "\n"
 
 
@@ -121,12 +125,12 @@ input,select,button{font:inherit;padding:7px 10px;border:1px solid var(--linie);
 
 
 SCRIPT = """
-const D=JSON.parse(document.getElementById('d').textContent),Z=D.zustaende,s=document.getElementById('s'),z=document.getElementById('z'),b=document.querySelector('#t tbody'),m=document.getElementById('m');
+const D=JSON.parse(document.getElementById('d').textContent),Z=D.zustaende,K=D.klassen,s=document.getElementById('s'),z=document.getElementById('z'),b=document.querySelector('#t tbody'),m=document.getElementById('m');
 let hits=[],shown=0;
-function row(r){const tr=document.createElement('tr'),c=['pfad','zahl',Z[r[2]]].map(k=>{const td=tr.appendChild(document.createElement('td'));td.className=k;return td});
+function row(r){const tr=document.createElement('tr'),c=['pfad','zahl',K[r[2]]].map(k=>{const td=tr.appendChild(document.createElement('td'));td.className=k;return td});
 const n=c[0].appendChild(document.createElement(r[4]?'a':'span'));n.textContent=r[0];if(r[4])n.href=(r[4]===1?D.ordner+'/'+r[0]:r[4]).split('/').map(encodeURIComponent).join('/');
 if(r[3]){const x=c[0].appendChild(document.createElement('div'));x.className='leise';x.textContent=r[3]}c[1].textContent=r[1];c[2].textContent=Z[r[2]];return tr}
-function more(){b.append(...hits.slice(shown,shown+300).map(row));shown=Math.min(shown+300,hits.length);m.hidden=shown===hits.length;m.textContent='Weitere anzeigen ('+(hits.length-shown).toLocaleString('de')+')'}
+function more(){b.append(...hits.slice(shown,shown+300).map(row));shown=Math.min(shown+300,hits.length);m.hidden=shown===hits.length;m.textContent=D.mehr.replace('{}',(hits.length-shown).toLocaleString(document.documentElement.lang))}
 function find(){const q=s.value.toLowerCase();hits=D.dateien.filter(r=>(!z.value||Z[r[2]]===z.value)&&(!q||(r[0]+' '+r[3]).toLowerCase().includes(q)));shown=0;b.replaceChildren();more()}
 s.oninput=z.onchange=find;m.onclick=more;find()
 """
@@ -135,28 +139,31 @@ s.oninput=z.onchange=find;m.onclick=more;find()
 def page(session: Session, items: list[Line] | None = None) -> str:
     """Die Seite bringt alle Dateien als Daten mit und zeigt immer nur einen Teil. Hunderttausende Tabellenzeilen könnte kein Browser öffnen."""
     items = lines(session) if items is None else items
-    e, found, inside = html.escape, summary(items), f"{session.folder}/"
-    head = "".join(f'<tr><td class="{s}"><b>{s}</b></td><td class="zahl">{n}</td><td class="zahl">{size(t)}</td><td class="leise">{meaning(session, s)}</td></tr>' for s, n, t in found)
-    options, states = "".join(f"<option>{s}</option>" for s, _, _ in found), [s for s, _, _ in found]
-    number = {s: i for i, s in enumerate(states)}
+    e, found, inside, folder = html.escape, summary(items), f"{session.folder}/", session.tr(COMPLETE)
+    head = "".join(f'<tr><td class="{s}"><b>{tr(s)}</b></td><td class="zahl">{n}</td><td class="zahl">{size(t)}</td><td class="leise">{meaning(session, s)}</td></tr>' for s, n, t in found)
+    options, states = "".join(f"<option>{tr(s)}</option>" for s, _, _ in found), [s for s, _, _ in found]
+    index = {s: i for i, s in enumerate(states)}
     rows = []
     for x in items:
         link = x.file.removeprefix(inside) if x.file.startswith(inside) else ""
-        rows.append([x.path, size(x.size), number[x.state], x.note, 1 if link == f"{COMPLETE}/{x.path}" else link])   # 1 spart den fast immer gleichen Verweis
-    data = json.dumps({"zustaende": states, "ordner": COMPLETE, "dateien": rows}, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    return f"""<!DOCTYPE html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Rettungsbericht</title><style>{STYLE}</style>
-<main><h1>Rettungsbericht</h1><p class="leise">{e(str(session.get('quelle', 'unbekanntes Laufwerk')))} · {time.strftime('%d.%m.%Y, %H:%M Uhr')}</p><br>
-<table><tr><th>Zustand</th><th class="zahl">Dateien</th><th class="zahl">Größe</th><th>Bedeutung</th></tr>{head}</table>
-<div class="filter"><input id="s" placeholder="Datei suchen …" aria-label="Datei suchen"><select id="z" aria-label="Zustand"><option value="">alle Zustände</option>{options}</select></div>
-<table id="t"><thead><tr><th>Datei</th><th class="zahl">Größe</th><th>Zustand</th></tr></thead><tbody></tbody></table>
-<button id="m" hidden></button><noscript><p>Die vollständige Liste steht in BERICHT.txt.</p></noscript></main>
+        rows.append([x.path, size(x.size), index[x.state], x.note, 1 if link == f"{folder}/{x.path}" else link])   # 1 spart den fast immer gleichen Verweis
+    data = json.dumps({"zustaende": [tr(s) for s in states], "klassen": states, "mehr": tr("Weitere anzeigen ({})"), "ordner": folder, "dateien": rows}, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    return f"""<!DOCTYPE html><html lang="{language.current}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{tr("Rettungsbericht")}</title><style>{STYLE}</style>
+<main><h1>{tr("Rettungsbericht")}</h1><p class="leise">{e(str(session.get("quelle", tr("unbekanntes Laufwerk"))))} · {time.strftime(tr("%d.%m.%Y, %H:%M Uhr"))}</p><br>
+<table><tr><th>{tr("Zustand")}</th><th class="zahl">{tr("Dateien")}</th><th class="zahl">{tr("Größe")}</th><th>{tr("Bedeutung")}</th></tr>{head}</table>
+<div class="filter"><input id="s" placeholder="{tr("Datei suchen …")}" aria-label="{tr("Datei suchen")}"><select id="z" aria-label="{tr("Zustand")}"><option value="">{tr("alle Zustände")}</option>{options}</select></div>
+<table id="t"><thead><tr><th>{tr("Datei")}</th><th class="zahl">{tr("Größe")}</th><th>{tr("Zustand")}</th></tr></thead><tbody></tbody></table>
+<button id="m" hidden></button><noscript><p>{tr("Die vollständige Liste steht in {}.", target(session, "txt").name)}</p></noscript></main>
 <script type="application/json" id="d">{data}</script><script>{SCRIPT}</script></html>"""
+
+
+def target(session: Session, ext: str = "html") -> Path:
+    return session.folder / f"{session.tr('BERICHT')}.{ext}"
 
 
 def write(session: Session) -> Path:
     """Beide Berichte im Sitzungsordner ablegen (frühere eigene Berichte werden ersetzt)."""
     items = lines(session)
-    (session.folder / "BERICHT.txt").write_text(text(session, items), encoding="utf-8")
-    target = session.folder / "BERICHT.html"
-    target.write_text(page(session, items), encoding="utf-8")
-    return target
+    target(session, "txt").write_text(text(session, items), encoding="utf-8")
+    target(session).write_text(page(session, items), encoding="utf-8")
+    return target(session)

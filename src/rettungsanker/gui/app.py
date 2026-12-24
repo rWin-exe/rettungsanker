@@ -1,6 +1,8 @@
 """Hauptfenster: führt Schritt für Schritt durch Rettung, Reparatur und Übung."""
 from __future__ import annotations
 
+import contextlib
+import locale
 import shutil
 import subprocess
 import threading
@@ -12,15 +14,16 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from .. import APP_ID, APP_NAME, __version__  # noqa: E402
+from .. import APP_ID, APP_NAME, __version__, language  # noqa: E402
 from ..core import devices, report  # noqa: E402
 from ..core.imager import Reading  # noqa: E402
 from ..core.privileges import Access  # noqa: E402
 from ..core.recovery import Recovery, is_session  # noqa: E402
 from ..core.rescue import FileRescue, Policy  # noqa: E402
-from ..errors import RettungError, SafetyError  # noqa: E402
+from ..errors import InUse, RettungError, SafetyError  # noqa: E402
+from ..language import number, tr  # noqa: E402
 from .tree import SelectionTree  # noqa: E402
-from .widgets import BlockMapView, Page, add_class, button, card, label, load_css, notice, tag  # noqa: E402
+from .widgets import BlockMapView, Page, add_class, button, card, label, load_css, notice, switch, tag  # noqa: E402
 from .worker import NOW, Worker  # noqa: E402
 
 RECENT = Path(GLib.get_user_data_dir()) / "rettungsanker" / "letzte.txt"
@@ -31,12 +34,21 @@ def spoken(seconds: float | None) -> str:
     if seconds is None:
         return ""
     if seconds < 90:
-        return "weniger als 2 Minuten" if seconds > 20 else "wenige Sekunden"
+        return tr("weniger als 2 Minuten") if seconds > 20 else tr("wenige Sekunden")
     if seconds < 5400:
-        return f"etwa {round(seconds / 60)} Minuten"
+        return tr("etwa {} Minuten", round(seconds / 60))
     if seconds < 172800:
-        return f"etwa {seconds / 3600:.1f} Stunden".replace(".", ",")
-    return f"etwa {seconds / 86400:.0f} Tage"
+        return tr("etwa {} Stunden", number(seconds / 3600, 1))
+    return tr("etwa {} Tage", number(seconds / 86400))
+
+
+def localise() -> None:
+    """GTK und das Betriebssystem sprechen die Sprache des Systems. Ist hier eine andere eingestellt, sollen sie ihr folgen, etwa im Dateidialog."""
+    names = {"de": ("de_DE.UTF-8", "de_AT.UTF-8", "de_CH.UTF-8"), "en": ("C",)}.get(language.current, ())
+    for name in ("", *names) if language.current == language.system() else names:   # "" ist die des Systems
+        with contextlib.suppress(locale.Error):            # auf diesem Rechner nicht eingerichtet
+            locale.setlocale(locale.LC_MESSAGES, name)
+            return
 
 
 def show_in_files(path: Path) -> None:
@@ -50,7 +62,7 @@ def unmount(d: devices.Drive) -> None:
             command = ["udisksctl", "unmount", "--no-user-interaction", "-b", x.node] if shutil.which("udisksctl") else ["umount", at]
             r = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
             if r.returncode:
-                raise RettungError((r.stderr or r.stdout).strip() or "Ein Programm benutzt das Laufwerk noch.")
+                raise RettungError((r.stderr or r.stdout).strip() or tr("Ein Programm benutzt das Laufwerk noch."))
             if command[0] == "udisksctl":                  # hängt die Partition überall aus
                 break
 
@@ -61,6 +73,7 @@ class Main(Gtk.Box):
     def __init__(self, set_title: Callable[[str], None] = lambda s: None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         load_css()
+        localise()
         Gtk.IconTheme.get_default().append_search_path(str(ICONS))
         self.set_title = set_title
         self.worker = Worker()
@@ -80,7 +93,7 @@ class Main(Gtk.Box):
             GLib.source_remove(self._watch)
             self._watch = 0
         if back:
-            page.foot.pack_start(button("_Zurück", back, icon="go-previous"), False, False, 0)
+            page.foot.pack_start(button(tr("_Zurück"), back, icon="go-previous"), False, False, 0)
             page.foot.reorder_child(page.foot.get_children()[-1], 0)
         old = self.stack.get_children()
         self.stack.add(page)
@@ -91,9 +104,9 @@ class Main(Gtk.Box):
         self.set_title(page.title)
         return page
 
-    def ask(self, title: str, text: str, yes: str, no: str = "Abbrechen") -> bool:
+    def ask(self, title: str, text: str, yes: str, no: str = "") -> bool:
         d = Gtk.MessageDialog(transient_for=self._window(), modal=True, message_type=Gtk.MessageType.QUESTION, text=title, secondary_text=text)
-        d.add_button(no, Gtk.ResponseType.CANCEL)
+        d.add_button(no or tr("Abbrechen"), Gtk.ResponseType.CANCEL)
         d.add_button(yes, Gtk.ResponseType.OK)
         answer = d.run()
         d.destroy()
@@ -109,7 +122,7 @@ class Main(Gtk.Box):
         return w if isinstance(w, Gtk.Window) and w.is_toplevel() else None
 
     def choose_folder(self, title: str, start: Path | None = None) -> Path | None:
-        d = Gtk.FileChooserNative.new(title, self._window(), Gtk.FileChooserAction.SELECT_FOLDER, "_Auswählen", "_Abbrechen")
+        d = Gtk.FileChooserNative.new(title, self._window(), Gtk.FileChooserAction.SELECT_FOLDER, tr("_Auswählen"), tr("_Abbrechen"))
         if start and start.exists():
             d.set_current_folder(str(start))
         path = d.get_filename() if d.run() == Gtk.ResponseType.ACCEPT else None
@@ -151,28 +164,35 @@ class Main(Gtk.Box):
     def start_page(self) -> None:
         self.close_recovery()
         self.busy, self.practice = False, False
-        p = Page("Was möchtest du tun?", "Rettungsanker liest von defekten Laufwerken und verändert sie dabei nie.", logo=APP_ID)
-        p.body.pack_start(card("drive-harddisk", "Dateien von einem Laufwerk retten", "Festplatte, SSD, USB-Stick, Speicherkarte oder ein vorhandenes Abbild", self.drive_page, main=True), False, False, 0)
+        p = Page(tr("Was möchtest du tun?"), tr("Rettungsanker liest von defekten Laufwerken und verändert sie dabei nie."), logo=APP_ID)
+        p.body.pack_start(card("drive-harddisk", tr("Dateien von einem Laufwerk retten"), tr("Festplatte, SSD, USB-Stick, Speicherkarte oder ein vorhandenes Abbild"), self.drive_page, main=True), False, False, 0)
         recent = self._recent()
-        p.body.pack_start(card("document-open-recent", "Rettung fortsetzen", "Eine unterbrochene oder frühere Rettung öffnen" if recent else "Einen vorhandenen Rettungsordner öffnen", self.resume_page), False, False, 0)
-        p.body.pack_start(card("applications-utilities", "Beschädigte Dateien reparieren", "Bilder, Photoshop, PDF, Word, Excel, OpenDocument, Ton und Archive mit fehlenden Stellen", self.repair_page), False, False, 0)
-        p.body.pack_start(card("help-browser", "Erst einmal üben", "Den ganzen Ablauf gefahrlos an einem künstlich beschädigten Laufwerk ausprobieren", self.start_practice), False, False, 0)
-        p.body.pack_start(notice("Bei einem defekten Laufwerk bitte nichts reparieren, formatieren oder „überprüfen“ lassen, auch nicht unter Windows. "
-                                 "Das kann die Daten endgültig zerstören. Sind sie unersetzlich, ist ein Datenrettungslabor der sicherste Weg.", "warnung"), False, False, 8)
+        p.body.pack_start(card("document-open-recent", tr("Rettung fortsetzen"), tr("Eine unterbrochene oder frühere Rettung öffnen") if recent else tr("Einen vorhandenen Rettungsordner öffnen"), self.resume_page), False, False, 0)
+        p.body.pack_start(card("applications-utilities", tr("Beschädigte Dateien reparieren"), tr("Bilder, Photoshop, PDF, Word, Excel, OpenDocument, Ton und Archive mit fehlenden Stellen"), self.repair_page), False, False, 0)
+        p.body.pack_start(card("help-browser", tr("Erst einmal üben"), tr("Den ganzen Ablauf gefahrlos an einem künstlich beschädigten Laufwerk ausprobieren"), self.start_practice), False, False, 0)
+        p.body.pack_start(notice(tr("Bei einem defekten Laufwerk bitte nichts reparieren, formatieren oder „überprüfen“ lassen, auch nicht unter Windows. "
+                                    "Das kann die Daten endgültig zerstören. Sind sie unersetzlich, ist ein Datenrettungslabor der sicherste Weg."), "warnung"), False, False, 8)
+        p.foot.pack_start(switch(language.NAMES, language.current, self._speak), False, False, 0)
         p.foot.pack_end(label(f"Version {__version__}", "leise"), False, False, 0)
         self._show(p)
+
+    def _speak(self, code: str) -> None:
+        """Sprache wechseln. Das geht nur auf der Startseite: Alle anderen Seiten entstehen danach und sind dann schon übersetzt."""
+        language.choose(code)
+        localise()
+        self.start_page()
 
     # -- Laufwerk wählen
     def drive_page(self) -> None:
         self.close_recovery()
-        p = Page("Von welchem Laufwerk?", "Wähle das Laufwerk, das Probleme macht. Neu angesteckte Laufwerke erscheinen nach wenigen Sekunden.")
+        p = Page(tr("Von welchem Laufwerk?"), tr("Wähle das Laufwerk, das Probleme macht. Neu angesteckte Laufwerke erscheinen nach wenigen Sekunden."))
         self._list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         frame = Gtk.Frame()
         frame.add(self._list)
         p.body.pack_start(frame, False, False, 0)
-        p.body.pack_start(notice("Fehlt dein Laufwerk? Warte bis zu einer Minute: Schwer beschädigte Laufwerke melden sich oft sehr langsam. "
-                                 "Probiere danach ein anderes Kabel, einen anderen Anschluss oder einen anderen USB-Adapter."), False, False, 0)
-        p.foot.pack_end(button("_Abbilddatei öffnen …", self._open_image, icon="document-open"), False, False, 0)
+        p.body.pack_start(notice(tr("Fehlt dein Laufwerk? Warte bis zu einer Minute: Schwer beschädigte Laufwerke melden sich oft sehr langsam. "
+                                    "Probiere danach ein anderes Kabel, einen anderen Anschluss oder einen anderen USB-Adapter.")), False, False, 0)
+        p.foot.pack_end(button(tr("_Abbilddatei öffnen …"), self._open_image, icon="document-open"), False, False, 0)
         self._drives: list[tuple] = []
         self._show(p, self.start_page)
         self._refresh_drives()
@@ -205,26 +225,26 @@ class Main(Gtk.Box):
             words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             words.pack_start(add_class(label(d.name, wrap=False), "abschnitt"), False, False, 0)
             kinds = ", ".join(dict.fromkeys(x.label or x.kind.upper() for x in d.partitions if x.label or x.kind))
-            words.pack_start(label(" · ".join(x for x in (report.size(d.size), "SSD" if d.ssd else "Festplatte", "USB" if d.bus == "usb" else "eingebaut", kinds, d.node) if x), "leise", wrap=False), False, False, 0)
+            words.pack_start(label(" · ".join(x for x in (report.size(d.size), "SSD" if d.ssd else tr("Festplatte"), "USB" if d.bus == "usb" else tr("eingebaut"), kinds, d.node) if x), "leise", wrap=False), False, False, 0)
             row.pack_start(words, True, True, 0)
             if d.system:
-                row.pack_end(tag("dieses System"), False, False, 0)
+                row.pack_end(tag(tr("dieses System")), False, False, 0)
             elif d.mounted:
-                row.pack_end(button("Aus_hängen", lambda d=d: self._unmount(d)), False, False, 0)
-                row.pack_end(tag("in Benutzung", "warnung"), False, False, 0)
+                row.pack_end(button(tr("Aus_hängen"), lambda d=d: self._unmount(d)), False, False, 0)
+                row.pack_end(tag(tr("in Benutzung"), "warnung"), False, False, 0)
             else:
-                row.pack_end(button("_Auswählen", lambda d=d: self._take(d), main=True), False, False, 0)
+                row.pack_end(button(tr("_Auswählen"), lambda d=d: self._take(d), main=True), False, False, 0)
             line = Gtk.ListBoxRow(activatable=False)
             line.add(row)
             self._list.add(line)
         self._list.show_all()
 
     def _unmount(self, d: devices.Drive) -> None:
-        if self.ask("Laufwerk aushängen?", f"{d.title} ist gerade geöffnet ({', '.join(d.mounted)}). Zum Retten muss es ausgehängt sein, damit das System nicht darauf schreibt. An den Daten ändert sich dadurch nichts.", "Aushängen"):
-            self.worker.submit(lambda: unmount(d), lambda _: self._refresh_drives(), lambda text: self.tell("Aushängen nicht möglich", text, Gtk.MessageType.WARNING))
+        if self.ask(tr("Laufwerk aushängen?"), tr("{} ist gerade geöffnet ({}). Zum Retten muss es ausgehängt sein, damit das System nicht darauf schreibt. An den Daten ändert sich dadurch nichts.", d.title, ", ".join(d.mounted)), tr("Aushängen")):
+            self.worker.submit(lambda: unmount(d), lambda _: self._refresh_drives(), lambda text: self.tell(tr("Aushängen nicht möglich"), text, Gtk.MessageType.WARNING))
 
     def _open_image(self) -> None:
-        d = Gtk.FileChooserNative.new("Abbilddatei öffnen", self._window(), Gtk.FileChooserAction.OPEN, "_Öffnen", "_Abbrechen")
+        d = Gtk.FileChooserNative.new(tr("Abbilddatei öffnen"), self._window(), Gtk.FileChooserAction.OPEN, tr("_Öffnen"), tr("_Abbrechen"))
         path = d.get_filename() if d.run() == Gtk.ResponseType.ACCEPT else None
         d.destroy()
         if path:
@@ -238,15 +258,15 @@ class Main(Gtk.Box):
     # -- Ziel
     def target_page(self) -> None:
         name = self.drive.title if self.drive else Path(self.origin).name
-        p = Page("Wohin sollen die Dateien?", f"Gerettet wird von: {name}. Das Programm legt einen neuen Ordner an und überschreibt nie etwas.")
+        p = Page(tr("Wohin sollen die Dateien?"), tr("Gerettet wird von: {}. Das Programm legt einen neuen Ordner an und überschreibt nie etwas.", name))
         box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         frame = Gtk.Frame()
         frame.add(box)
         p.body.pack_start(frame, False, False, 0)
-        p.foot.pack_end(button("Anderer _Ordner …", self._other_target, icon="folder-open"), False, False, 0)
+        p.foot.pack_end(button(tr("Anderer _Ordner …"), self._other_target, icon="folder-open"), False, False, 0)
         self._show(p, self.drive_page)
         drive = self.drive
-        self.worker.submit(lambda: self._places(drive), lambda found: self._fill_places(box, found), lambda text: self.tell("Laufwerke lassen sich nicht auflisten", text, Gtk.MessageType.WARNING))
+        self.worker.submit(lambda: self._places(drive), lambda found: self._fill_places(box, found), lambda text: self.tell(tr("Laufwerke lassen sich nicht auflisten"), text, Gtk.MessageType.WARNING))
 
     def _fill_places(self, box: Gtk.ListBox, found: list[tuple[Path, str, str, bool]]) -> None:
         if not box.get_parent():                               # die Seite wurde inzwischen verlassen
@@ -259,7 +279,7 @@ class Main(Gtk.Box):
             words.pack_start(label(text, "leise", width=74), False, False, 0)
             row.pack_start(words, True, True, 0)
             if usable:
-                row.pack_end(button("_Hierhin", lambda f=folder: self._begin(f), main=True), False, False, 0)
+                row.pack_end(button(tr("_Hierhin"), lambda f=folder: self._begin(f), main=True), False, False, 0)
             line = Gtk.ListBoxRow(activatable=False)
             line.add(row)
             box.add(line)
@@ -273,23 +293,23 @@ class Main(Gtk.Box):
             for x in d.partitions:
                 for m in x.mounts:
                     if m.startswith(("/run/media/", "/media/", "/mnt")):
-                        found.setdefault(Path(m), f"{x.label or Path(m).name} auf {d.name}")
+                        found.setdefault(Path(m), tr("{} auf {}", x.label or Path(m).name, d.name))
         out = []
-        for folder, title in [*found.items(), (Path.home(), "Persönlicher Ordner auf diesem Rechner")]:
+        for folder, title in [*found.items(), (Path.home(), tr("Persönlicher Ordner auf diesem Rechner"))]:
             try:
                 check = devices.check_target(folder, drive)
-                out.append((folder, title, " ".join([f"{report.size(check.free)} frei.", *check.warnings]), True))
+                out.append((folder, title, " ".join([tr("{} frei.", report.size(check.free)), *check.warnings]), True))
             except (SafetyError, OSError) as e:
                 out.append((folder, title, str(e), False))
         return out
 
     def _other_target(self) -> None:
-        folder = self.choose_folder("Zielordner auswählen", Path.home())
+        folder = self.choose_folder(tr("Zielordner auswählen"), Path.home())
         if folder:
             try:
                 devices.check_target(folder, self.drive)
             except SafetyError as e:
-                self.tell("Dieses Ziel eignet sich nicht", str(e), Gtk.MessageType.WARNING)
+                self.tell(tr("Dieses Ziel eignet sich nicht"), str(e), Gtk.MessageType.WARNING)
                 return
             self._begin(folder)
 
@@ -302,27 +322,27 @@ class Main(Gtk.Box):
         for w in (p.spinner, p.status, p.notes):
             p.body.pack_start(w, False, False, 0)
         if stop:
-            p.foot.pack_end(button("A_bbrechen", self.start_page), False, False, 0)
+            p.foot.pack_end(button(tr("A_bbrechen"), self.start_page), False, False, 0)
         self._show(p)
         p.spinner.start()
         return p
 
     def _begin(self, target: Path) -> None:
-        text = "Gleich erscheint ein Passwortfenster: Der direkte Lesezugriff auf Laufwerke braucht einmalig Administratorrechte." if self.drive else "Das Abbild wird geöffnet."
-        page = self._waiting("Laufwerk wird untersucht", text)
+        text = tr("Gleich erscheint ein Passwortfenster: Der direkte Lesezugriff auf Laufwerke braucht einmalig Administratorrechte.") if self.drive else tr("Das Abbild wird geöffnet.")
+        page = self._waiting(tr("Laufwerk wird untersucht"), text)
         self.access = self.access or (Access() if self.drive else None)
         origin, access = self.origin, self.access
         self.worker.submit(lambda: Recovery.start(origin, target, access=access, on_log=self._note), lambda r: self._opened(r, page), self._failed)
 
     def start_practice(self) -> None:
-        page = self._waiting("Übungslaufwerk wird vorbereitet", "Es entsteht ein kleines Laufwerk mit Fotos, Texten und Musik, das absichtlich Schäden hat.")
+        page = self._waiting(tr("Übungslaufwerk wird vorbereitet"), tr("Es entsteht ein kleines Laufwerk mit Fotos, Texten und Musik, das absichtlich Schäden hat."))
         self.practice, self.drive = True, None
         self.worker.submit(lambda: Recovery.practice(Path.home(), on_log=self._note), lambda r: self._opened(r, page), self._failed)
 
     def _failed(self, text: str) -> None:
         self.busy = False
         if text:
-            self.tell("Das hat nicht geklappt", text, Gtk.MessageType.ERROR)
+            self.tell(tr("Das hat nicht geklappt"), text, Gtk.MessageType.ERROR)
         self.start_page()
 
     def _opened(self, r: Recovery, page: Page) -> None:
@@ -339,7 +359,7 @@ class Main(Gtk.Box):
             usable = [x for x in volumes if x[1] is not None]
             if usable:
                 r.use(max(usable, key=lambda x: x[0].size)[1])
-            step = lambda p: GLib.idle_add(lambda: page.status.set_text(f"Leseprobe: {p.tried} Stellen geprüft, {p.failed} unlesbar") and False)
+            step = lambda p: GLib.idle_add(lambda: page.status.set_text(tr("Leseprobe: {} Stellen geprüft, {} unlesbar", p.tried, p.failed)) and False)
             return volumes, r.diagnose(12 if self.practice else 40, step)
         self.worker.submit(work, lambda x: self.diagnosis_page(*x), self._failed)
 
@@ -350,20 +370,20 @@ class Main(Gtk.Box):
         kind = {"gesund": "gut", "abbild": "warnung"}.get(advice.mode, "schlecht")
         add_class(p.heading, kind)
         if advice.laboratory:
-            p.body.pack_start(notice("Überlege jetzt, ob die Daten unersetzlich sind. Ein Labor kann oft mehr retten als jedes Programm, und jede weitere Betriebsstunde belastet das Laufwerk. "
-                                     "Wenn ja: Laufwerk abstecken und nichts mehr damit tun.", "warnung"), False, False, 0)
+            p.body.pack_start(notice(tr("Überlege jetzt, ob die Daten unersetzlich sind. Ein Labor kann oft mehr retten als jedes Programm, und jede weitere Betriebsstunde belastet das Laufwerk. "
+                                        "Wenn ja: Laufwerk abstecken und nichts mehr damit tun."), "warnung"), False, False, 0)
         readable = any(fs is not None for _, fs in volumes)
-        files_first = advice.mode != "abbild" and readable
+        files_first, best = advice.mode != "abbild" and readable, " " + tr("(empfohlen)")
         if readable:
-            p.body.pack_start(card("folder", "Dateien und Ordner auswählen" + (" (empfohlen)" if files_first else ""), "Du wählst, was wichtig ist. Gerettet wird von der kleinsten zur größten Datei.", self.selection_page, main=files_first), False, False, 0)
+            p.body.pack_start(card("folder", tr("Dateien und Ordner auswählen") + (best if files_first else ""), tr("Du wählst, was wichtig ist. Gerettet wird von der kleinsten zur größten Datei."), self.selection_page, main=files_first), False, False, 0)
         else:
-            p.body.pack_start(notice("Auf dem Laufwerk ist kein Dateisystem mehr lesbar. Ordner und Dateinamen lassen sich deshalb nicht anzeigen, Dateien aber oft trotzdem finden.", "warnung"), False, False, 0)
-        p.body.pack_start(card("drive-harddisk", "Ganzes Laufwerk sichern" + (" (empfohlen)" if advice.mode == "abbild" else ""), "Liest alles einmal ein. Danach kannst du ohne das Laufwerk in Ruhe Dateien heraussuchen.", self._image, main=advice.mode == "abbild"), False, False, 0)
-        p.body.pack_start(card("edit-find", "Gelöschte oder verlorene Dateien suchen", "Findet Bilder, Dokumente, Musik und Archive auch ohne Ordner und Namen.", self._search, main=not readable), False, False, 0)
-        more = Gtk.Expander(label="Einzelheiten", margin_top=6)
-        lines = [f"Eigenangaben des Laufwerks: {health.level} – {'; '.join(health.notes)}", f"Leseprobe: {probe.failed} von {probe.tried} Stellen unlesbar, {1000 * probe.seconds_ok:.0f} ms je lesbarer Stelle"]
-        lines += [f"Betriebsstunden: {health.hours}"] if health.hours else []
-        lines += [f"Partition: {report.size(v.size)} {fs.kind if fs else v.kind + ' (nicht lesbar)'} {v.label}" for v, fs in volumes]
+            p.body.pack_start(notice(tr("Auf dem Laufwerk ist kein Dateisystem mehr lesbar. Ordner und Dateinamen lassen sich deshalb nicht anzeigen, Dateien aber oft trotzdem finden."), "warnung"), False, False, 0)
+        p.body.pack_start(card("drive-harddisk", tr("Ganzes Laufwerk sichern") + (best if advice.mode == "abbild" else ""), tr("Liest alles einmal ein. Danach kannst du ohne das Laufwerk in Ruhe Dateien heraussuchen."), self._image, main=advice.mode == "abbild"), False, False, 0)
+        p.body.pack_start(card("edit-find", tr("Gelöschte oder verlorene Dateien suchen"), tr("Findet Bilder, Dokumente, Musik und Archive auch ohne Ordner und Namen."), self._search, main=not readable), False, False, 0)
+        more = Gtk.Expander(label=tr("Einzelheiten"), margin_top=6)
+        lines = [tr("Eigenangaben des Laufwerks: {} – {}", tr(health.level), "; ".join(health.notes)), tr("Leseprobe: {} von {} Stellen unlesbar, {} ms je lesbarer Stelle", probe.failed, probe.tried, f"{1000 * probe.seconds_ok:.0f}")]
+        lines += [tr("Betriebsstunden: {}", health.hours)] if health.hours else []
+        lines += [f"Partition: {report.size(v.size)} {fs.kind if fs else tr('{} (nicht lesbar)', tr(v.kind))} {v.label}" for v, fs in volumes]
         more.add(label("\n".join(lines), "leise", select=True))
         p.body.pack_start(more, False, False, 0)
         self._show(p, self.start_page)
@@ -373,7 +393,7 @@ class Main(Gtk.Box):
         r = self.recovery
         if r is None:
             return
-        p = Page("Was soll gerettet werden?", "Ein Haken bei einem Ordner wählt alles darin aus. Die Größen werden nebenbei ermittelt; du kannst schon auswählen.", scroll=False)
+        p = Page(tr("Was soll gerettet werden?"), tr("Ein Haken bei einem Ordner wählt alles darin aus. Die Größen werden nebenbei ermittelt; du kannst schon auswählen."), scroll=False)
         bar = Gtk.Box(spacing=10)
         usable = [(v, fs) for v, fs in self.volumes if fs is not None]
         if len(usable) > 1:
@@ -383,14 +403,14 @@ class Main(Gtk.Box):
             choice.set_active(next((i for i, (_, fs) in enumerate(usable) if fs is r.fs), 0))
             choice.connect("changed", lambda c: self._load(usable[c.get_active()][1]))
             bar.pack_start(choice, False, False, 0)
-        bar.pack_start(button("_Eigene Dateien vorschlagen", self._suggest, icon="user-home"), False, False, 0)
-        bar.pack_start(button("Alle Haken _entfernen", lambda: self.tree.clear_all()), False, False, 0)
-        self.undelete = button("_Gelöschte Dateien …", self._deleted, icon="user-trash")
+        bar.pack_start(button(tr("_Eigene Dateien vorschlagen"), self._suggest, icon="user-home"), False, False, 0)
+        bar.pack_start(button(tr("Alle Haken _entfernen"), lambda: self.tree.clear_all()), False, False, 0)
+        self.undelete = button(tr("_Gelöschte Dateien …"), self._deleted, icon="user-trash")
         self.undelete.set_no_show_all(True)
         bar.pack_end(self.undelete, False, False, 0)
         p.body.pack_start(bar, False, False, 0)
         self.summary = label("", wrap=False)
-        self.next_button = button("_Rettung starten", self._start_files, main=True, icon="media-playback-start")
+        self.next_button = button(tr("_Rettung starten"), self._start_files, main=True, icon="media-playback-start")
         self.tree = SelectionTree(self.worker, self._totals)
         p.body.pack_start(self.tree, True, True, 0)
         p.foot.pack_end(self.next_button, False, False, 0)
@@ -405,35 +425,36 @@ class Main(Gtk.Box):
 
     def _suggest(self) -> None:
         if not self.tree.suggest():
-            self.tell("Keine persönlichen Ordner gefunden", "Bitte klappe die Ordner auf und wähle selbst aus. Vielleicht sind die Listen noch nicht ganz geladen.")
+            self.tell(tr("Keine persönlichen Ordner gefunden"), tr("Bitte klappe die Ordner auf und wähle selbst aus. Vielleicht sind die Listen noch nicht ganz geladen."))
 
     def _totals(self) -> None:
         files, size, whole = self.tree.total()
         model = self.recovery.reader.model if self.recovery else None
         self.next_button.set_sensitive(files > 0 or bool(self.tree.selected()))
         if not files and not size:
-            self.summary.set_text("Noch nichts ausgewählt" if not self.tree.selected() else "Ausgewählte Ordner werden gezählt …")
+            self.summary.set_text(tr("Noch nichts ausgewählt") if not self.tree.selected() else tr("Ausgewählte Ordner werden gezählt …"))
             return
         blocks = size / 4096
         seconds = blocks * (model.t_block + model.t_request / model.best(256) + model.fail_rate * model.t_fail) if model else None
-        self.summary.set_text(f"{files:,} Dateien, {report.size(size)}{'' if whole else ' (wird noch gezählt)'} – {spoken(seconds)}".replace(",", ".", files // 1000 and 1))
+        about = tr("{} Dateien, {}", number(files), report.size(size)) + ("" if whole else " " + tr("(wird noch gezählt)"))
+        self.summary.set_text(f"{about} – {spoken(seconds)}")
 
     def _deleted(self) -> None:
         r, fs = self.recovery, self.tree.fs
         self.worker.forget()
-        page = self._waiting("Gelöschte Dateien werden gesucht", "Das kann einige Minuten dauern.", stop=False)
-        page.foot.pack_end(button("A_bbrechen", lambda: r.stop()), False, False, 0)
+        page = self._waiting(tr("Gelöschte Dateien werden gesucht"), tr("Das kann einige Minuten dauern."), stop=False)
+        page.foot.pack_end(button(tr("A_bbrechen"), lambda: r.stop()), False, False, 0)
         page.show_all()
         r.clear_stop()
-        self.worker.submit(lambda: r.deleted_files(fs), lambda found: self.deleted_page(found, fs), lambda t: (t and self.tell("Suche abgebrochen", t), self.selection_page()))
+        self.worker.submit(lambda: r.deleted_files(fs), lambda found: self.deleted_page(found, fs), lambda t: (t and self.tell(tr("Suche abgebrochen"), t), self.selection_page()))
 
     def deleted_page(self, found: list, fs) -> None:
-        p = Page(f"{len(found)} gelöschte Dateien", "Ob der Inhalt noch stimmt, zeigt sich erst nach dem Retten: Freigegebener Platz kann inzwischen überschrieben sein.", scroll=False)
+        p = Page(tr("{} gelöschte Dateien", len(found)), tr("Ob der Inhalt noch stimmt, zeigt sich erst nach dem Retten: Freigegebener Platz kann inzwischen überschrieben sein."), scroll=False)
         store = Gtk.ListStore(bool, str, str, int)
         for i, (path, n) in enumerate(found[:200000]):
             store.append([False, path, report.size(n.size), i])
         shown = store.filter_new()
-        entry = Gtk.SearchEntry(placeholder_text="Name oder Endung suchen, z. B. .jpg")
+        entry = Gtk.SearchEntry(placeholder_text=tr("Name oder Endung suchen, z. B. .jpg"))
         shown.set_visible_func(lambda m, it, _: entry.get_text().casefold() in m[it][1].casefold())
         entry.connect("search-changed", lambda *_: shown.refilter())
         view = Gtk.TreeView(model=shown)
@@ -444,26 +465,27 @@ class Main(Gtk.Box):
             store[it][0] = not store[it][0]
         check.connect("toggled", flip)
         view.append_column(Gtk.TreeViewColumn("", check, active=0))
-        view.append_column(Gtk.TreeViewColumn("Datei", Gtk.CellRendererText(), text=1))
-        view.append_column(Gtk.TreeViewColumn("Größe", Gtk.CellRendererText(xalign=1), text=2))
+        view.append_column(Gtk.TreeViewColumn(tr("Datei"), Gtk.CellRendererText(), text=1))
+        view.append_column(Gtk.TreeViewColumn(tr("Größe"), Gtk.CellRendererText(xalign=1), text=2))
 
         def mark(on: bool) -> None:
             for row in shown:
                 store[shown.convert_iter_to_child_iter(row.iter)][0] = on
         bar = Gtk.Box(spacing=10)
         bar.pack_start(entry, True, True, 0)
-        bar.pack_start(button("Angezeigte _ankreuzen", lambda: mark(True)), False, False, 0)
-        bar.pack_start(button("Alle Haken _entfernen", lambda: mark(False)), False, False, 0)
+        bar.pack_start(button(tr("Angezeigte _ankreuzen"), lambda: mark(True)), False, False, 0)
+        bar.pack_start(button(tr("Alle Haken _entfernen"), lambda: mark(False)), False, False, 0)
         window = Gtk.ScrolledWindow(shadow_type=Gtk.ShadowType.IN)
         window.add(view)
         p.body.pack_start(bar, False, False, 0)
         p.body.pack_start(window, True, True, 0)
 
         def go() -> None:
-            items = [(f"Gelöscht/{found[row[3]][0]}", found[row[3]][1]) for row in store if row[0]]
+            folder = self.recovery.session.tr("Gelöscht")
+            items = [(f"{folder}/{found[row[3]][0]}", found[row[3]][1]) for row in store if row[0]]
             if items:
                 self._run_files(items, fs)
-        p.foot.pack_end(button("_Rettung starten", go, main=True), False, False, 0)
+        p.foot.pack_end(button(tr("_Rettung starten"), go, main=True), False, False, 0)
         self._show(p, self.selection_page)
 
     # -- Fortschritt
@@ -475,29 +497,29 @@ class Main(Gtk.Box):
         try:
             devices.check_target(self.recovery.session.folder, self.drive, int(size * 2.1), allow_same_bridge=True)
         except SafetyError as e:
-            if not self.ask("Der Platz könnte knapp werden", f"{e} Das Programm hält von selbst an, wenn das Ziel voll ist.", "Trotzdem starten"):
+            if not self.ask(tr("Der Platz könnte knapp werden"), tr("{} Das Programm hält von selbst an, wenn das Ziel voll ist.", e), tr("Trotzdem starten")):
                 return
         self._run_files(items, self.tree.fs)
 
     def _run_files(self, items: list, fs=None) -> None:
         self.worker.forget()
         r = self.recovery
-        self._progress_page("Dateien werden gerettet")
+        self._progress_page(tr("Dateien werden gerettet"))
         show = lambda p: GLib.idle_add(self._progress, p.phase, p.round, p.files, p.complete, p.partial, p.lost, p.bytes_done, p.bytes_total, p.recovered, p.remaining, p.current)
         self._job(lambda: (r.rescue_files(items, Policy(), show, fs), self._finish_work(r))[1])
 
     def _image(self) -> None:
         r = self.recovery
-        if not self.ask("Ganzes Laufwerk sichern?", f"Es werden bis zu {report.size(r.reader.size)} gelesen und auf dem Ziel gespeichert. Bei schwer beschädigten Laufwerken kann das sehr lange dauern; anhalten und später fortsetzen geht jederzeit.", "Starten"):
+        if not self.ask(tr("Ganzes Laufwerk sichern?"), tr("Es werden bis zu {} gelesen und auf dem Ziel gespeichert. Bei schwer beschädigten Laufwerken kann das sehr lange dauern; anhalten und später fortsetzen geht jederzeit.", report.size(r.reader.size)), tr("Starten")):
             return
         self._read_image()
 
     def _read_image(self) -> None:
         r, job = self.recovery, self.recovery.job
-        self._progress_page("Laufwerk wird gesichert", numbers=False)
+        self._progress_page(tr("Laufwerk wird gesichert"), numbers=False)
 
         def show(p: Reading) -> None:
-            parts = [f"{report.size(p.done)} von {report.size(p.total)}", f"{report.size(p.speed)} je Sekunde" if p.speed else "", f"noch {spoken(p.remaining)}" if p.remaining and p.remaining > 5 else "", f"{report.size(p.bad)} unlesbar" if p.bad else ""]
+            parts = [tr("{} von {}", report.size(p.done), report.size(p.total)), tr("{} je Sekunde", report.size(p.speed)) if p.speed else "", tr("noch {}", spoken(p.remaining)) if p.remaining and p.remaining > 5 else "", tr("{} unlesbar", report.size(p.bad)) if p.bad else ""]
             GLib.idle_add(self._reading, p.phase, p.done / max(1, p.total), ", ".join(x for x in parts if x))
         self._job(lambda: r.rescue_image(used_only=bool(job.get("belegt")), on_progress=show), self._image_done)
 
@@ -511,32 +533,32 @@ class Main(Gtk.Box):
     def _image_done(self, _: object) -> None:
         self.busy = False
         r = self.recovery
-        p = Page("Das Laufwerk ist gesichert", f"{report.size(r.reader.map.ok * 4096)} gelesen, {report.size(r.reader.map.bad * 4096)} waren unlesbar. Du kannst das alte Laufwerk jetzt abstecken.")
+        p = Page(tr("Das Laufwerk ist gesichert"), tr("{} gelesen, {} waren unlesbar. Du kannst das alte Laufwerk jetzt abstecken.", report.size(r.reader.map.ok * 4096), report.size(r.reader.map.bad * 4096)))
         if any(fs is not None for _, fs in self.volumes):
-            p.body.pack_start(card("folder", "Dateien heraussuchen", "Aus der Sicherung, das Laufwerk wird dafür nicht mehr gebraucht", self.selection_page, main=True), False, False, 0)
-        p.body.pack_start(card("edit-find", "Verlorene Dateien suchen", "Bilder, Dokumente und andere Dateien ohne Verzeichnis finden", self._search), False, False, 0)
-        p.body.pack_start(card("document-save", "Abbilddatei erzeugen", "Gewöhnliches Abbild für andere Programme, dazu eine Karte der fehlenden Stellen", self._export), False, False, 0)
+            p.body.pack_start(card("folder", tr("Dateien heraussuchen"), tr("Aus der Sicherung, das Laufwerk wird dafür nicht mehr gebraucht"), self.selection_page, main=True), False, False, 0)
+        p.body.pack_start(card("edit-find", tr("Verlorene Dateien suchen"), tr("Bilder, Dokumente und andere Dateien ohne Verzeichnis finden"), self._search), False, False, 0)
+        p.body.pack_start(card("document-save", tr("Abbilddatei erzeugen"), tr("Gewöhnliches Abbild für andere Programme, dazu eine Karte der fehlenden Stellen"), self._export), False, False, 0)
         self._show(p, self.start_page)
 
     def _export(self) -> None:
         r = self.recovery
-        folder = self.choose_folder("Ordner für das Abbild", r.session.folder)
+        folder = self.choose_folder(tr("Ordner für das Abbild"), r.session.folder)
         if folder:
-            target = next(p for k in range(1, 1000) if not (p := folder / f"laufwerk{'' if k == 1 else f' {k}'}.img").exists())
-            self._progress_page("Abbild wird geschrieben", numbers=False)
-            step = lambda i, n: GLib.idle_add(self._reading, "Abbild wird geschrieben", i / max(1, n), f"{report.size(i)} von {report.size(n)}")
-            self._job(lambda: r.export(target, step), lambda n: (self._image_done(None), self.tell("Abbild gespeichert", f"{target}\n{report.size(n)} fehlen, siehe {target.with_suffix('.mapfile').name}.")),
-                      lambda text: (self._image_done(None), text and self.tell("Das Abbild wurde nicht gespeichert", text, Gtk.MessageType.WARNING)))
+            target = next(p for k in range(1, 1000) if not (p := folder / f"{tr('laufwerk')}{'' if k == 1 else f' {k}'}.img").exists())
+            self._progress_page(tr("Abbild wird geschrieben"), numbers=False)
+            step = lambda i, n: GLib.idle_add(self._reading, tr("Abbild wird geschrieben"), i / max(1, n), tr("{} von {}", report.size(i), report.size(n)))
+            self._job(lambda: r.export(target, step), lambda n: (self._image_done(None), self.tell(tr("Abbild gespeichert"), tr("{}\n{} fehlen, siehe {}.", target, report.size(n), target.with_suffix(".mapfile").name))),
+                      lambda text: (self._image_done(None), text and self.tell(tr("Das Abbild wurde nicht gespeichert"), text, Gtk.MessageType.WARNING)))
 
     def _search(self) -> None:
         r = self.recovery
-        self._progress_page("Dateien werden gesucht")
-        step = lambda i, n: GLib.idle_add(lambda: (self.phase.set_text(f"{report.size(i)} von {report.size(n)} durchsucht"), self.bar.set_fraction(i / max(1, n)))[0] and False)
+        self._progress_page(tr("Dateien werden gesucht"))
+        step = lambda i, n: GLib.idle_add(lambda: (self.phase.set_text(tr("{} von {} durchsucht", report.size(i), report.size(n))), self.bar.set_fraction(i / max(1, n)))[0] and False)
         show = lambda p: GLib.idle_add(self._progress, p.phase, p.round, p.files, p.complete, p.partial, p.lost, p.bytes_done, p.bytes_total, p.recovered, p.remaining, p.current)
         self._job(lambda: (r.search_files(**r.search_options, on_step=step, on_progress=show), self._finish_work(r))[1])
 
     def _finish_work(self, r: Recovery) -> Path:
-        step = lambda what, i, n: GLib.idle_add(lambda: (self.phase.set_text(f"{what} ({i} von {n})"), self.bar.set_fraction(i / max(1, n)), self.current.set_text("Bilder, Dokumente und Ton werden so weit wie möglich wiederhergestellt."))[0] and False)
+        step = lambda what, i, n: GLib.idle_add(lambda: (self.phase.set_text(tr("{} ({} von {})", what, i, n)), self.bar.set_fraction(i / max(1, n)), self.current.set_text(tr("Bilder, Dokumente und Ton werden so weit wie möglich wiederhergestellt.")))[0] and False)
         return r.finish((), step)
 
     def _job(self, work: Callable[[], object], done: Callable[[object], None] | None = None, failed: Callable[[str], None] | None = None) -> None:
@@ -547,7 +569,7 @@ class Main(Gtk.Box):
     def _halted(self, text: str) -> None:
         self.busy = False
         if text:
-            self.tell("Angehalten", text, Gtk.MessageType.WARNING)
+            self.tell(tr("Angehalten"), text, Gtk.MessageType.WARNING)
         if self.recovery is None:
             return
         r = self.recovery
@@ -562,10 +584,10 @@ class Main(Gtk.Box):
 
     def _image_halted(self) -> None:
         r = self.recovery
-        p = Page("Angehalten", f"{report.size(r.reader.map.ok * 4096)} von {report.size(r.reader.size)} sind gesichert. Du kannst jederzeit an derselben Stelle weitermachen.")
-        p.body.pack_start(card("media-playback-start", "Weitermachen", "Den Rest des Laufwerks sichern", self._read_image, main=True), False, False, 0)
+        p = Page(tr("Angehalten"), tr("{} von {} sind gesichert. Du kannst jederzeit an derselben Stelle weitermachen.", report.size(r.reader.map.ok * 4096), report.size(r.reader.size)))
+        p.body.pack_start(card("media-playback-start", tr("Weitermachen"), tr("Den Rest des Laufwerks sichern"), self._read_image, main=True), False, False, 0)
         if r.fs is not None and self.volumes:
-            p.body.pack_start(card("folder", "Dateien heraussuchen", "Was schon gesichert ist, wird nicht noch einmal vom Laufwerk gelesen", self.selection_page), False, False, 0)
+            p.body.pack_start(card("folder", tr("Dateien heraussuchen"), tr("Was schon gesichert ist, wird nicht noch einmal vom Laufwerk gelesen"), self.selection_page), False, False, 0)
         self._show(p, self.start_page)
 
     def _continue(self) -> None:
@@ -576,15 +598,15 @@ class Main(Gtk.Box):
             self._run_files([])
 
     def _progress_page(self, title: str, numbers: bool = True) -> None:
-        p = Page(title, "Du kannst jederzeit anhalten und später an derselben Stelle weitermachen.")
-        self.phase, self.bar = label("wird vorbereitet …", "abschnitt"), Gtk.ProgressBar()
+        p = Page(title, tr("Du kannst jederzeit anhalten und später an derselben Stelle weitermachen."))
+        self.phase, self.bar = label(tr("wird vorbereitet …"), "abschnitt"), Gtk.ProgressBar()
         self.current, self.remaining = label("", "leise", wrap=False), label("", "leise")
         p.notes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         for w in (self.phase, self.bar, self.current, self.remaining, p.notes):
             p.body.pack_start(w, False, False, 0)
         row = Gtk.Box(spacing=36, margin_top=10)
         self.numbers = {}
-        for key, text, kind in (("complete", "vollständig", "gut"), ("partial", "mit Lücken", "warnung"), ("lost", "nicht gefunden", "schlecht"), ("open", "noch offen", "")):
+        for key, text, kind in (("complete", tr("vollständig"), "gut"), ("partial", tr("mit Lücken"), "warnung"), ("lost", tr("nicht gefunden"), "schlecht"), ("open", tr("noch offen"), "")):
             b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self.numbers[key] = label("–", "zahl", *([kind] if kind else []))
             b.pack_start(self.numbers[key], False, False, 0)
@@ -592,10 +614,10 @@ class Main(Gtk.Box):
             row.pack_start(b, False, False, 0)
         if numbers:
             p.body.pack_start(row, False, False, 0)
-        p.body.pack_start(label("Laufwerkskarte: grün gelesen, orange unlesbar, grau noch nicht gelesen", "leise"), False, False, 6)
+        p.body.pack_start(label(tr("Laufwerkskarte: grün gelesen, orange unlesbar, grau noch nicht gelesen"), "leise"), False, False, 6)
         self.map = BlockMapView()
         p.body.pack_start(self.map, False, False, 0)
-        self.stop_button = button("_Anhalten", self._stop_now, icon="media-playback-pause")
+        self.stop_button = button(tr("_Anhalten"), self._stop_now, icon="media-playback-pause")
         p.foot.pack_end(self.stop_button, False, False, 0)
         self._show(p)
         self._draw_map()
@@ -608,19 +630,19 @@ class Main(Gtk.Box):
 
     def _stop_now(self) -> None:
         self.stop_button.set_sensitive(False)
-        self.phase.set_text("Wird angehalten, der Stand wird gesichert …")
+        self.phase.set_text(tr("Wird angehalten, der Stand wird gesichert …"))
         if self.recovery:
             self.recovery.stop()
 
     def _progress(self, phase: str, round_: int, files: int, complete: int, partial: int, lost: int, done: int, total: int, won: int, remaining: float | None, current: str) -> bool:
         if not self.busy or not self.stop_button.get_sensitive():
             return False
-        self.phase.set_text(phase + (f" – Durchgang {round_}, {won // 4096} Stücke nachgeholt" if round_ > 1 else ""))
+        self.phase.set_text(tr("{} – Durchgang {}, {} Stücke nachgeholt", phase, round_, won // 4096) if round_ > 1 else phase)
         self.bar.set_fraction(min(1.0, done / total) if total and round_ <= 1 else 1.0 if total else 0.0)
         self.current.set_text(current)
-        self.remaining.set_text(f"{report.size(done)} von {report.size(total)}" + (f", noch {spoken(remaining)}" if remaining and remaining > 5 else ""))
+        self.remaining.set_text(tr("{} von {}", report.size(done), report.size(total)) + (f", {tr('noch {}', spoken(remaining))}" if remaining and remaining > 5 else ""))
         for key, value in (("complete", complete), ("partial", partial), ("lost", lost), ("open", max(0, files - complete - partial - lost))):
-            self.numbers[key].set_text(f"{value:,}".replace(",", "."))
+            self.numbers[key].set_text(number(value))
         return False
 
     # -- Ergebnis
@@ -630,47 +652,47 @@ class Main(Gtk.Box):
         items = report.lines(r.session)
         parts = report.summary(items)
         good = sum(n for s, n, _ in parts if s in ("vollständig", "ergänzt", "repariert"))
-        p = Page("Angehalten" if stopped else "Rettung abgeschlossen", f"{good} von {sum(n for s, n, _ in parts if s != 'nur online')} Dateien sind benutzbar." + (" Du kannst jederzeit weitermachen." if stopped else ""))
+        p = Page(tr("Angehalten") if stopped else tr("Rettung abgeschlossen"), tr("{} von {} Dateien sind benutzbar.", good, sum(n for s, n, _ in parts if s != "nur online")) + (" " + tr("Du kannst jederzeit weitermachen.") if stopped else ""))
         grid = Gtk.Grid(column_spacing=22, row_spacing=8, margin_top=4)
         kinds = {"vollständig": "gut", "ergänzt": "gut", "beschädigt": "warnung", "nicht gefunden": "schlecht", "nicht rettbar": "schlecht"}
         for y, (state, n, size) in enumerate(parts):
-            grid.attach(add_class(label(f"{n:,}".replace(",", "."), xalign=1.0), "abschnitt"), 0, y, 1, 1)
-            grid.attach(label(state, "abschnitt", *([kinds[state]] if state in kinds else [])), 1, y, 1, 1)
+            grid.attach(add_class(label(number(n), xalign=1.0), "abschnitt"), 0, y, 1, 1)
+            grid.attach(label(tr(state), "abschnitt", *([kinds[state]] if state in kinds else [])), 1, y, 1, 1)
             grid.attach(label(report.size(size), "leise", xalign=1.0), 2, y, 1, 1)
             grid.attach(label(report.meaning(r.session, state), "leise", width=60), 3, y, 1, 1)
         p.body.pack_start(grid, False, False, 0)
-        folder = r.session.folder
-        p.body.pack_start(notice(f"Alles liegt in: {folder}\nKopiere die wichtigsten Dateien bitte gleich noch auf ein zweites Laufwerk."), False, False, 8)
+        folder, page = r.session.folder, report.target(r.session)
+        p.body.pack_start(notice(tr("Alles liegt in: {}\nKopiere die wichtigsten Dateien bitte gleich noch auf ein zweites Laufwerk.", folder)), False, False, 8)
         row = Gtk.Box(spacing=10)
-        row.pack_start(button("_Ergebnisse öffnen", lambda: show_in_files(folder), main=not stopped, icon="folder-open"), False, False, 0)
-        if (folder / "BERICHT.html").exists():
-            row.pack_start(button("_Bericht ansehen", lambda: show_in_files(folder / "BERICHT.html"), icon="x-office-document"), False, False, 0)
+        row.pack_start(button(tr("_Ergebnisse öffnen"), lambda: show_in_files(folder), main=not stopped, icon="folder-open"), False, False, 0)
+        if page.exists():
+            row.pack_start(button(tr("_Bericht ansehen"), lambda: show_in_files(page), icon="x-office-document"), False, False, 0)
         p.body.pack_start(row, False, False, 0)
         damaged = [x.path for x in items if x.state in ("beschädigt", "repariert", "nicht gefunden")]
         if stopped or damaged:
-            p.body.pack_start(label("Mehr herausholen", "abschnitt"), False, False, 6)
+            p.body.pack_start(label(tr("Mehr herausholen"), "abschnitt"), False, False, 6)
         if stopped:
-            p.body.pack_start(card("media-playback-start", "Weitermachen", "An derselben Stelle fortsetzen", self._continue, main=True), False, False, 0)
+            p.body.pack_start(card("media-playback-start", tr("Weitermachen"), tr("An derselben Stelle fortsetzen"), self._continue, main=True), False, False, 0)
             if any(x.state == "beschädigt" for x in items):
-                p.body.pack_start(card("applications-utilities", "Bisheriges reparieren", "Beschädigte Dateien wiederherstellen, ohne weiter vom Laufwerk zu lesen", self._repair_now), False, False, 0)
+                p.body.pack_start(card("applications-utilities", tr("Bisheriges reparieren"), tr("Beschädigte Dateien wiederherstellen, ohne weiter vom Laufwerk zu lesen"), self._repair_now), False, False, 0)
         if damaged and r.source is not None:
-            p.body.pack_start(card("view-refresh", "Kaputte Stellen 30 Minuten lang weiter versuchen", "Bei verblassten SSDs kommen manche Stücke erst nach mehreren Versuchen zurück.", lambda: self._focus(damaged)), False, False, 0)
+            p.body.pack_start(card("view-refresh", tr("Kaputte Stellen 30 Minuten lang weiter versuchen"), tr("Bei verblassten SSDs kommen manche Stücke erst nach mehreren Versuchen zurück."), lambda: self._focus(damaged)), False, False, 0)
         if damaged:
-            p.body.pack_start(card("edit-copy", "Mit einer alten Sicherung vergleichen", "Findet Kopien derselben Dateien und füllt damit die Lücken. Die Sicherung wird nur gelesen.", self._compare), False, False, 0)
+            p.body.pack_start(card("edit-copy", tr("Mit einer alten Sicherung vergleichen"), tr("Findet Kopien derselben Dateien und füllt damit die Lücken. Die Sicherung wird nur gelesen."), self._compare), False, False, 0)
         self._show(p)
-        p.foot.pack_start(button("Zur _Startseite", self.start_page, icon="go-home"), False, False, 0)
+        p.foot.pack_start(button(tr("Zur _Startseite"), self.start_page, icon="go-home"), False, False, 0)
         if self.recovery.fs is not None and self.volumes:
-            p.foot.pack_end(button("Weitere Dateien _auswählen", self.selection_page), False, False, 0)
+            p.foot.pack_end(button(tr("Weitere Dateien _auswählen"), self.selection_page), False, False, 0)
         p.show_all()
 
     def _repair_now(self) -> None:
         r = self.recovery
-        self._progress_page("Dateien werden repariert")
+        self._progress_page(tr("Dateien werden repariert"))
         self._job(lambda: self._finish_work(r))
 
     def _focus(self, paths: list[str]) -> None:
         r = self.recovery
-        self._progress_page("Kaputte Stellen werden weiter versucht")
+        self._progress_page(tr("Kaputte Stellen werden weiter versucht"))
 
         def work() -> Path:
             r.guard()
@@ -680,11 +702,11 @@ class Main(Gtk.Box):
         self._job(work)
 
     def _compare(self) -> None:
-        folder = self.choose_folder("Ordner mit der alten Sicherung")
+        folder = self.choose_folder(tr("Ordner mit der alten Sicherung"))
         if folder:
             r = self.recovery
-            self._progress_page("Kopien werden verglichen")
-            step = lambda what, i, n: GLib.idle_add(lambda: (self.phase.set_text(f"{what} ({i} von {n})"), self.bar.set_fraction(i / max(1, n)))[0] and False)
+            self._progress_page(tr("Kopien werden verglichen"))
+            step = lambda what, i, n: GLib.idle_add(lambda: (self.phase.set_text(tr("{} ({} von {})", what, i, n)), self.bar.set_fraction(i / max(1, n)))[0] and False)
             self._job(lambda: r.finish([folder], step))
 
     # -- Fortsetzen
@@ -703,14 +725,14 @@ class Main(Gtk.Box):
             pass
 
     def resume_page(self) -> None:
-        p = Page("Welche Rettung fortsetzen?", "Schließe das alte Laufwerk wieder an, wenn noch etwas gelesen werden soll. Ohne Laufwerk kannst du mit dem bereits Gelesenen weiterarbeiten.")
+        p = Page(tr("Welche Rettung fortsetzen?"), tr("Schließe das alte Laufwerk wieder an, wenn noch etwas gelesen werden soll. Ohne Laufwerk kannst du mit dem bereits Gelesenen weiterarbeiten."))
         for folder in self._recent():
             p.body.pack_start(card("folder", folder.name, str(folder.parent), lambda f=folder: self._resume(f)), False, False, 0)
-        p.foot.pack_end(button("Anderer _Ordner …", lambda: (f := self.choose_folder("Rettungsordner öffnen")) and self._resume(f), icon="folder-open"), False, False, 0)
+        p.foot.pack_end(button(tr("Anderer _Ordner …"), lambda: (f := self.choose_folder(tr("Rettungsordner öffnen"))) and self._resume(f), icon="folder-open"), False, False, 0)
         self._show(p, self.start_page)
 
     def _resume(self, folder: Path) -> None:
-        self._waiting("Rettung wird geöffnet", "Falls ein Laufwerk gebraucht wird, erscheint ein Passwortfenster.")
+        self._waiting(tr("Rettung wird geöffnet"), tr("Falls ein Laufwerk gebraucht wird, erscheint ein Passwortfenster."))
         self.access = self.access or Access()
         access = self.access
 
@@ -718,7 +740,7 @@ class Main(Gtk.Box):
             try:
                 r = Recovery.resume(folder, access=access, on_log=self._note)
             except RettungError as e:
-                if "bereits in einem anderen Fenster" in str(e) or not is_session(folder):
+                if isinstance(e, InUse) or not is_session(folder):
                     raise
                 r = Recovery.resume(folder, offline=True, on_log=self._note)
                 r.hint = str(e)
@@ -736,18 +758,18 @@ class Main(Gtk.Box):
                 open_ = r.session.db.execute("SELECT count(*) FROM dateien WHERE zustand = 'offen'").fetchone()[0]
                 self.result_page(stopped=bool(open_ or r.job) and r.source is not None)
                 if r.hint:
-                    self.tell("Ohne Laufwerk geöffnet", f"{r.hint} Du kannst mit dem bereits Gelesenen weiterarbeiten.")
+                    self.tell(tr("Ohne Laufwerk geöffnet"), tr("{} Du kannst mit dem bereits Gelesenen weiterarbeiten.", r.hint))
             else:
-                self._opened(r, self._waiting("Laufwerk wird untersucht", ""))
+                self._opened(r, self._waiting(tr("Laufwerk wird untersucht"), ""))
         self.worker.submit(work, done, self._failed)
 
     # -- Einzelne Dateien reparieren
     def repair_page(self) -> None:
-        p = Page("Beschädigte Dateien reparieren", "Das Programm sucht Stellen, die nur aus Nullen bestehen, und stellt den Rest so gut wie möglich wieder her. Die Originale bleiben unverändert.")
+        p = Page(tr("Beschädigte Dateien reparieren"), tr("Das Programm sucht Stellen, die nur aus Nullen bestehen, und stellt den Rest so gut wie möglich wieder her. Die Originale bleiben unverändert."))
         zone = add_class(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10), "hinweis")
         zone.pack_start(Gtk.Image.new_from_icon_name("document-open", Gtk.IconSize.DIALOG), False, False, 8)
-        zone.pack_start(label("Dateien hierher ziehen", "abschnitt", xalign=0.5), False, False, 0)
-        pick = button("Dateien _auswählen …", self._pick_files, main=True)
+        zone.pack_start(label(tr("Dateien hierher ziehen"), "abschnitt", xalign=0.5), False, False, 0)
+        pick = button(tr("Dateien _auswählen …"), self._pick_files, main=True)
         pick.set_halign(Gtk.Align.CENTER)
         zone.pack_start(pick, False, False, 8)
         zone.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
@@ -759,7 +781,7 @@ class Main(Gtk.Box):
         self._show(p, self.start_page)
 
     def _pick_files(self) -> None:
-        d = Gtk.FileChooserNative.new("Beschädigte Dateien auswählen", self._window(), Gtk.FileChooserAction.OPEN, "_Öffnen", "_Abbrechen")
+        d = Gtk.FileChooserNative.new(tr("Beschädigte Dateien auswählen"), self._window(), Gtk.FileChooserAction.OPEN, tr("_Öffnen"), tr("_Abbrechen"))
         d.set_select_multiple(True)
         files = d.get_filenames() if d.run() == Gtk.ResponseType.ACCEPT else []
         d.destroy()
@@ -772,7 +794,7 @@ class Main(Gtk.Box):
             icon.start()
             words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             words.pack_start(add_class(label(path.name, wrap=False), "abschnitt"), False, False, 0)
-            state = label("wird repariert …", "leise")
+            state = label(tr("wird repariert …"), "leise")
             words.pack_start(state, False, False, 0)
             row.pack_start(icon, False, False, 0)
             row.pack_start(words, True, True, 0)
@@ -788,7 +810,7 @@ class Main(Gtk.Box):
                 row.reorder_child(image, 0)
                 state.set_text(text)
                 if target:
-                    row.pack_end(button("_Öffnen", lambda: show_in_files(target)), False, False, 0)
+                    row.pack_end(button(tr("_Öffnen"), lambda: show_in_files(target)), False, False, 0)
                 row.show_all()
             self.worker.submit(lambda path=path: self._repair_one(path), lambda x, f=finish: f(x[1], "gut", x[0]), lambda text, f=finish: f(text, "warnung"))
 
@@ -799,17 +821,17 @@ class Main(Gtk.Box):
         data = path.read_bytes()
         holes = find_zero_gaps(data)
         if not holes and verify.verify(data, path.name).good:
-            raise RettungError("Die Datei ist in Ordnung, es gibt nichts zu reparieren.")
+            raise RettungError(tr("Die Datei ist in Ordnung, es gibt nichts zu reparieren."))
         r = repair(path.name, data, holes, siblings(path))
         for k in range(1, 100):
-            target = path.with_name(f"{path.stem} (repariert{'' if k == 1 else f' {k}'}){path.suffix}{r.ext}")
+            target = path.with_name(f"{path.stem} ({tr('repariert')}{'' if k == 1 else f' {k}'}){path.suffix}{r.ext}")
             try:
                 with open(target, "xb") as f:
                     f.write(r.data)
-                return target, "; ".join(r.notes) + f". Gespeichert als „{target.name}“."
+                return target, tr("{}. Gespeichert als „{}“.", "; ".join(r.notes), target.name)
             except FileExistsError:
                 continue
-        raise RettungError("Zu viele frühere Reparaturen im selben Ordner.")
+        raise RettungError(tr("Zu viele frühere Reparaturen im selben Ordner."))
 
 
 class Application(Gtk.Application):
@@ -830,7 +852,7 @@ class Application(Gtk.Application):
         w.show_all()
 
     def _closing(self, *_: object) -> bool:
-        if self.main.busy and not self.main.ask("Rettung anhalten und beenden?", "Der Stand wird gesichert. Du kannst später an derselben Stelle weitermachen.", "Anhalten und beenden", "Weiterlaufen lassen"):
+        if self.main.busy and not self.main.ask(tr("Rettung anhalten und beenden?"), tr("Der Stand wird gesichert. Du kannst später an derselben Stelle weitermachen."), tr("Anhalten und beenden"), tr("Weiterlaufen lassen")):
             return True
         self.main.shutdown()
         return False

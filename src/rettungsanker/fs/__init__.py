@@ -5,6 +5,7 @@ import struct
 
 from ..core.reader import Reader
 from ..errors import RettungError, Unreadable
+from ..language import tr
 from .base import Extent, FileSystem, Layout, Listing, Node, load_file, read_file
 
 __all__ = ["Extent", "FileSystem", "Layout", "Listing", "Node", "load_file", "open_fs", "probe", "read_file"]
@@ -39,8 +40,8 @@ def foreign(reader: Reader, start: int) -> str:
     for offset, magic, text in FOREIGN:
         d = try_meta(reader, start + offset // 4096 * 4096, 4096)
         if d and d[offset % 4096:].startswith(magic):
-            return text if " " in text and text.endswith(".") else f"Das Dateisystem {text} wird noch nicht unterstützt. Dateien lassen sich hier nur ohne Ordner und Namen suchen."
-    return "Hier wurde kein unterstütztes Dateisystem gefunden (NTFS, FAT, exFAT, ext2/3/4)."
+            return tr(text) if " " in text and text.endswith(".") else tr("Das Dateisystem {} wird noch nicht unterstützt. Dateien lassen sich hier nur ohne Ordner und Namen suchen.", text)
+    return tr("Hier wurde kein unterstütztes Dateisystem gefunden (NTFS, FAT, exFAT, ext2/3/4).")
 
 
 def open_fs(reader: Reader, start: int, size: int) -> FileSystem:
@@ -49,7 +50,7 @@ def open_fs(reader: Reader, start: int, size: int) -> FileSystem:
             try:
                 return cls(reader, start, size)
             except (Unreadable, struct.error, ValueError, IndexError, ArithmeticError) as e:
-                raise RettungError(f"Der Anfang des Dateisystems ({cls.kind}) ist so stark beschädigt, dass es sich nicht öffnen lässt.") from e
+                raise RettungError(tr("Der Anfang des Dateisystems ({}) ist so stark beschädigt, dass es sich nicht öffnen lässt.", cls.kind)) from e
     raise RettungError(foreign(reader, start))
 
 

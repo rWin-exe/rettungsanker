@@ -1,13 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Rettungsanker
-GenericName=Datenrettung
-GenericName[en]=Data recovery
-Comment=Dateien von defekten Laufwerken retten und beschädigte Dateien reparieren
-Comment[en]=Recover files from failing drives and repair damaged files (German interface)
+GenericName=Data recovery
+GenericName[de]=Datenrettung
+Comment=Recover files from failing drives and repair damaged files
+Comment[de]=Dateien von defekten Laufwerken retten und beschädigte Dateien reparieren
 Exec=rettungsanker oberflaeche
 Icon=de.rettungsanker.Rettungsanker
 Categories=System;Filesystem;
-Keywords=Datenrettung;Wiederherstellen;Festplatte;SSD;USB;gelöscht;reparieren;recovery;undelete;
+Keywords=recovery;recover;restore;undelete;deleted;repair;hard drive;disk;SSD;USB;
+Keywords[de]=Datenrettung;Wiederherstellen;Festplatte;SSD;USB;gelöscht;reparieren;recovery;undelete;
 StartupNotify=true
 StartupWMClass=de.rettungsanker.Rettungsanker

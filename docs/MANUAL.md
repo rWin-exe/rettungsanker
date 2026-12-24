@@ -1,0 +1,111 @@
+# Manual
+
+<p><a href="HANDBUCH.md"><img src="bilder/sprache-en.svg" height="36" alt="Language: English – auf Deutsch umschalten"></a></p>
+
+## The most important things first
+
+- **Do not let anything repair, format or check the drive** before the files are recovered – not even Windows.
+- **If a hard drive clicks or grinds**, switch it off at once. Only a lab can help then.
+- **If the data is irreplaceable**, ask a lab first. Every hour of operation can damage a failing drive further.
+- You need a **second drive** with about twice as much free space as the size of the files, preferably formatted with exFAT, NTFS or ext4 (FAT32 stops at 4 GB). It should not be in the same USB dock: if the failing drive hangs, the whole dock often resets.
+
+It is best to go through the exercise once (“Practise first”). Nothing can go wrong there.
+
+## Recovering files
+
+1. **Select the drive.** Failing drives sometimes only appear after a minute.
+2. **Choose the target.** The program creates a new folder `Recovery …` there. Unsuitable targets are blocked, and the reason is given.
+3. **Wait for the diagnosis.** You are asked for a password once, because reading a drive directly needs administrator rights.
+4. **Choose how to proceed.** The recommendation depends on the condition:
+   - *Choose files and folders* if the damage is scattered: better a few important files than everything.
+   - *Save the whole drive* as long as it can still be read well. After that you no longer need the old drive. Empty areas take no space on the target.
+   - *Search for deleted or lost files* if files were deleted, after formatting, or if there is no readable directory.
+5. **Select and start.** “Suggest personal files” ticks desktop, documents, pictures and so on. Several partitions, such as C: and D:, are recovered one after the other: you can change the partition at the top left, and from the second one on, each gets its own folder in the results, for example `Partition 4 (Data)`.
+6. **Let it run.** The computer does not go to sleep in the meantime. You can stop at any time. The old drive is write-protected until it is next plugged in. If it drops out, the program waits up to 15 minutes for it to come back.
+
+At the end, the recovery folder contains:
+
+| Folder | Content |
+|---|---|
+| `1_Complete` | files that match the original byte for byte |
+| `2_Repaired` | usable versions; part of them is calculated or filled in from copies |
+| `3_Damaged` | raw versions with gaps (zeros). Please keep them in case more can be read later |
+| `REPORT.html` | all files with their state, searchable |
+
+**Then copy the important files to a second drive.** You may move the whole recovery folder; it can be resumed in its new place, too.
+
+## Recovering more
+
+- **Deleted files:** When choosing files, under “Deleted files…”. On NTFS, FAT and exFAT they come with their names and folders, even if the whole folder was deleted. The report says if their space has already been reused, which means the content has probably been overwritten.
+- **Searching for lost files:** This covers everything that does not belong to an existing file, including deleted and unreadable partitions. On the command line, `--everywhere` adds the existing files and `--partition` narrows the search.
+- **Trying the bad spots again:** On SSDs that have been without power for a long time, some spots only come back after several attempts.
+- **Comparing with an old backup:** Finds copies of the same files, even under a different name, and uses them to fill gaps. Places where the copy contains only zeros do not count as proof: they might be missing there as well. What has been filled in once is kept, even if the backup is no longer connected later.
+- **Repairing individual files:** On the start page. The original stays unchanged, the repaired version is placed next to it.
+
+## What “repaired” means
+
+Nobody can bring back what is lost. The program saves everything readable after a gap and estimates the rest so that the file can be used again. The report states the estimated share. For contracts and certificates, get a new copy if in doubt.
+
+| File type | What happens |
+|---|---|
+| JPEG | Parts of the picture after the gap are moved to the right place, the brightness is matched and the rest is blended over. Intact parts stay unchanged. If the header is missing, the header of a similar photo from the same folder often helps. |
+| PNG | Rows of the picture are calculated as far as possible. Colours may be off after the gap. |
+| Photoshop | Layers, masks and the merged picture are filled in row by row from neighbouring rows and the other colour channels. |
+| PDF | Rebuilt structure; texts and pictures before and after the gap are kept. Damaged fonts are replaced by a standard font. |
+| Word, Excel, OpenDocument | Text up to the gap; whatever is readable after it is appended. Missing parts are marked with […]. |
+| ZIP | All intact files in it; damaged ones are repaired individually. |
+| 7z, RAR | All files whose checksum matches are saved as a ZIP (needs the program 7z). |
+| WAV | Dropouts are bridged so that they are hard to hear. |
+| MP4, M4A | A destroyed start of the file is replaced, broken pieces of audio become silence. |
+| Text, source code | Missing parts are marked. |
+
+## Command line
+
+SOURCE is a drive, an image file or an existing recovery folder.
+
+```sh
+rettungsanker drives
+rettungsanker diagnose /dev/sdc --target /run/media/me/Disk
+rettungsanker files    "…/Recovery …" "Users/me"
+rettungsanker recover  "…/Recovery …" --path "Users/*/Documents" --path "**/*.jpg"
+rettungsanker resume   "…/Recovery …"
+rettungsanker reread   "…/Recovery …" --path "Users/me/Documents/letter.docx" --minutes 60
+rettungsanker image    /dev/sdc --target /run/media/me/Disk --file /run/media/me/Disk/drive.img
+rettungsanker search   /dev/sdc --target /run/media/me/Disk --type jpg,png,pdf
+rettungsanker deleted  "…/Recovery …" --path "*.docx"
+rettungsanker finish   "…/Recovery …" --copies /run/media/me/OldBackup
+rettungsanker repair   photo.jpg letter.docx --to repaired
+rettungsanker check    *.png *.zip
+```
+
+`Ctrl+C` stops and saves your progress; `resume` also continues a search or an image. `**` stands for any number of folders. `rettungsanker COMMAND --help` explains all options.
+
+## Language
+
+The program follows your system: German where German is set, otherwise English. You can switch at the bottom left of the start page; this then also applies to the command line and the next time you start the program. `--language de` changes a single call only.
+
+Commands and options have a name in both languages, for example `recover --target` and `retten --ziel`. Both always work, so scripts run everywhere. A recovery folder keeps the names of the language it was created in, even if you resume it in the other one later. Notes on individual files that are already in the report stay in the earlier language as well.
+
+## Limits
+
+- **Drives that are electronically or mechanically dead** cannot be read by any program.
+- **Encrypted partitions** (BitLocker, LUKS) are recognised but not unlocked.
+- **Files that only exist online** (OneDrive, iCloud, Dropbox): the drive merely holds placeholders for them. The report calls them “online only”; you get their content from the provider. Whatever Windows had downloaded is recovered as usual.
+- **Not supported yet:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, RAID, system files compressed by Windows (CompactOS), Photoshop PSB, interlaced PNGs, encrypted PDFs. Progressive JPEGs are only repaired in a simple way.
+- **On FreeBSD** there is no additional write protection at device level (please do not mount the drive during the recovery) and no warning about a shared USB dock.
+- **The search without a directory** only finds files stored in one piece, without names and folders.
+- **Deleted files on SSDs** are usually gone for good within minutes (TRIM).
+
+## If something goes wrong
+
+| Message | Solution |
+|---|---|
+| The drive is missing from the list | Change the cable, port or USB adapter and wait a minute |
+| “Source and target share the same USB dock” | Plug one of them into a different port |
+| “The drive has stopped responding” | Unplug it, let it cool down and plug it back in. After more than 15 minutes, use “Resume a recovery” |
+| “The drive is still mounted” | Unmount it. Many systems open connected drives by themselves and could then write to them |
+| “The content of the connected drive differs from the one used in this session” | It is a different drive. Many USB adapters report the same name for every drive |
+| “The target is full” | Free up some space and resume, or copy the recovery folder to a larger drive and resume there |
+| “Stopped to be safe: new errors have occurred on the target drive …” | The target itself is failing. Copy the recovery folder to a different drive and resume there |
+
+What exactly happened is recorded in `recovery.log` in the recovery folder.

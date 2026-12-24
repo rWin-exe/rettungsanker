@@ -7,6 +7,7 @@ from collections.abc import Iterator
 
 from ..core.reader import Reader
 from ..errors import NotStored, RettungError, Unreadable
+from ..language import tr
 from .base import ABSENT, HOLE, ONLINE, Extent, FileSystem, Layout, Listing, Node, Tick, Unit
 
 EPOCH = 11644473600
@@ -88,7 +89,7 @@ def lznt1(data: bytes, size: int) -> bytes:
                     shift, mask, p = shift - 1, mask >> 1, p >> 1
                 back, length = (token >> shift) + 1, (token & mask) + 3
                 if back > len(out) - start:
-                    raise ValueError("beschädigte Komprimierung")
+                    raise ValueError(tr("beschädigte Komprimierung"))
                 for _ in range(length):
                     out.append(out[-back])
         if len(out) - start < 4096 and pos < len(data):
@@ -154,7 +155,7 @@ class Ntfs(FileSystem):
         super().__init__(reader, start, size)
         b = self._boot(reader, start, size)
         if b is None:
-            raise RettungError("Der NTFS-Startsektor und seine Kopie sind unlesbar.")
+            raise RettungError(tr("Der NTFS-Startsektor und seine Kopie sind unlesbar."))
         sector, per = struct.unpack_from("<H", b, 11)[0], b[13]
         self.cluster = sector * (per if per <= 128 else 1 << (256 - per))
         sectors, mft, mirror = struct.unpack_from("<QQQ", b, 40)
@@ -163,11 +164,11 @@ class Ntfs(FileSystem):
         n = struct.unpack_from("<b", b, 64)[0]
         self.record_size = 1 << -n if n < 0 else n * self.cluster
         if self.record_size not in (1024, 2048, 4096):
-            raise RettungError("Unerwartete Größe der NTFS-Dateieinträge.")
+            raise RettungError(tr("Unerwartete Größe der NTFS-Dateieinträge."))
         self._mft: list[Run] = []
         for lcn in (mft, mirror):                          # Eintrag 0 steht zusätzlich in der Kopie $MFTMirr
             try:
-                raw = self.meta(lcn * self.cluster, self.record_size, "MFT-Anfang")
+                raw = self.meta(lcn * self.cluster, self.record_size, tr("MFT-Anfang"))
             except Unreadable:
                 continue
             rec = fixup(raw) if raw[:4] == b"FILE" else None
@@ -176,7 +177,7 @@ class Ntfs(FileSystem):
                 self._mft = self._data_runs(self._collect(0, rec))
                 break
         if not self._mft:
-            raise RettungError("Der Anfang der NTFS-Dateitabelle (MFT) und seine Kopie sind unlesbar.")
+            raise RettungError(tr("Der Anfang der NTFS-Dateitabelle (MFT) und seine Kopie sind unlesbar."))
         self.records = self._mft_size // self.record_size
         self._found: dict[int, list[Node]] | None = None   # Ergebnis von deep_scan: Ordner -> Einträge
         self._parents: dict[int, tuple[int, str]] = {}
@@ -202,13 +203,13 @@ class Ntfs(FileSystem):
             vcn, count, lcn = self._mft[i]
             if lcn is not None and byte // self.cluster < vcn + count:
                 return (lcn - vcn) * self.cluster + byte
-        raise Unreadable(f"Dateieintrag {n} liegt außerhalb der MFT")
+        raise Unreadable(tr("Dateieintrag {} liegt außerhalb der MFT", n))
 
     def record(self, n: int) -> bytes:
-        raw = self.meta(self._record_offset(n), self.record_size, f"Dateieintrag {n}")
+        raw = self.meta(self._record_offset(n), self.record_size, tr("Dateieintrag {}", n))
         rec = fixup(raw) if raw[:4] == b"FILE" else None
         if rec is None:
-            raise Unreadable(f"Dateieintrag {n} ist beschädigt")
+            raise Unreadable(tr("Dateieintrag {} ist beschädigt", n))
         return rec
 
     def _collect(self, n: int, rec: bytes) -> list[Attr]:
@@ -217,7 +218,7 @@ class Ntfs(FileSystem):
         listed = next((a for a in attrs if a.type == ATTR_LIST), None)
         if listed is None:
             return attrs
-        data = listed.content if listed.content is not None else self._read_runs(listed.runs, 0, listed.size, "Attributliste")
+        data = listed.content if listed.content is not None else self._read_runs(listed.runs, 0, listed.size, tr("Attributliste"))
         pos, refs = 0, []
         while pos + 26 <= len(data):
             length = struct.unpack_from("<H", data, pos + 4)[0]
@@ -277,7 +278,7 @@ class Ntfs(FileSystem):
             if used is not None and i // 8 < len(used) and not used[i // 8] >> (i % 8) & 1:
                 continue
             try:
-                raw = self._read_runs(runs, i * block, block, "Ordnerliste")
+                raw = self._read_runs(runs, i * block, block, tr("Ordnerliste"))
             except Unreadable:
                 bad += 1
                 continue
@@ -318,17 +319,17 @@ class Ntfs(FileSystem):
         rec = self.record(node.id)
         flags = struct.unpack_from("<H", rec, 22)[0]
         if not flags & IN_USE and not node.deleted:
-            raise RettungError("Der Eintrag wurde inzwischen gelöscht.")
+            raise RettungError(tr("Der Eintrag wurde inzwischen gelöscht."))
         attrs = self._collect(node.id, rec)
         names = {n.name.casefold() for a in attrs if a.type == FILE_NAME and a.content and (n := self._name(a.content, node.id))}
         if node.name.casefold() not in names:
-            raise RettungError("Der Dateieintrag gehört inzwischen zu einer anderen Datei.")
+            raise RettungError(tr("Der Dateieintrag gehört inzwischen zu einer anderen Datei."))
         info = next((a.content for a in attrs if a.type == STANDARD and a.content), b"")
         if len(info) >= 16:
             node.mtime = filetime(struct.unpack_from("<Q", info, 8)[0]) or node.mtime
         parts = sorted((a for a in attrs if a.type == DATA and not a.name), key=lambda a: a.vcn)
         if not parts:
-            return Layout(0, inline=b"", note="kein Inhalt gespeichert (Platzhalter)")
+            return Layout(0, inline=b"", note=tr("kein Inhalt gespeichert (Platzhalter)"))
         head, tag = parts[0], self._tag(attrs)
         away = bool(tag) and not tag & ALIAS               # unbelegte Stellen sind dann keine Nullen: Ihr Inhalt liegt woanders, meist in der Cloud
         if head.content is not None:
@@ -336,9 +337,9 @@ class Ntfs(FileSystem):
                 raise self._elsewhere(tag)
             return Layout(len(head.content), inline=head.content)
         if head.vcn:
-            raise Unreadable("Der Anfang der Datenzuordnung fehlt")
+            raise Unreadable(tr("Der Anfang der Datenzuordnung fehlt"))
         if head.flags & 0x4000:
-            raise RettungError("Die Datei ist mit Windows (EFS) verschlüsselt.")
+            raise RettungError(tr("Die Datei ist mit Windows (EFS) verschlüsselt."))
         runs = [r for a in parts for r in a.runs]
         size, valid = head.size, min(head.init, head.size)
         if away and size and all(lcn is None for _, _, lcn in runs):
@@ -354,16 +355,16 @@ class Ntfs(FileSystem):
     def _tag(self, attrs: list[Attr]) -> int:
         """Kennung des Analysepunkts, 0 ohne"""
         a = next((a for a in attrs if a.type == REPARSE_POINT), None)
-        raw = b"" if a is None else self._read_runs(a.runs, 0, 4, "Kennung") if a.content is None else a.content
+        raw = b"" if a is None else self._read_runs(a.runs, 0, 4, tr("Kennung")) if a.content is None else a.content
         return int.from_bytes(raw[:4], "little")
 
     @staticmethod
     def _elsewhere(tag: int) -> RettungError:
-        return RettungError(PACKED[tag]) if tag in PACKED else NotStored("Hier liegt nur ein Platzhalter. Den Inhalt gibt es beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive.")
+        return RettungError(tr(PACKED[tag])) if tag in PACKED else NotStored(tr("Hier liegt nur ein Platzhalter. Den Inhalt gibt es beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive."))
 
     def _check(self, lcn: int, count: int) -> None:
         if lcn < 0 or lcn + count > self.clusters + 1:
-            raise RettungError("Die Datenzuordnung ist beschädigt.")
+            raise RettungError(tr("Die Datenzuordnung ist beschädigt."))
 
     def _plain(self, runs: list[Run], size: int, valid: int) -> Layout:
         out, covered = Layout(size), 0
@@ -380,7 +381,7 @@ class Ntfs(FileSystem):
                 self._check(lcn, count)
                 out.extents.append(Extent(a, self.start + lcn * self.cluster, b - a))
         if covered * self.cluster < valid:
-            raise Unreadable("Die Datenzuordnung ist unvollständig")
+            raise Unreadable(tr("Die Datenzuordnung ist unvollständig"))
         return out
 
     def _packed(self, runs: list[Run], size: int, valid: int, unit: int) -> Layout:
@@ -400,7 +401,7 @@ class Ntfs(FileSystem):
         out, width = Layout(size, unpack=lznt1), unit * self.cluster
         for u in range(-(-valid // width)):
             if u not in table:
-                raise Unreadable("Die Datenzuordnung ist unvollständig")
+                raise Unreadable(tr("Die Datenzuordnung ist unvollständig"))
             have, at = sum(n for _, n in table[u]), u * width
             if have == width:
                 pos = at
@@ -416,7 +417,7 @@ class Ntfs(FileSystem):
     def _bitmap(self) -> bytes | None:
         try:
             a = next(a for a in self._collect(6, self.record(6)) if a.type == DATA and not a.name)
-            return a.content if a.content is not None else self._read_runs(a.runs, 0, a.size, "Belegungskarte")
+            return a.content if a.content is not None else self._read_runs(a.runs, 0, a.size, tr("Belegungskarte"))
         except (Unreadable, StopIteration):
             return None
 
@@ -472,7 +473,7 @@ class Ntfs(FileSystem):
         while n != 5 and n not in seen:
             seen.add(n)
             if n not in self._parents:
-                parts.append("(unbekannter Ordner)")
+                parts.append(tr("(unbekannter Ordner)"))
                 break
             n, name = self._parents[n]
             parts.append(name)

@@ -1,0 +1,301 @@
+"""Zwei Sprachen: Die Übersetzung ist vollständig, Befehle gelten in beiden, und ein Wechsel mitten in einer Rettung schadet nicht."""
+import ast
+import contextlib
+import io
+import json
+import os
+import re
+import shlex
+import string
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path
+from unittest import mock
+
+import hilfe
+from hilfe import GERMAN
+
+from rettungsanker import cli, helper, language
+from rettungsanker.core import finish, health, practice, report
+from rettungsanker.core.reader import Reader
+from rettungsanker.core.recovery import Recovery, match
+from rettungsanker.core.rescue import Policy
+from rettungsanker.core.session import COMPLETE, DAMAGED, REPAIRED, Session
+from rettungsanker.english import TEXTS
+from rettungsanker.errors import Cancelled, InUse
+from rettungsanker.fs import partition
+
+SOURCE = [p for p in (hilfe.ROOT / "src" / "rettungsanker").rglob("*.py") if p.name != "english.py"]
+CODE = re.compile(r"\b(SELECT|INSERT|UPDATE|CREATE|DELETE)\b|</?\w|\w[{:]\w+:|\bconst ")   # SQL, HTML, CSS und JavaScript enthalten deutsche Bezeichner
+INTERNAL = {"lücken", "übung", "fehlt", "ganzes Laufwerk", "dokumente und einstellungen", ", Länge "}   # nie auf dem Bildschirm
+
+
+def call(*args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            code = cli.main([str(a) for a in args])
+        except SystemExit as e:
+            code = e.code
+    return code, out.getvalue()
+
+
+def literals(node):
+    return [n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+
+
+class Englisch(unittest.TestCase):
+    """Stellt für die Dauer eines Tests Englisch ein"""
+
+    def setUp(self):
+        self.addCleanup(language.use, "de")
+        language.use("en")
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.tmp / "config")}))
+        real = practice.damaged
+        self.enterContext(mock.patch.object(practice, "damaged", lambda *a, **k: real(*a, **{**k, "slow": False})))
+
+    def assertEnglish(self, text):
+        self.assertEqual([x for x in text.splitlines() if GERMAN.search(x)], [], "deutscher Text im Englischen")
+
+
+class Uebersetzung(unittest.TestCase):
+    def test_nichts_fehlt(self):
+        """Alles, was durch tr() geht, hat eine Übersetzung, und kein deutscher Text geht daran vorbei."""
+        for path in SOURCE:
+            tree, done = ast.parse(path.read_text(encoding="utf-8")), set()
+            for n in ast.walk(tree):
+                if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and ast.get_docstring(n) is not None:
+                    done.add(id(n.body[0].value))
+                elif isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")) in ("tr", "every") and isinstance(n.args[0], ast.Constant):
+                    self.assertIn(n.args[0].value, TEXTS, path.name)
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in done and GERMAN.search(n.value) and not CODE.search(n.value):
+                    self.assertTrue(n.value in TEXTS or n.value in INTERNAL, f"{path.name}:{n.lineno}: {n.value!r} geht nicht durch tr()")
+
+    def test_nichts_ist_ueberfluessig(self):
+        used = {x for path in SOURCE for x in literals(ast.parse(path.read_text(encoding="utf-8")))} | {"Antwort zu gross"}   # steht im Hilfsprogramm als Bytes
+        self.assertEqual([x for x in TEXTS if x not in used], [])
+        table = ast.parse((hilfe.ROOT / "src/rettungsanker/english.py").read_text(encoding="utf-8")).body[-1].value
+        self.assertEqual([k for k, n in Counter(k.value for k in table.keys).items() if n > 1], [])
+
+    def test_wird_beim_anzeigen_uebersetzt(self):
+        """Diese Wörter bleiben intern deutsch und gehen als Variable durch tr()."""
+        shown = [*report.ORDER, *report.MEANING.values(), *health.WATCHED.values(), "Medienfehler", health.GOOD, health.WARN, health.BAD, health.UNKNOWN, *partition.TYPES.values(), *partition.MBR_TYPES.values()]
+        shown += [x for path in (hilfe.ROOT / "src/rettungsanker/repair").glob("*.py") for n in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                  if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "Result" and isinstance(n.args[1], ast.Constant) for x in (n.args[1].value,)]
+        same = {"FAT12", "FAT16", "FAT32", "NTFS/exFAT", "Linux", "FreeBSD", "EFI", "Apple HFS+", "Apple APFS", "PDF", "Photoshop", "Text", "Audio (WAV)"}
+        self.assertEqual({x for x in shown if x not in TEXTS} - same, set())
+        helper_texts = {x for x in literals(ast.parse(Path(helper.__file__).read_text(encoding="utf-8"))) if GERMAN.search(x) or x[:1].isupper() and " " in x} & set(TEXTS)
+        self.assertGreaterEqual(helper_texts, {"Unzulässiger Gerätename", "Kein Laufwerk", "Unbekannter Befehl"})
+
+    def test_platzhalter_und_tasten(self):
+        fields = lambda s: [f for _, f, _, _ in string.Formatter().parse(s) if f is not None]
+        for de, en in TEXTS.items():
+            n = len(fields(de))
+            self.assertEqual(sorted(fields(en)) if any(fields(en)) else len(fields(en)), sorted(map(str, range(n))) if any(fields(en)) else n, de)
+            if n:
+                en.format(*range(n))
+            self.assertEqual(re.match(r"\s*", de).group(), re.match(r"\s*", en).group(), "Abstand am Anfang")
+            self.assertEqual(re.search(r"\s*$", de).group(), re.search(r"\s*$", en).group(), "Abstand am Ende")
+            self.assertIsNone(GERMAN.search(en), en)
+            if re.search(r"(^|[^_\W])_[A-Za-zÄÖÜäöü]|^_", de) and " " not in de.split("_")[0].strip()[-1:] and de.count("_") == 1 and de != "_unbenannt" and not de.startswith(("1", "2", "3")):
+                self.assertEqual(en.count("_"), 1, f"Taste fehlt: {de}")
+
+    def test_namen_bleiben_fuer_immer(self):
+        """Sie stehen in vorhandenen Rettungsordnern und in Skripten. Wer hier etwas ändert, macht alte Sitzungen unbrauchbar."""
+        want = {COMPLETE: "1_Complete", REPAIRED: "2_Repaired", DAMAGED: "3_Damaged", "BERICHT": "REPORT", "protokoll.log": "recovery.log", "uebungslaufwerk.img": "practice-drive.img", "Gelöscht": "Deleted",
+                "Ohne Verzeichnis": "Without directory", " (Länge geschätzt)": " (length estimated)", "Zu lange Pfade": "Paths too long", "repariert": "repaired"}
+        self.assertEqual({k: TEXTS[k] for k in want}, want)
+        self.assertEqual((COMPLETE, REPAIRED, DAMAGED), ("1_Vollständig", "2_Repariert", "3_Beschädigt"))
+
+
+class Dokumentation(Englisch):
+    FILES = {"de": ("README.md", "docs/HANDBUCH.md"), "en": ("README.en.md", "docs/MANUAL.md")}
+
+    def test_befehle_gibt_es_wirklich(self):
+        """Jeder Befehl in READMEs und Handbüchern lässt sich so eingeben und steht dort mit den Namen der jeweiligen Sprache."""
+        for code, files in self.FILES.items():
+            language.use(code)
+            other = {language.word(x, c) for x in TEXTS if x.startswith("--") for c in language.NAMES if c != code} - {language.tr(x) for x in TEXTS if x.startswith("--")}
+            for file in files:
+                blocks = re.findall(r"```sh\n(.*?)```", (hilfe.ROOT / file).read_text(encoding="utf-8"), re.S)
+                lines = [x for b in blocks for x in b.splitlines() if re.match(r"(\./)?rettungsanker( |$)", x)]
+                self.assertGreater(len(lines), 4, file)
+                for line in lines:
+                    args = shlex.split(line, comments=True)[1:]
+                    a = cli._parser().parse_args(args)
+                    self.assertEqual(args[:1], [language.tr(a.befehl)] if a.befehl else [], f"{file}: {line}")
+                    self.assertFalse(other & set(args), f"{file}: {line}")
+
+    def test_zitierte_texte_gibt_es_wirklich(self):
+        """Was die Handbücher in Anführungszeichen setzen, steht genauso im Programm."""
+        for file, quotes, texts in (("docs/HANDBUCH.md", r"„(.+?)“", TEXTS), ("docs/MANUAL.md", r"“(.+?)”", TEXTS.values())):
+            found = re.findall(quotes, (hilfe.ROOT / file).read_text(encoding="utf-8"))
+            self.assertGreater(len(found), 10, file)
+            shown = [x.replace("_", "") for x in texts]
+            self.assertEqual([x for x in found if not any(x.strip("… ") in y for y in shown)], [], file)
+
+
+class Einstellung(Englisch):
+    def test_sprache_des_systems(self):
+        for want, env in (("de", {"LANG": "de_DE.UTF-8"}), ("de", {"LANG": "de_AT"}), ("de", {"LC_ALL": "de_CH.UTF-8", "LANG": "en_US.UTF-8"}), ("de", {"LANG": "C", "LANGUAGE": "fr:de:en"}),
+                          ("en", {"LANG": "en_GB.UTF-8"}), ("en", {"LANG": "fr_FR.UTF-8"}), ("en", {"LANG": "C.UTF-8"}), ("en", {}), ("en", {"LC_ALL": "C", "LANG": "de_DE.UTF-8"}),
+                          ("en", {"LC_MESSAGES": "en_US.UTF-8", "LANG": "de_DE.UTF-8"}), ("en", {"LANG": "de_DE.UTF-8", "LANGUAGE": "en_US:de"}), ("en", {"LANG": "den_CA.UTF-8"})):
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(language.system(), want, env)
+
+    def test_gewaehlte_sprache_gilt_auch_beim_naechsten_start(self):
+        with mock.patch.dict(os.environ, {"LANG": "de_DE.UTF-8", "LANGUAGE": "", "LC_ALL": "", "LC_MESSAGES": ""}):
+            self.assertEqual(language.preferred(), "de")
+            language.choose("en")
+            self.assertEqual((language.current, language.preferred()), ("en", "en"))
+            language._choice().write_text("klingonisch")
+            self.assertEqual(language.preferred(), "de", "Unbekanntes zählt nicht")
+            language._choice().write_bytes(b"\xff\xfe")
+            self.assertEqual(language.preferred(), "de")
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/dev/null/geht/nicht"}):
+            language.choose("de")                                    # nicht speicherbar: gilt trotzdem bis zum Beenden
+            self.assertEqual(language.current, "de")
+
+    def test_zahlen(self):
+        self.assertEqual([language.number(1234567.891, 1), language.number(12), report.size(1536), report.size(12.3e12), report.percent(0.0512), report.percent(1e-5), cli.duration(9000)],
+                         ["1,234,567.9", "12", "1.5 KB", "12.3 TB", "5.1%", "under 0.1%", "about 2.5 h left"])
+        self.assertEqual([report.files(1), report.files(2), report.files(1, 6), report.files(20, 6)], ["1 file", "2 files", "     1 file   ", "    20 files  "])
+        language.use("de")
+        self.assertEqual([language.number(1234567.891, 1), report.size(1536), report.percent(0.0512), cli.duration(9000), report.files(1, 6)], ["1.234.567,9", "1,5 KB", "5,1 %", "noch etwa 2,5 h", "     1 Datei  "])
+
+
+class Befehle(Englisch):
+    NAMES = {"oberflaeche": "gui", "laufwerke": "drives", "diagnose": "diagnose", "dateien": "files", "retten": "recover", "weiter": "resume", "nachlesen": "reread", "abbild": "image", "suchen": "search", "geloescht": "deleted",
+             "nachbereiten": "finish", "bericht": "report", "reparieren": "repair", "pruefen": "check", "ueben": "practice"}
+
+    def test_hilfe_nennt_nur_die_eingestellten_namen(self):
+        for name, other in self.NAMES.items():
+            for command in (name, other):                            # beide gelten immer
+                code, text = call(command, "--help")
+                self.assertEqual(code, 0, command)
+                self.assertIn(f"usage: rettungsanker {other}", text)
+                self.assertEnglish(text)
+        code, text = call("--help")
+        self.assertEqual((code, re.findall(r"^    (\w+) ", text, re.M)), (0, list(self.NAMES.values())))
+        self.assertEnglish(text)
+        self.assertEqual(re.findall(r"^    (\w+) ", call("--sprache", "de", "--help")[1], re.M), list(self.NAMES))
+
+    def test_alle_namen_gelten_in_jeder_sprache(self):
+        pairs = (["retten", "Q", "--ziel=Z", "--pfad", "a", "--pfad", "b", "--wiederholungen", "2", "--kopien", "K", "--ohne-reparatur", "--gleiches-dock"], ["recover", "Q", "--target=Z", "--path", "a", "--pfad", "b", "--retries", "2", "--copies", "K", "--no-repair", "--same-dock"]), \
+                (["nachlesen", "Q", "--pfad", "a", "--minuten", "3"], ["reread", "Q", "--path", "a", "--minutes", "3"]), (["abbild", "Q", "--nur-belegt", "--datei", "D"], ["image", "Q", "--used-only", "--file", "D"]), \
+                (["suchen", "Q", "--typ", "jpg", "--ueberall", "--partition", "2"], ["search", "Q", "--type", "jpg", "--everywhere", "--partition", "2"]), (["reparieren", "a", "--nach", "N", "--karte", "M"], ["repair", "a", "--to", "N", "--map", "M"])
+        for code in language.NAMES:
+            language.use(code)
+            for german, english in pairs:
+                a, b = (cli._parser().parse_args(x) for x in (german, english))
+                self.assertEqual((vars(a), a.befehl), (vars(b), german[0]))
+
+    def test_sprache_fuer_einen_aufruf(self):
+        for args in (("--sprache", "de", "weiter", self.tmp), ("--language=de", "weiter", self.tmp), ("weiter", self.tmp, "--language", "de"), ("--spr", "de", "weiter", self.tmp)):
+            language.use("en")
+            self.assertIn("keine Rettungssitzung", call(*args)[1], args)
+        self.assertFalse(language._choice().exists(), "nur die Startseite merkt sich die Sprache")
+        self.assertEqual(call("--sprache", "fr", "laufwerke")[0], 2)
+
+    def test_ablauf(self):
+        """Die ganze Übung und alle Befehle: Nirgends taucht ein deutsches Wort auf, weder auf dem Bildschirm noch im Rettungsordner."""
+        image = self.tmp / "disk.img"
+        practice.build(image)
+        code, text = call("practice", "--target", self.tmp)
+        self.assertEqual(code, 0, text)
+        self.assertRegex(text, r"complete +\d+ files")
+        texts = [text]
+        self.assertEqual(call("files", image, "--target", self.tmp)[0], 0)
+        folder = next(self.tmp.glob("Recovery *"))
+        (self.tmp / "note.txt").write_bytes(hilfe.punch(hilfe.text(3000).encode(), [1])[0])
+        for args, want in ((("files", folder, "Documents"), 0), (("recover", folder, "--path", "**/*.txt", "--path", "nothing"), 0), (("diagnose", image, "--target", self.tmp), 0), (("search", image, "--target", self.tmp, "--type", "wav", "--everywhere"), 0), (("report", folder), 0),
+                           (("reread", folder, "--path", "Documents/Diary.txt", "--minutes", "0.01"), 0), (("repair", self.tmp / "note.txt", self.tmp / "note.txt"), 1), (("resume", folder), 0),
+                           (("finish", folder), 0), (("recover", image), 1), (("search", image, "--type", "jgp"), 1), (("drives",), 0), (("check", image, self.tmp / "missing"), 1), (("deleted", image, "--target", self.tmp), 0),
+                           (("image", image, "--target", self.tmp, "--used-only", "--file", self.tmp / "copy.img"), 0)):
+            code, text = call(*args)
+            self.assertEqual(code, want, (args, text))
+            texts.append(text)
+        texts += [p.read_text() for p in (*self.tmp.glob("*/recovery.log"), *self.tmp.glob("*/REPORT.txt"), self.tmp / "copy.mapfile")]
+        texts += [re.sub(r"<(style|script)>.*?</\1>|class=\"[^\"]*\"|\"klassen\":\[[^]]*\]|\"(zustaende|ordner|dateien)\":", "", p.read_text(), flags=re.S) for p in self.tmp.glob("*/REPORT.html")]
+        self.assertEnglish("\n".join(texts))
+        names = {x for p in self.tmp.rglob("*") for x in p.relative_to(self.tmp).parts}
+        self.assertLessEqual({"1_Complete", "2_Repaired", "3_Damaged", "Pictures", "Holiday 1.jpg", "Without directory", "practice-drive.img"}, names)
+        self.assertEnglish("\n".join(names))
+
+
+class Wechsel(Englisch):
+    """Ein Rettungsordner behält seine Namen, auch wenn später eine andere Sprache eingestellt ist."""
+
+    def folders(self, folder):
+        return sorted(p.name for p in folder.iterdir() if p.is_dir()), sorted(p.name for p in folder.glob("[BR]E*"))
+
+    def test_deutsche_rettung_auf_englisch_fortsetzen(self):
+        for first, then, areas, reports in (("de", "en", [COMPLETE, REPAIRED, DAMAGED], ["BERICHT.html", "BERICHT.txt"]), ("en", "de", ["1_Complete", "2_Repaired", "3_Damaged"], ["REPORT.html", "REPORT.txt"])):
+            language.use(first)
+            with Recovery.practice(self.tmp) as r:
+                r.rescue_files(match(r.open_volume(r.volumes()[0]), "**/*.wav"), Policy(retries=0))
+                folder = r.finish().parent
+            if first == "de":                                        # so sehen Sitzungen bis Version 1.1.0 aus
+                with Session(folder) as s:
+                    s.db.execute("DELETE FROM meta WHERE k = 'sprache'")
+            language.use(then)
+            with Recovery.resume(folder) as r:                       # erkennt das Übungslaufwerk auch in der anderen Sprache wieder
+                fs = r.reopen_volume()
+                r.rescue_files([x for kind in ("wav", "docx", "txt") for x in match(fs, f"**/*.{kind}")], Policy(retries=0))
+                page = r.finish()
+                self.assertEqual(r.session.db.execute("SELECT count(*) FROM dateien").fetchone()[0], 5, "nichts wird doppelt gerettet")
+            self.assertEqual(self.folders(folder), (areas, reports))
+            self.assertIn(f'<html lang="{then}">', page.read_text())
+            data = json.loads(page.read_text().split('id="d">')[1].split("</script>")[0])
+            self.assertEqual((data["zustaende"][0], data["klassen"][0], data["ordner"]), (language.tr("vollständig"), "vollständig", areas[0]))
+            self.assertTrue(all((folder / (f"{areas[0]}/{p}" if link == 1 else link)).is_file() for p, _, _, _, link in data["dateien"]))
+            moved = folder.rename(self.tmp / f"umgezogen {first}")   # auch dann passen die gespeicherten Pfade
+            with Session(moved) as s:
+                self.assertTrue(all(o.startswith(str(moved)) for o, in s.db.execute("SELECT ausgabe FROM dateien")))
+
+    def test_suche_findet_nichts_doppelt(self):
+        """Funde heißen nach ihrer Lage. Hießen die Ordner nach dem Wechsel anders, käme jede Datei ein zweites Mal."""
+        language.use("de")
+        practice.build(self.tmp / "x.img")
+        real, left = Reader._try, [60]
+
+        def limited(reader, *a, **k):
+            left[0] -= 1
+            if left[0] < 0:
+                raise Cancelled
+            return real(reader, *a, **k)
+        with mock.patch.object(Reader, "_try", limited):
+            self.assertEqual(call("suchen", self.tmp / "x.img", "--ziel", self.tmp, "--ueberall")[0], 130)
+        folder = next(self.tmp.glob("Rettung *"))
+        language.use("en")
+        code, text = call("resume", folder)
+        self.assertEqual(code, 0, text)
+        with Session(folder) as s:
+            paths = [p for p, in s.db.execute("SELECT pfad FROM dateien")]
+        self.assertGreater(len(paths), 5)
+        self.assertEqual({p.split("/")[0] for p in paths}, {"Ohne Verzeichnis"})
+
+    def test_hilfsprozesse_sprechen_dieselbe_sprache(self):
+        """Repariert wird in eigenen Prozessen, die von der eingestellten Sprache erst erfahren müssen."""
+        for code, word in (("en", "characters missing here"), ("de", "hier fehlen")):
+            language.use(code)
+            data, gaps = hilfe.punch(hilfe.text(3000).encode(), [1])
+            (self.tmp / "a.txt").write_bytes(data)
+            shop = finish._Workshop(1, finish._work)
+            self.addCleanup(shop.stop)
+            job = finish._Job(1, "a.txt", self.tmp / "a.txt", None, self.tmp / "b.txt")
+            (_, result), = shop.run(iter([(job, ("a.txt", str(job.source), gaps, str(job.target), 2 << 30, []))]), lambda: None)
+            self.assertIn("marked" if code == "en" else "gekennzeichnet", result[1][0])
+            self.assertIn(word, job.target.read_text())
+
+    def test_doppelt_geoeffnet(self):
+        """Das Fenster erkennt diesen Fall am Typ der Ausnahme, nicht am Wortlaut."""
+        with Session(self.tmp / "s", create=True) as s, self.assertRaisesRegex(InUse, "already open"):
+            Session(s.folder)
+
+
+if __name__ == "__main__":
+    unittest.main()

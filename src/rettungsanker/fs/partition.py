@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from ..core.reader import Reader
 from ..errors import RettungError, Unreadable
+from ..language import tr
 
 GRID, OLD_START, REACH = 1 << 20, 63 * 512, 2 << 30       # Partitionen beginnen auf ganzen MB, bis Windows XP nach 63 Sektoren
 TYPES = {
@@ -36,7 +37,7 @@ def _try(reader: Reader, offset: int, length: int) -> bytes | None:
     if offset < 0 or offset + length > reader.size:
         return None
     try:
-        return reader.meta(offset, length, "Partitionstabelle")
+        return reader.meta(offset, length, tr("Partitionstabelle"))
     except Unreadable:
         return None
 

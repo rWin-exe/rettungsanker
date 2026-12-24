@@ -11,6 +11,7 @@ from gi.repository import Gtk, Pango
 
 from ..core.report import size as human
 from ..fs.base import FileSystem, Listing, Node
+from ..language import number, tr
 from .worker import LATER, NOW, Worker
 
 OFF, ON, MIXED = 0, 1, 2
@@ -44,7 +45,7 @@ class SelectionTree(Gtk.Box):
         self._changed = False
         self.store = Gtk.TreeStore(bool, bool, str, str, str, str, str, str, int)
         self.view = view = Gtk.TreeView(model=self.store, search_column=3, enable_tree_lines=True)
-        column = Gtk.TreeViewColumn("Name")
+        column = Gtk.TreeViewColumn(tr("Name"))
         column.set_expand(True)
         column.set_resizable(True)
         column.set_min_width(320)
@@ -55,7 +56,7 @@ class SelectionTree(Gtk.Box):
                 column.add_attribute(cell, k, v)
         check.connect("toggled", lambda _, p: self.toggle(self.entries[self.store[p][8]]))
         view.append_column(column)
-        for title, i, x in (("Größe", 4, 1.0), ("Dateien", 5, 1.0), ("Geändert", 6, 0.0), ("Hinweis", 7, 0.0)):
+        for title, i, x in ((tr("Größe"), 4, 1.0), (tr("Dateien"), 5, 1.0), (tr("Geändert"), 6, 0.0), (tr("Hinweis"), 7, 0.0)):
             view.append_column(Gtk.TreeViewColumn(title, Gtk.CellRendererText(xalign=x), text=i))
         view.connect("row-expanded", self._expanded)
         view.connect("row-activated", self._activated)
@@ -88,12 +89,12 @@ class SelectionTree(Gtk.Box):
         n = e.node
         name = n.name + (" →" if n.link == "Verknüpfung" else "")
         icon = "folder" if n.is_dir else "text-x-generic"
-        when = time.strftime("%d.%m.%Y", time.localtime(n.mtime)) if n.mtime and 0 < n.mtime < 4e9 else ""
+        when = time.strftime(tr("%d.%m.%Y"), time.localtime(n.mtime)) if n.mtime and 0 < n.mtime < 4e9 else ""
         return [e.state == ON, e.state == MIXED, icon, name, self._size(e), self._count(e), when, self._hint(e), e.number]
 
     @staticmethod
     def _hint(e: Entry) -> str:
-        return f"{e.damaged} Listenteile unlesbar" if e.damaged else e.node.link
+        return tr("{} Listenteile unlesbar", e.damaged) if e.damaged else tr(e.node.link)
 
     @staticmethod
     def _size(e: Entry) -> str:
@@ -101,7 +102,7 @@ class SelectionTree(Gtk.Box):
 
     @staticmethod
     def _count(e: Entry) -> str:
-        return "" if not e.node.is_dir else f"{e.files:,}".replace(",", ".") if e.scanned or e.files else ""
+        return "" if not e.node.is_dir else number(e.files) if e.scanned or e.files else ""
 
     def _fill(self, e: Entry, listing: Listing) -> None:
         if e.children is not None:
@@ -123,7 +124,7 @@ class SelectionTree(Gtk.Box):
         for c in reversed(e.children or []):
             c.row = self.store.prepend(e.row, self._row(c))
             if c.children is None or c.children:
-                self.store.append(c.row, [False, False, "", "wird gelesen …", "", "", "", "", 0])
+                self.store.append(c.row, [False, False, "", tr("wird gelesen …"), "", "", "", "", 0])
         if waiting:
             self.store.remove(waiting)
         e.shown = True

@@ -4,6 +4,7 @@ from __future__ import annotations
 import struct
 
 from ..core.gaps import Gap, overlaps, total
+from ..language import tr
 from . import NotRepairable, Result
 
 CONTAINERS = {b"moov", b"trak", b"mdia", b"minf", b"stbl"}
@@ -31,10 +32,10 @@ def _find_moov(d: bytes, gaps: list[Gap]) -> tuple[int, int]:
         n = struct.unpack_from(">I", d, pos - 4)[0]
         if 100 < n <= len(d) - pos + 4 and d[pos + 8:pos + 12] in (b"mvhd", b"cmov"):
             if overlaps(gaps, pos - 4, pos - 4 + n):
-                raise NotRepairable("Das Inhaltsverzeichnis der Aufnahme (moov) ist selbst beschädigt.")
+                raise NotRepairable(tr("Das Inhaltsverzeichnis der Aufnahme (moov) ist selbst beschädigt."))
             return pos - 4, n
         pos = d.find(b"moov", pos + 4)
-    raise NotRepairable("Das Inhaltsverzeichnis der Aufnahme (moov) fehlt.")
+    raise NotRepairable(tr("Das Inhaltsverzeichnis der Aufnahme (moov) fehlt."))
 
 
 def _tables(d: bytes, start: int, end: int, out: dict[bytes, bytes]) -> None:
@@ -87,15 +88,15 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
             pos = 24
         rest = at - pos
         if rest < 8:
-            raise NotRepairable("Der Dateianfang lässt sich nicht neu aufbauen.")
+            raise NotRepairable(tr("Der Dateianfang lässt sich nicht neu aufbauen."))
         if rest < 1 << 32:
             out[pos:pos + 8] = struct.pack(">I4s", rest, b"mdat")
         else:
             out[pos:pos + 16] = struct.pack(">I4sQ", 1, b"mdat", rest)
-        notes.append("Dateianfang neu aufgebaut")
+        notes.append(tr("Dateianfang neu aufgebaut"))
     # 2) Tonspuren: beschädigte Rahmen durch gültige Stille ersetzen
     tracks = [(a, b) for kind, _, a, b in _boxes(data, at + 8, at + size) if kind == b"trak"]
-    lost = frames = 0
+    lost = frames = sound = 0
     for a, b in tracks:
         t: dict[bytes, bytes] = {}
         _tables(data, a, b, t)
@@ -114,8 +115,8 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
             out[o:o + n] = quiet.ljust(n, b"\0")[:n]
         rate = struct.unpack_from(">I", entry, 40)[0] >> 16 or 44100
         lost, frames = lost + len(bad), frames + len(spots)
-        notes.append(f"Ton: {len(bad)} von {len(spots)} Rahmen fehlen (zusammen {len(bad) * 1024 / rate:.1f} s, dort Stille)")
-    video = len(tracks) - sum(n.startswith("Ton") for n in notes)
-    if video > 0:
-        notes.append("Bild: an den fehlenden Stellen sind kurze Störungen möglich")
+        sound += 1
+        notes.append(tr("Ton: {} von {} Rahmen fehlen (zusammen {} s, dort Stille)", len(bad), len(spots), f"{len(bad) * 1024 / rate:.1f}"))
+    if len(tracks) > sound:
+        notes.append(tr("Bild: an den fehlenden Stellen sind kurze Störungen möglich"))
     return Result(bytes(out), "Film/Ton (MP4)", notes, lost / frames if frames else total(gaps) / len(data))

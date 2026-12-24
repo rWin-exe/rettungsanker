@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from ..errors import TargetError
+from ..language import tr
 from .blockmap import CHUNK
 from .source import BLOCK
 
@@ -46,7 +47,7 @@ def free_space(target: Path | int) -> int:
 def make_room(target: Path | int, need: int = 0) -> None:
     """Rechtzeitig anhalten, bevor das Ziel randvoll ist. target: Ordner oder geöffnete Datei"""
     if free_space(target) < need + RESERVE:
-        raise TargetError("Das Ziel ist voll. Der Stand ist gespeichert: Bitte Platz schaffen und die Rettung dann fortsetzen.")
+        raise TargetError(tr("Das Ziel ist voll. Der Stand ist gespeichert: Bitte Platz schaffen und die Rettung dann fortsetzen."))
 
 
 def behind(slot: int, count: int) -> int:
@@ -99,7 +100,7 @@ class BlockStore:
         try:
             self._fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
         except OSError as e:
-            raise TargetError(f"Blockspeicher lässt sich nicht anlegen: {e.strerror}") from e
+            raise TargetError(tr("Blockspeicher lässt sich nicht anlegen: {}", e.strerror)) from e
 
     def _add(self, first: int, slot: int, count: int) -> None:
         while count:
@@ -137,12 +138,12 @@ class BlockStore:
             while rest:                                    # ein fast volles Ziel nimmt manchmal nur einen Teil an, ohne einen Fehler zu melden
                 n = os.pwrite(self._fd, rest, at)
                 if n <= 0:
-                    raise TargetError("Das Ziel nimmt keine Daten mehr an.")
+                    raise TargetError(tr("Das Ziel nimmt keine Daten mehr an."))
                 rest, at = rest[n:], at + n
         except OSError as e:
             if e.errno == errno.EFBIG:
-                raise TargetError("Das Ziel ist mit FAT32 formatiert und fasst höchstens 4 GB je Datei. Bitte den Rettungsordner auf ein Laufwerk mit exFAT, NTFS oder ext4 kopieren und dort fortsetzen.") from e
-            raise TargetError(f"Schreiben auf das Ziel ist fehlgeschlagen: {e.strerror}") from e
+                raise TargetError(tr("Das Ziel ist mit FAT32 formatiert und fasst höchstens 4 GB je Datei. Bitte den Rettungsordner auf ein Laufwerk mit exFAT, NTFS oder ext4 kopieren und dort fortsetzen.")) from e
+            raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}", e.strerror)) from e
         self._add(first, self._next, count)
         self._new.add(first, self._next, count)
         self._next += count
@@ -156,9 +157,9 @@ class BlockStore:
             try:
                 data = bytes(n * BLOCK) if slot == EMPTY else os.pread(self._fd, n * BLOCK, slot * BLOCK)
             except OSError as e:
-                raise TargetError(f"{self.path.name} lässt sich nicht lesen: {e.strerror}. Ist das Ziellaufwerk selbst defekt?") from e
+                raise TargetError(tr("{} lässt sich nicht lesen: {}. Ist das Ziellaufwerk selbst defekt?", self.path.name, e.strerror)) from e
             if len(data) < n * BLOCK:
-                raise TargetError(f"{self.path.name} ist unvollständig. Wurde der Rettungsordner nur teilweise kopiert?")
+                raise TargetError(tr("{} ist unvollständig. Wurde der Rettungsordner nur teilweise kopiert?", self.path.name))
             parts.append(data)
             first, count = first + n, count - n
         return b"".join(parts)
@@ -168,7 +169,7 @@ class BlockStore:
         try:
             sync(self._fd)
         except OSError as e:
-            raise TargetError(f"Sichern auf dem Ziel ist fehlgeschlagen: {e.strerror}") from e
+            raise TargetError(tr("Sichern auf dem Ziel ist fehlgeschlagen: {}", e.strerror)) from e
         self.db.executemany("INSERT OR REPLACE INTO plaetze (stueck, platz, anzahl) VALUES (?, ?, ?)", zip(self._new.first, self._new.slot, self._new.count))
         self._new = Runs()
 

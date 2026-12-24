@@ -14,6 +14,7 @@ from typing import BinaryIO
 from ..errors import NotStored, RettungError, TargetError, Unreadable
 from ..fs import open_fs
 from ..fs.base import ONLINE, Extent, FileSystem, Layout, Node, Unit, find_gaps, read_file
+from ..language import tr
 from . import gaps as gp
 from .reader import Reader
 from .session import COMPLETE, DAMAGED, Session, numbered
@@ -132,7 +133,7 @@ class FileRescue:
 
     def plan(self) -> None:
         """Ausgewählte Ordner auflösen; bei jedem Durchgang erneut, weil Listenteile später lesbar werden können."""
-        self._phase("Dateiliste")
+        self._phase(tr("Dateiliste"))
         for path, entry in self.db.execute("SELECT pfad, eintrag FROM auswahl ORDER BY id").fetchall():
             (node, part), stack, seen = _node(entry), [], set()
             if not node.is_dir:
@@ -179,7 +180,7 @@ class FileRescue:
     def run(self) -> None:
         self.plan()
         self._check_room()
-        self._phase("Dateien lesen", 1)
+        self._phase(tr("Dateien lesen"), 1)
         self._began, self._planned = time.monotonic(), 0.0
         self._round(retry=False)
         for r in range(2, self.policy.retries + 2):
@@ -187,19 +188,19 @@ class FileRescue:
             if not before and not self._count(LOST):
                 break
             self.plan()
-            self._phase("Kaputte Stellen erneut lesen", r)
+            self._phase(tr("Kaputte Stellen erneut lesen"), r)
             self._round(retry=True)
             won = before - self._missing()
             self.progress.recovered += max(0, won)
             share = won / before if before else 0.0
-            self.session.log(f"Durchgang {r}: {won // BLOCK} Stücke nachgeholt ({share:.1%})")
+            self.session.log(tr("Durchgang {}: {} Stücke nachgeholt ({})", r, won // BLOCK, f"{share:.1%}"))
             if share < self.policy.min_yield:
-                self.session.log("Weitere Wiederholungen lohnen sich nicht: zu geringe Ausbeute.")
+                self.session.log(tr("Weitere Wiederholungen lohnen sich nicht: zu geringe Ausbeute."))
                 break
         if n := self._count(ONLINE):
             from .report import files
-            self.session.log(f"Nur online vorhanden: {files(n)}. Auf diesem Laufwerk liegt davon bloß ein Platzhalter, den Inhalt bekommst du beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive.", "warnung")
-        self._phase("Fertig", self.progress.round)
+            self.session.log(tr("Nur online vorhanden: {}. Auf diesem Laufwerk liegt davon bloß ein Platzhalter, den Inhalt bekommst du beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive.", files(n)), "warnung")
+        self._phase(tr("Fertig"), self.progress.round)
         self.reader.checkpoint()
 
     def _check_room(self) -> None:
@@ -208,12 +209,12 @@ class FileRescue:
         total = self.db.execute("SELECT coalesce(sum(groesse), 0) FROM dateien WHERE zustand = ?", (OPEN,)).fetchone()[0]
         need = total + min(total, self.reader.size - self.reader.map.ok * BLOCK)
         if need > (free := free_space(self.session.folder)):
-            self.session.log(f"Der Platz auf dem Ziel reicht wahrscheinlich nicht: Gebraucht werden etwa {size(need)}, frei sind {size(free)}. Gerettet wird von der kleinsten zur größten Datei, bis das Ziel voll ist.", "warnung")
+            self.session.log(tr("Der Platz auf dem Ziel reicht wahrscheinlich nicht: Gebraucht werden etwa {}, frei sind {}. Gerettet wird von der kleinsten zur größten Datei, bis das Ziel voll ist.", size(need), size(free)), "warnung")
 
     def focus(self, paths: Iterable[str], minutes: float) -> int:
         """Wenige besonders wichtige Dateien immer wieder lesen (einzelne Stücke kommen erst nach vielen Versuchen)."""
         end, wanted, won = time.monotonic() + minutes * 60, set(paths), 0
-        self._phase("Gezieltes Nachlesen", self.progress.round + 1)
+        self._phase(tr("Gezieltes Nachlesen"), self.progress.round + 1)
         while time.monotonic() < end:
             rows = [r for r in self._rows() if r[1] in wanted and r[2] in (PARTIAL, LOST)]
             if not rows:
@@ -269,7 +270,7 @@ class FileRescue:
         if part not in self._busy:
             self._busy[part] = gp.normalize((a, a + n) for a, n in self._system(part).used() or ())
         hit = sum(gp.total(gp.clip(self._busy[part], a, a + n)) for a, n in layout.ranges())
-        return f"{hit / layout.stored:.0%} des Speicherplatzes sind neu vergeben, dort ist der alte Inhalt wahrscheinlich überschrieben" if hit else ""
+        return tr("{} des Speicherplatzes sind neu vergeben, dort ist der alte Inhalt wahrscheinlich überschrieben", f"{hit / layout.stored:.0%}") if hit else ""
 
     def _write(self, ident: int, path: str, layout: Layout, mtime: float | None, out: Path | None, state: str) -> None:
         """Datei zusammensetzen. Lücken bleiben Nullen; später nachgeholte Stücke werden ergänzt."""
@@ -298,10 +299,10 @@ class FileRescue:
             if not isinstance(e, OSError):
                 raise
             if e.errno == errno.EFBIG:                     # betrifft nur diese Datei, die anderen passen
-                self._state(ident, FAILED, "zu groß für das Dateisystem des Ziels (FAT32 speichert höchstens 4 GB je Datei)")
-                self.session.log(f"{path}: zu groß für das Dateisystem des Ziels", "warnung")
+                self._state(ident, FAILED, tr("zu groß für das Dateisystem des Ziels (FAT32 speichert höchstens 4 GB je Datei)"))
+                self.session.log(tr("{}: zu groß für das Dateisystem des Ziels", path), "warnung")
                 return
-            raise TargetError(f"Schreiben auf das Ziel ist fehlgeschlagen: {e.strerror}") from e
+            raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}", e.strerror)) from e
         missing = gp.normalize(missing)
         if area != (wanted := DAMAGED if missing else COMPLETE):
             out = self.session.move(out, wanted, path)
@@ -309,7 +310,7 @@ class FileRescue:
         self.db.execute("UPDATE dateien SET zustand = ?, fehlt = ?, ausgabe = ?, hinweis = ? WHERE id = ?",
                         (PARTIAL if missing else DONE, gp.total(missing), str(out), layout.note, ident))
         if not missing and state == PARTIAL:
-            self.session.log(f"Jetzt vollständig: {path}")
+            self.session.log(tr("Jetzt vollständig: {}", path))
         self._written.append((f, out))
         if len(self._written) >= GROUP:
             self._settle()
@@ -329,7 +330,7 @@ class FileRescue:
                 for step in (f.close, path.unlink):
                     with contextlib.suppress(OSError):
                         step()
-            raise TargetError(f"Schreiben auf das Ziel ist fehlgeschlagen: {e.strerror}. Ist das Ziellaufwerk selbst defekt?") from e
+            raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}. Ist das Ziellaufwerk selbst defekt?", e.strerror)) from e
         self.db.commit()
 
     def _state(self, ident: int, state: str, note: str) -> None:
@@ -344,7 +345,7 @@ class FileRescue:
 
     def _phase(self, name: str, round_: int = 0) -> None:
         self.progress.phase, self.progress.round = name, round_ or self.progress.round
-        self.session.log(f"{name}" + (f" (Durchgang {round_})" if round_ else ""))
+        self.session.log(tr("{} (Durchgang {})", name, round_) if round_ else name)
         self._refresh(force=True)
 
     def _refresh(self, *, force: bool = False) -> None:

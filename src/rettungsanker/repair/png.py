@@ -14,6 +14,7 @@ import numpy as np
 
 from .. import native
 from ..core.gaps import Gap, normalize, overlaps
+from ..language import tr
 from . import NotRepairable, Result, deflate
 from .pixels import PixelModel
 
@@ -61,9 +62,9 @@ def _split(d: bytes, gaps: list[Gap]) -> tuple[Header, bytes, list[Gap], list[tu
         elif kind == b"IHDR" and not overlaps(gaps, a, b):
             w, h, depth, color, _, _, interlace = struct.unpack_from(">IIBBBBB", d, a)
             if interlace:
-                raise NotRepairable("Zeilenversetzte PNG-Bilder werden nicht unterstützt.")
+                raise NotRepairable(tr("Zeilenversetzte PNG-Bilder werden nicht unterstützt."))
             if color not in CHANNELS or not w or not h:
-                raise NotRepairable("Unbekanntes PNG-Farbformat.")
+                raise NotRepairable(tr("Unbekanntes PNG-Farbformat."))
             head = Header(w, h, depth, color)
         elif kind == b"IEND":
             break
@@ -71,7 +72,7 @@ def _split(d: bytes, gaps: list[Gap]) -> tuple[Header, bytes, list[Gap], list[tu
             other.append((kind, d[a:b]))
         o += 12 + n
     if head is None:
-        raise NotRepairable("Der Dateikopf (Bildgröße) fehlt.")
+        raise NotRepairable(tr("Der Dateikopf (Bildgröße) fehlt."))
     return head, bytes(z), normalize(holes), other
 
 
@@ -339,12 +340,12 @@ def write(path_data: np.ndarray, h: Header, other: Sequence[tuple[bytes, bytes]]
 def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
     h, z, holes, other = _split(data, gaps)
     if h.color == 3 and not any(k == b"PLTE" for k, _ in other):
-        raise NotRepairable("Die Farbpalette des Bildes fehlt.")
+        raise NotRepairable(tr("Die Farbpalette des Bildes fehlt."))
     if h.height * h.stride > 1 << 30:
-        raise NotRepairable("Das Bild ist für die Reparatur zu groß.")
+        raise NotRepairable(tr("Das Bild ist für die Reparatur zu groß."))
     parts = deflate.pieces(z, holes, max_values=h.height * h.stride + 1, strict=False)
     if not parts:
-        raise NotRepairable("In den Bilddaten ließ sich nichts entziffern.")
+        raise NotRepairable(tr("In den Bilddaten ließ sich nichts entziffern."))
     opaque = False
     if h.color == 6 and h.depth == 8 and parts[0].first and len(parts[0].values) > 2 * h.stride:
         n = len(parts[0].values) // h.stride
@@ -355,7 +356,7 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
     img, guessed = s.image()
     if opaque:
         img[:, 3::4] = 255
-    notes = [f"{len(gaps)} Lücke(n), {guessed} von {h.height} Bildzeilen geschätzt"]
+    notes = [tr("{} Lücke(n), {} von {} Bildzeilen geschätzt", len(gaps), guessed, h.height)]
     if dropped:
-        notes.append(f"{dropped} kurze Bildstreifen ließen sich nicht zuordnen")
+        notes.append(tr("{} kurze Bildstreifen ließen sich nicht zuordnen", dropped))
     return Result(write(img, h, other), "Bild (PNG)", notes, guessed / h.height)

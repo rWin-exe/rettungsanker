@@ -8,6 +8,7 @@ import numpy as np
 
 from .. import native
 from ..core.gaps import Gap, normalize, overlaps
+from ..language import tr
 from . import NotRepairable, Result, deflate, planes
 
 BLEND = (b"norm", b"pass", b"mul ", b"scrn", b"over", b"dark", b"lite", b"sLit", b"hLit", b"dissolve"[:4], b"lddg", b"lbrn", b"div ", b"idiv", b"colr", b"lum ")
@@ -111,7 +112,7 @@ class _Doc:
                 out[:] = np.cumsum(out, 1, dtype=np.uint8)
                 known[:] = np.logical_and.accumulate(known, 1)
         else:
-            raise NotRepairable("Unbekannte Komprimierung einer Ebene.")
+            raise NotRepairable(tr("Unbekannte Komprimierung einer Ebene."))
         return out, known, kind
 
     @staticmethod
@@ -179,9 +180,9 @@ def _header(d: _Doc) -> _Doc:
                     head = b"8BPS\0\x01" + bytes(6) + struct.pack(">HIIHH", n, height, width, 8, 3 if n < 5 else 4) + bytes(4) + struct.pack(">I", len(EMPTY)) + EMPTY
                     move = len(head) - (at - 10)
                     out = _Doc(head + d.data[at - 10:], normalize((a + move, b + move) for a, b in d.gaps if a + move >= len(head)), d.notes)
-                    out.notes.append("Dateikopf neu aufgebaut (Farbprofil und Auflösung fehlen)")
+                    out.notes.append(tr("Dateikopf neu aufgebaut (Farbprofil und Auflösung fehlen)"))
                     return out
-    raise NotRepairable("Der Dateikopf fehlt und ließ sich nicht aus den Ebenen ableiten.")
+    raise NotRepairable(tr("Der Dateikopf fehlt und ließ sich nicht aus den Ebenen ableiten."))
 
 
 def _resources(d: _Doc, start: int, end: int) -> bytes:
@@ -202,7 +203,7 @@ def _resources(d: _Doc, start: int, end: int) -> bytes:
         p = d.data.find(b"8BIM", max(p + 4, clear if d.hit(p, p + 12) or ok else p + 4), end)
         if p < 0:
             break
-    d.notes.append("Teile der Zusatzangaben (Vorschaubild, Hilfslinien o. Ä.) entfernt")
+    d.notes.append(tr("Teile der Zusatzangaben (Vorschaubild, Hilfslinien o. Ä.) entfernt"))
     return b"".join(out)
 
 
@@ -220,7 +221,7 @@ def _tail(d: _Doc, start: int, end: int) -> bytes:
             break
         out.append(d.data[p:stop])
         p = stop
-    d.notes.append("Zusatzdaten hinter den Ebenen (z. B. Füllmuster) teilweise entfernt")
+    d.notes.append(tr("Zusatzdaten hinter den Ebenen (z. B. Füllmuster) teilweise entfernt"))
     return b"".join(out)
 
 
@@ -250,7 +251,7 @@ def _layers(d: _Doc, at: int, depth: int) -> bytes | None:
             t, l, b, r = (top, left, bottom, right) if kind >= -1 else mask
             channels.append(_Channel(kind, p + 18 + 6 * i + 2, length, max(0, r - l), max(0, b - t)))
         if d.hit(q + 16, q + 16 + extra):
-            d.notes.append("Einstellungen einer Ebene (Name, Effekte) beschädigt")
+            d.notes.append(tr("Einstellungen einer Ebene (Name, Effekte) beschädigt"))
         layers.append(channels)
         p = q + 16 + extra
     records, body = bytearray(d.data[at + 8:p]), []
@@ -298,7 +299,7 @@ def _layers(d: _Doc, at: int, depth: int) -> bytes | None:
     data = bytes(records) + b"".join(body)
     data += bytes(-len(data) % 4)
     tail = _tail(d, at + 8 + info, end)
-    d.notes.append(f"{broken} von {count} Ebenen ergänzt")
+    d.notes.append(tr("{} von {} Ebenen ergänzt", broken, count))
     return struct.pack(">II", len(data) + len(tail) + 4, len(data)) + data + tail
 
 
@@ -306,22 +307,22 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
     d = _Doc(data, gaps)
     if d.hit(0, 30) or data[:6] != b"8BPS\0\x01":
         if data[:6] == b"8BPS\0\x02":
-            raise NotRepairable("Große Photoshop-Dateien (PSB) werden noch nicht unterstützt.")
+            raise NotRepairable(tr("Große Photoshop-Dateien (PSB) werden noch nicht unterstützt."))
         d = _header(d)
     channels, height, width, depth, _ = struct.unpack_from(">HIIHH", d.data, 12)
     mode = 26 + 4 + d.u(26)
     if d.hit(26, mode + 4) or depth not in (1, 8, 16, 32):
-        raise NotRepairable("Der Dateikopf ist beschädigt.")
+        raise NotRepairable(tr("Der Dateikopf ist beschädigt."))
     layers = mode + 4 + d.u(mode)
     if d.hit(layers, layers + 4) or layers + 4 > len(d.data):
-        raise NotRepairable("Der Aufbau hinter dem Dateikopf ist beschädigt.")
+        raise NotRepairable(tr("Der Aufbau hinter dem Dateikopf ist beschädigt."))
     image = layers + 4 + d.u(layers)
     if image + 2 > len(d.data):
-        raise NotRepairable("Das Gesamtbild fehlt; die Datei ist abgeschnitten.")
+        raise NotRepairable(tr("Das Gesamtbild fehlt; die Datei ist abgeschnitten."))
     info = _resources(d, mode + 4, layers)
     body = _layers(d, layers, depth)
     if body is None:
-        d.notes.append("Ebenenliste zerstört: nur das Gesamtbild auf einer Ebene ist erhalten")
+        d.notes.append(tr("Ebenenliste zerstört: nur das Gesamtbild auf einer Ebene ist erhalten"))
         body = bytes(4)
     wide = (width * depth + 7) // 8
     if d.hit(image, len(d.data)):
@@ -333,10 +334,10 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
             parts[3] = (-1, *parts[3][1:])                      # RGB mit Deckkraft
         d.restore(parts, depth)
         merged = b"\0\0" + rows.tobytes() if code == 0 or depth == 16 and code != 1 else b"\0\x01" + b"".join(d.pack(rows))
-        d.notes.append("Gesamtbild ergänzt")
+        d.notes.append(tr("Gesamtbild ergänzt"))
     else:
         merged = d.data[image:]
         d.rows += height * channels
     out = d.data[:mode] + struct.pack(">I", len(info)) + info + body + merged
     share = d.lost / max(1, d.rows)
-    return Result(out, "Photoshop", [f"{d.lost} Bildzeilen berechnet", *dict.fromkeys(d.notes)], share)
+    return Result(out, "Photoshop", [tr("{} Bildzeilen berechnet", d.lost), *dict.fromkeys(d.notes)], share)

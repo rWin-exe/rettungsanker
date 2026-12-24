@@ -7,6 +7,7 @@ from collections.abc import Iterator
 
 from ..core.reader import Reader
 from ..errors import RettungError, Unreadable
+from ..language import tr
 from .base import HOLE, Extent, FileSystem, Layout, Listing, Node, Tick
 from .fat import dos_time, runs
 
@@ -32,7 +33,7 @@ class ExFat(FileSystem):
         super().__init__(reader, start, size)
         b = self._boot(reader, start, size)
         if b is None:
-            raise RettungError("Der exFAT-Startsektor und seine Kopie sind unlesbar.")
+            raise RettungError(tr("Der exFAT-Startsektor und seine Kopie sind unlesbar."))
         length, fat, fat_len, heap, self.clusters, self.root_cluster = struct.unpack_from("<QIIIII", b, 72)
         self.sector = 1 << b[108]
         self.cluster, self.volume_size = self.sector << b[109], min(size, length * self.sector)
@@ -63,7 +64,7 @@ class ExFat(FileSystem):
             chain = self._chain(first, count, False)
         except Unreadable:
             chain = []
-        return (chain, "") if len(chain) == count else (self._chain(first, count, True), "Lage nach dem Löschen geschätzt")
+        return (chain, "") if len(chain) == count else (self._chain(first, count, True), tr("Lage nach dem Löschen geschätzt"))
 
     def root(self) -> Node:
         return Node(0, "", True, key=(self.root_cluster, None, False, 0))
@@ -73,7 +74,7 @@ class ExFat(FileSystem):
         size = node.key[1]                                 # type: ignore[index]
         for c in self._clusters(node, None if size is None else -(-size // self.cluster))[0]:
             try:
-                raw = self.meta(self._at(c), self.cluster, "Ordner")
+                raw = self.meta(self._at(c), self.cluster, tr("Ordner"))
             except Unreadable:
                 yield None
                 continue
@@ -147,7 +148,7 @@ class ExFat(FileSystem):
         need = -(-size // self.cluster)
         chain, note = self._clusters(node, need)
         if len(chain) < need:
-            raise Unreadable("Die Clusterkette der Datei ist unvollständig")
+            raise Unreadable(tr("Die Clusterkette der Datei ist unvollständig"))
         out, pos = Layout(size, note=note), 0
         for a, n in runs(chain):
             length = min(n * self.cluster, size - pos)
@@ -165,7 +166,7 @@ class ExFat(FileSystem):
         import numpy as np
         first, size = self._bitmap
         try:
-            raw = b"".join(self.meta(self._at(c), self.cluster, "Belegungskarte") for c in self._chain(first, -(-size // self.cluster), True))
+            raw = b"".join(self.meta(self._at(c), self.cluster, tr("Belegungskarte")) for c in self._chain(first, -(-size // self.cluster), True))
         except Unreadable:
             return None
         busy = np.flatnonzero(np.unpackbits(np.frombuffer(raw[:size], np.uint8), bitorder="little")[:self.clusters]) + 2

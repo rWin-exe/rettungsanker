@@ -7,11 +7,11 @@
 <p align="center"><a href="README.md"><img src="docs/bilder/sprache-en.svg" height="36" alt="Language: English – auf Deutsch umschalten"></a></p>
 
 <p align="center">
-  <img src="docs/bilder/start.png" width="49%" alt="Start page with the four tasks: recover, resume, repair and practise">
-  <img src="docs/bilder/auswahl.png" width="49%" alt="Choosing the files and folders to recover">
+  <img src="docs/bilder/start-en.png" width="49%" alt="Start page with the four tasks: recover, resume, repair and practise">
+  <img src="docs/bilder/auswahl-en.png" width="49%" alt="Choosing the files and folders to recover">
 </p>
 
-**The old drive is only read and never changed**, and nothing on the target is overwritten. A wizard guides you through the recovery step by step, and everything also works from the command line. The program itself and its manual are in German.
+**The old drive is only read and never changed**, and nothing on the target is overwritten. A wizard guides you through the recovery step by step, and everything also works from the command line.
 
 > **Important:** If a hard drive clicks or grinds, switch it off at once. If the data is irreplaceable, ask a data recovery lab first.
 
@@ -24,7 +24,8 @@
 - **Deleted files:** With their names and folders on NTFS, FAT and exFAT. Without any directory, the search recognises 13 file types by their structure, even in deleted partitions.
 - **Repair:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A and text.
 - **Use copies:** Fill gaps from identical copies or an old backup.
-- **Honest report:** For every file, it says whether it is original, completed, repaired or damaged.
+- **Honest report:** For every file, it says whether it is original, filled in from a copy, repaired or damaged.
+- **English and German:** The language follows your system and can be switched on the start page.
 
 ## Installation
 
@@ -34,13 +35,13 @@ cd rettungsanker
 ./install.sh
 ```
 
-`install.sh` sets up the menu entry and the command for your user. If something is missing, it names the right command for Arch, Debian, Ubuntu, Fedora, openSUSE or FreeBSD. `./install.sh --entfernen` removes everything again.
+`install.sh` sets up the menu entry and the command for your user. If something is missing, it names the right command for Arch, Debian, Ubuntu, Fedora, openSUSE or FreeBSD. `./install.sh --uninstall` removes everything again.
 
 It also works without installation:
 
 ```sh
 ./rettungsanker             # open the window
-./rettungsanker ueben       # practise safely on an artificially damaged drive
+./rettungsanker practice    # practise safely on an artificially damaged drive
 ```
 
 <details>
@@ -54,17 +55,17 @@ Two safeguards are missing on FreeBSD: the additional write protection at device
 ## Command line
 
 ```sh
-rettungsanker laufwerke                                                # list drives
-rettungsanker diagnose /dev/sdc --ziel /run/media/me/Disk              # check a drive
-rettungsanker retten "/run/media/me/Disk/Rettung …" --pfad "**/*.jpg"  # recover files
-rettungsanker reparieren photo.jpg letter.docx --nach repaired         # repair files
+rettungsanker drives
+rettungsanker diagnose /dev/sdc --target /run/media/me/Disk
+rettungsanker recover "/run/media/me/Disk/Recovery …" --path "Users/*/Documents" --path "**/*.jpg"
+rettungsanker repair photo.jpg letter.docx --to repaired
 ```
 
 `rettungsanker --help` shows all commands.
 
 ## Documentation
 
-- [Manual](docs/HANDBUCH.md): guide, commands, limits and troubleshooting (in German)
+- [Manual](docs/MANUAL.md): guide, commands, limits and troubleshooting
 - [Blueprint](docs/BAUPLAN.md): structure, rules and state of development (in German)
 - [Changes](CHANGELOG.md) (in German)
 

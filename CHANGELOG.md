@@ -1,5 +1,20 @@
 # Änderungen
 
+## 1.2.0 – 24. Dezember 2026
+
+### Rettungsanker spricht Englisch
+
+- Oberfläche, Befehlszeile, Meldungen, Berichte und `install.sh` gibt es jetzt auch auf Englisch, dazu ein [englisches Handbuch](docs/MANUAL.md).
+- Die Sprache richtet sich nach dem System: Deutsch, wo Deutsch eingestellt ist, sonst Englisch. Bisher war das Programm überall deutsch.
+- Umschalten lässt sich die Sprache unten links auf der Startseite, für einen einzelnen Aufruf mit `--sprache en`.
+- Befehle und Angaben haben auch englische Namen, etwa `recover --target`. Es gelten immer beide, vorhandene Skripte laufen unverändert weiter.
+- Wird eine Rettung auf Englisch begonnen, heißen ihre Ordner `1_Complete`, `2_Repaired` und `3_Damaged`. Vorhandene Rettungsordner behalten ihre Namen, auch wenn sie auf Englisch fortgesetzt werden.
+
+### Behoben
+
+- Die Statuszeile der Befehlszeile zeigt Wiederholungen richtig an. Bisher stand dort etwa „+5 Stücke Dateien“ und „(1, Wiederholung)“.
+- Ab einer Million Dateien stand in der Auswahl ein Komma statt eines Punkts.
+
 ## 1.1.0 – 24. Dezember 2026
 
 Eine Durchsicht des ganzen Programms: Alle gefundenen Fehler sind nachgestellt, behoben und durch Tests abgesichert.

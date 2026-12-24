@@ -14,6 +14,7 @@ from ..errors import Cancelled, RettungError, SafetyError, SourceGone
 from ..fs import open_fs
 from ..fs.base import FileSystem, Node
 from ..fs.partition import Volume, find_volumes
+from ..language import tr
 from . import devices, health, report
 from . import gaps as gp
 from .finish import Finisher
@@ -34,7 +35,7 @@ class Recovery:
         self._stop, self._awake, self._on_log = False, None, on_log
         size = source.size if source else int(session.get("groesse") or 0)
         if not size:
-            raise RettungError("Die Sitzung enthält noch keine Angaben zum Laufwerk.")
+            raise RettungError(tr("Die Sitzung enthält noch keine Angaben zum Laufwerk."))
         self.reader = Reader(source, session.folder, session.db, size, self._tick, self._waiting)
         if isinstance(source, DeviceSource):
             source.on_return = self._returned
@@ -57,8 +58,8 @@ class Recovery:
             check = devices.check_target(target, drive, allow_same_bridge=allow_same_bridge)
             cls._check_unused(drive, allow_system)
             if not drive and target.resolve() == Path(origin).resolve():
-                raise SafetyError("Ziel und Quelle sind dieselbe Datei.")
-            name = safe_name(f"Rettung {source.name} {time.strftime('%Y-%m-%d %H-%M')}", True)
+                raise SafetyError(tr("Ziel und Quelle sind dieselbe Datei."))
+            name = safe_name(tr("Rettung {} {}", source.name, time.strftime("%Y-%m-%d %H-%M")), True)
             session = Session(free_name(target, name), create=True, observer=on_log)
         except BaseException:
             source.close()
@@ -76,9 +77,9 @@ class Recovery:
     def _check_unused(drive: devices.Drive | None, allow_system: bool = False) -> None:
         """Von einem Laufwerk, das gerade benutzt wird, darf nicht gerettet werden."""
         if drive and drive.system and not allow_system:
-            raise SafetyError("Das ist das Laufwerk, von dem dieser Rechner gerade läuft. Bitte von einem anderen System aus retten.")
+            raise SafetyError(tr("Das ist das Laufwerk, von dem dieser Rechner gerade läuft. Bitte von einem anderen System aus retten."))
         if drive and drive.mounted:
-            raise SafetyError(f"Das Laufwerk ist noch eingehängt ({', '.join(drive.mounted)}). Bitte zuerst aushängen, sonst kann das System darauf schreiben.")
+            raise SafetyError(tr("Das Laufwerk ist noch eingehängt ({}). Bitte zuerst aushängen, sonst kann das System darauf schreiben.", ", ".join(drive.mounted)))
 
     @classmethod
     def resume(cls, folder: Path, *, access: Access | None = None, offline: bool = False, allow_same_bridge: bool = False, on_log: Callable[[str, str], None] = lambda level, text: None) -> Recovery:
@@ -90,11 +91,11 @@ class Recovery:
             try:
                 if origin == "übung":
                     from . import practice
-                    source = practice.damaged(folder / "uebungslaufwerk.img", {p: range(*r) for p, r in session.get("stellen").items()})
+                    source = practice.damaged(folder / session.tr("uebungslaufwerk.img"), {p: range(*r) for p, r in session.get("stellen").items()})
                 else:
                     source, access, drive = cls._open(origin, access)
                 if source.identity != session.get("kennung") or source.size != session.get("groesse"):
-                    raise SafetyError("Das angeschlossene Laufwerk ist nicht dasselbe wie in dieser Sitzung.")
+                    raise SafetyError(tr("Das angeschlossene Laufwerk ist nicht dasselbe wie in dieser Sitzung."))
                 if drive:                                  # beim Wiederanstecken hängen viele Systeme ein Laufwerk von selbst ein
                     cls._check_unused(drive)
                     devices.check_target(folder, drive, allow_same_bridge=allow_same_bridge or bool(session.get("gleiches_dock")))
@@ -102,7 +103,7 @@ class Recovery:
                 session.close()
                 if source:
                     source.close()
-                raise RettungError(str(e) if isinstance(e, RettungError) else "Das Laufwerk antwortet nicht.") from e
+                raise RettungError(str(e) if isinstance(e, RettungError) else tr("Das Laufwerk antwortet nicht.")) from e
         r = cls(session, source, access=access, drive=drive, on_log=on_log)
         try:
             r._check_content()
@@ -116,19 +117,20 @@ class Recovery:
         try:
             same, other = self.reader.compare()
         except SourceGone as e:
-            raise RettungError("Das Laufwerk antwortet nicht.") from e
+            raise RettungError(tr("Das Laufwerk antwortet nicht.")) from e
         if other > same:
-            raise SafetyError("Das angeschlossene Laufwerk hat einen anderen Inhalt als das in dieser Sitzung. Bitte das richtige anschließen.")
+            raise SafetyError(tr("Das angeschlossene Laufwerk hat einen anderen Inhalt als das in dieser Sitzung. Bitte das richtige anschließen."))
         if other:
-            self.session.log("Der Inhalt des Laufwerks hat sich seit der letzten Sitzung verändert. War es zwischendurch in Benutzung?", "warnung")
+            self.session.log(tr("Der Inhalt des Laufwerks hat sich seit der letzten Sitzung verändert. War es zwischendurch in Benutzung?"), "warnung")
 
     @classmethod
     def practice(cls, target: Path, *, slow: bool = True, on_log: Callable[[str, str], None] = lambda level, text: None) -> Recovery:
         """Übung an einem künstlich beschädigten Laufwerk; niemals ein echtes Gerät."""
         from . import practice
-        session = Session(free_name(target, safe_name(f"Übung {time.strftime('%Y-%m-%d %H-%M')}", True)), create=True, observer=on_log)
-        spots = practice.build(session.folder / "uebungslaufwerk.img")
-        source = practice.damaged(session.folder / "uebungslaufwerk.img", spots, slow=slow)
+        session = Session(free_name(target, safe_name(tr("Übung {}", time.strftime("%Y-%m-%d %H-%M")), True)), create=True, observer=on_log)
+        image = session.folder / session.tr("uebungslaufwerk.img")
+        spots = practice.build(image)
+        source = practice.damaged(image, spots, slow=slow)
         for key, value in {"quelle": source.name, "herkunft": "übung", "kennung": source.identity, "groesse": source.size, "stellen": {p: [r.start, r.stop] for p, r in spots.items()}}.items():
             session.set(key, value)
         return cls(session, source, on_log=on_log)
@@ -139,9 +141,9 @@ class Recovery:
             return ImageSource(origin), access, None
         access, drive = access or Access(), devices.find(origin)
         try:
-            source = DeviceSource(drive.link, access.open, name=drive.name, identity=f"{drive.name}:{drive.serial}:{drive.size}", revive=access.revive)
+            source = DeviceSource(drive.link, access.open, name=tr(drive.name), identity=f"{drive.name}:{drive.serial}:{drive.size}", revive=access.revive)
         except SourceGone as e:
-            raise RettungError("Das Laufwerk antwortet nicht. Bitte Kabel und Stromversorgung prüfen.") from e
+            raise RettungError(tr("Das Laufwerk antwortet nicht. Bitte Kabel und Stromversorgung prüfen.")) from e
         return source, access, drive
 
     # -- Steuerung
@@ -162,8 +164,8 @@ class Recovery:
 
     def _waiting(self, waiting: bool) -> None:
         minutes = round(self.reader.WAIT / 60)
-        self.session.log(f"Das Laufwerk antwortet nicht mehr. Bitte Kabel und Strom prüfen; das Programm wartet bis zu {minutes} Minuten auf seine Rückkehr." if waiting else
-                         "Das Laufwerk ist wieder da, es geht weiter.", "warnung")
+        self.session.log(tr("Das Laufwerk antwortet nicht mehr. Bitte Kabel und Strom prüfen; das Programm wartet bis zu {} Minuten auf seine Rückkehr.", minutes) if waiting else
+                         tr("Das Laufwerk ist wieder da, es geht weiter."), "warnung")
 
     def _returned(self, node: str) -> None:
         """Nach einem Ausfall gilt das Laufwerk als neu: Der Schreibschutz ist weg, und vielleicht hat das System es eingehängt."""
@@ -195,9 +197,9 @@ class Recovery:
         """Vor längerem Lesen: Schreibschutz setzen, Ruhezustand sperren, Ziellaufwerk überwachen."""
         if self.drive and self.access:
             if self.access.prepare(self.drive.node):
-                self.session.log("Das Laufwerk ist bis zum nächsten Anstecken schreibgeschützt.")
+                self.session.log(tr("Das Laufwerk ist bis zum nächsten Anstecken schreibgeschützt."))
             else:
-                self.session.log("Das System kann das Laufwerk nicht zusätzlich gegen Schreiben sperren. Bitte während der Rettung nicht einhängen.")
+                self.session.log(tr("Das System kann das Laufwerk nicht zusätzlich gegen Schreiben sperren. Bitte während der Rettung nicht einhängen."))
         if self._awake is None:
             self._awake = Awake()
         if self.access and not self._target:
@@ -209,7 +211,7 @@ class Recovery:
                 if h.counters:
                     self._target[node] = h
                 if h.level in (health.WARN, health.BAD):
-                    self.session.log("Auch das Ziellaufwerk zeigt Auffälligkeiten: " + "; ".join(h.notes) + ". Bitte die Ergebnisse zusätzlich woanders sichern.", "warnung")
+                    self.session.log(tr("Auch das Ziellaufwerk zeigt Auffälligkeiten: {}. Bitte die Ergebnisse zusätzlich woanders sichern.", "; ".join(h.notes)), "warnung")
 
     def watch_target(self) -> None:
         assert self.access is not None
@@ -220,7 +222,7 @@ class Recovery:
                 continue
             if worse := now.worse_than(before):
                 self.reader.checkpoint()
-                raise RettungError("Zur Sicherheit angehalten: Auf dem Ziellaufwerk sind neue Fehler aufgetreten (" + "; ".join(worse) + "). Bitte ein anderes Ziel verwenden.")
+                raise RettungError(tr("Zur Sicherheit angehalten: Auf dem Ziellaufwerk sind neue Fehler aufgetreten ({}). Bitte ein anderes Ziel verwenden.", "; ".join(worse)))
 
     # -- Diagnose
     def diagnose(self, seconds: float = 40, on_step: Callable[[health.Probe], None] = lambda p: None) -> tuple[health.Health, health.Probe, health.Advice]:
@@ -239,7 +241,7 @@ class Recovery:
         p = health.probe(self.reader, seconds, areas=areas, on_step=on_step)
         a = health.advise(h, p, self.drive.ssd if self.drive else True)
         self.session.set("diagnose", {"stufe": h.level, "hinweise": h.notes, "probe": [p.tried, p.failed], "empfehlung": a.title})
-        self.session.log(f"Diagnose: {a.title}. {'; '.join(h.notes)}. Leseprobe: {p.failed} von {p.tried} Stücken unlesbar.")
+        self.session.log(tr("Diagnose: {}. {}. Leseprobe: {} von {} Stücken unlesbar.", a.title, "; ".join(h.notes), p.failed, p.tried))
         return h, p, a
 
     # -- Dateisystem
@@ -248,7 +250,7 @@ class Recovery:
         lost = max((v.start + v.size for v in found), default=0) - self.reader.size
         if lost > 1 << 20 and not self._short:
             self._short = True
-            self.session.log(f"Das Abbild ist unvollständig, am Ende fehlen etwa {report.size(lost)}. Dateien, die dort lagen, behalten Lücken.", "warnung")
+            self.session.log(tr("Das Abbild ist unvollständig, am Ende fehlen etwa {}. Dateien, die dort lagen, behalten Lücken.", report.size(lost)), "warnung")
         return found
 
     def open_volume(self, volume: Volume) -> FileSystem:
@@ -264,7 +266,7 @@ class Recovery:
         """Die in der Sitzung benutzte Partition wieder öffnen."""
         saved = self.session.get("partition")
         if not saved:
-            raise RettungError("In dieser Sitzung wurde noch keine Partition ausgewählt.")
+            raise RettungError(tr("In dieser Sitzung wurde noch keine Partition ausgewählt."))
         self.fs = open_fs(self.reader, *saved)
         return self.fs
 
@@ -322,12 +324,12 @@ class Recovery:
             fs = self.reopen_volume()
         need, free = self._unread(areas), devices.check_target(self.session.folder, None).free
         if need > free:
-            self.session.log(f"Die Suche liest bis zu {report.size(need)} und legt alles, was nicht leer ist, auf dem Ziel ab. Dort sind nur {report.size(free)} frei; sie hält rechtzeitig an.", "warnung")
+            self.session.log(tr("Die Suche liest bis zu {} und legt alles, was nicht leer ist, auf dem Ziel ab. Dort sind nur {} frei; sie hält rechtzeitig an.", report.size(need), report.size(free)), "warnung")
         self.guard()
         self._job("suchen", arten=sorted(kinds) if kinds else None, ueberall=everywhere, bereich=within)
         r = FileRescue(self.session, self.reader, fs or FileSystem(self.reader, 0, self.reader.size), policy=Policy(retries=1), on_progress=on_progress)
-        count = r.add_finds(as_file(f) for f in search(self.reader, areas, kinds=kinds, tick=self._tick, on_step=on_step))
-        self.session.log(f"Suche ohne Verzeichnis: {report.files(count)} gefunden")
+        count = r.add_finds(as_file(f, self.session.tr) for f in search(self.reader, areas, kinds=kinds, tick=self._tick, on_step=on_step))
+        self.session.log(tr("Suche ohne Verzeichnis: {} gefunden", report.files(count)))
         r.run()
         self._job(None)
         return count
@@ -339,13 +341,13 @@ class Recovery:
             fs = self.fs or self.reopen_volume()
             areas = fs.used()
             if areas is None:
-                raise RettungError("Die belegten Bereiche dieser Partition sind nicht lesbar. Bitte das ganze Laufwerk sichern.")
+                raise RettungError(tr("Die belegten Bereiche dieser Partition sind nicht lesbar. Bitte das ganze Laufwerk sichern."))
         need = self._unread(areas or [(0, self.reader.size)])
         free = devices.check_target(self.session.folder, self.drive, allow_same_bridge=True).free
         if need > free:
             if used_only or (need := self._unread(self._used())) > free:
-                raise SafetyError(f"Für das Abbild fehlt Platz: gebraucht werden {report.size(need)}, frei sind {report.size(free)}.")
-            self.session.log(f"Auf dem Ziel sind nur {report.size(free)} frei. Leere Bereiche des Laufwerks brauchen dort keinen Platz; reicht es trotzdem nicht, hält das Programm rechtzeitig an.", "warnung")
+                raise SafetyError(tr("Für das Abbild fehlt Platz: gebraucht werden {}, frei sind {}.", report.size(need), report.size(free)))
+            self.session.log(tr("Auf dem Ziel sind nur {} frei. Leere Bereiche des Laufwerks brauchen dort keinen Platz; reicht es trotzdem nicht, hält das Programm rechtzeitig an.", report.size(free)), "warnung")
         self.guard()
         self._job("abbild", belegt=used_only, wiederholungen=retries)
 
