@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import hilfe
+import numpy as np
 from fixtures.gpt import several
 from test_reparatur import desktop, encode
 
@@ -114,6 +115,23 @@ class Oberflaeche(unittest.TestCase):
         self.assertEqual([r[3] for r in folder.iterchildren()], [f"datei {i:04d}.txt" for i in range(1000)])
         tree.toggle(tree.root.children[2].children[5])
         self.assertEqual((folder[0], folder[1], tree.selected()[0][0]), (False, True, "Ordner 02/datei 0005.txt"))
+
+    def test_laufwerkskarte_wird_gezeichnet(self):
+        """Dafür braucht PyGObject die Anbindung an Cairo, oft ein eigenes Paket. Fehlt sie, meldet GTK das nur im Terminal, und die Karte bleibt leer."""
+        from rettungsanker.gui.widgets import BlockMapView
+        window, view = Gtk.OffscreenWindow(), BlockMapView()
+        window.add(view)
+        window.set_default_size(300, 110)
+        window.show_all()
+        self.addCleanup(window.destroy)
+
+        def drawn(*colours):
+            p = window.get_pixbuf()
+            data, n, stride = p.get_pixels(), p.get_n_channels(), p.get_rowstride()
+            found = {tuple(data[y * stride + x * n:y * stride + x * n + 3]) for y in range(p.get_height()) for x in range(p.get_width())}
+            return all(any(max(abs(a - b) for a, b in zip(c, x)) < 4 for x in found) for c in colours)
+        view.show_map(np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]], np.float32))
+        self.until(lambda: drawn((46, 140, 87), (230, 115, 13)), 5)          # grün gelesen, orange unlesbar
 
     def test_zwei_partitionen_nacheinander(self):
         from rettungsanker.core.recovery import Recovery

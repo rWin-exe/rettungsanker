@@ -10,6 +10,12 @@
 - Befehle und Angaben haben auch englische Namen, etwa `recover --target`. Es gelten immer beide, vorhandene Skripte laufen unverändert weiter.
 - Wird eine Rettung auf Englisch begonnen, heißen ihre Ordner `1_Complete`, `2_Repaired` und `3_Damaged`. Vorhandene Rettungsordner behalten ihre Namen, auch wenn sie auf Englisch fortgesetzt werden.
 
+### Einrichtung
+
+- `install.sh` kennt jetzt auch Solus und Void Linux.
+- Unter Arch, Debian und Ubuntu konnte die Laufwerkskarte leer bleiben, weil ein Paket fehlte. `install.sh` nennt es jetzt.
+- Ist ein C-Compiler da, aber unvollständig, nennt `install.sh` die fehlenden Pakete. Bisher brach es mit einer Fehlermeldung ab.
+
 ### Behoben
 
 - Die Statuszeile der Befehlszeile zeigt Wiederholungen richtig an. Bisher stand dort etwa „+5 Stücke Dateien“ und „(1, Wiederholung)“.

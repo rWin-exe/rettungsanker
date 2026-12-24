@@ -35,7 +35,7 @@ cd rettungsanker
 ./install.sh
 ```
 
-`install.sh` richtet Menüeintrag und Befehl für deinen Benutzer ein. Fehlt noch etwas, nennt es den passenden Befehl für Arch, Debian, Ubuntu, Fedora, openSUSE oder FreeBSD. Entfernen lässt sich alles mit `./install.sh --entfernen`.
+`install.sh` richtet Menüeintrag und Befehl für deinen Benutzer ein. Fehlt noch etwas, nennt es den passenden Befehl für Arch, Debian, Ubuntu, Fedora, openSUSE, Solus, Void Linux oder FreeBSD. Entfernen lässt sich alles mit `./install.sh --entfernen`.
 
 Es geht auch ohne Installation:
 
@@ -47,7 +47,7 @@ Es geht auch ohne Installation:
 <details>
 <summary>Voraussetzungen</summary>
 
-Python ab 3.11 mit numpy und Pillow, GTK 3 mit PyGObject, ein C-Compiler und polkit. Empfohlen ist smartmontools für die Eigenangaben der Laufwerke. Alles kommt aus der Paketverwaltung.
+Python ab 3.11 mit numpy und Pillow, GTK 3 mit PyGObject samt Cairo-Anbindung, ein C-Compiler und polkit. Empfohlen ist smartmontools für die Eigenangaben der Laufwerke. Alles kommt aus der Paketverwaltung.
 
 Unter FreeBSD fehlen zwei Schutzfunktionen: der zusätzliche Schreibschutz auf Geräteebene, den das System nicht anbietet, und die Warnung, wenn Quelle und Ziel am selben USB-Dock hängen.
 </details>

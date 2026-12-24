@@ -35,7 +35,7 @@ cd rettungsanker
 ./install.sh
 ```
 
-`install.sh` sets up the menu entry and the command for your user. If something is missing, it names the right command for Arch, Debian, Ubuntu, Fedora, openSUSE or FreeBSD. `./install.sh --uninstall` removes everything again.
+`install.sh` sets up the menu entry and the command for your user. If something is missing, it names the right command for Arch, Debian, Ubuntu, Fedora, openSUSE, Solus, Void Linux or FreeBSD. `./install.sh --uninstall` removes everything again.
 
 It also works without installation:
 
@@ -47,7 +47,7 @@ It also works without installation:
 <details>
 <summary>Requirements</summary>
 
-Python 3.11 or later with numpy and Pillow, GTK 3 with PyGObject, a C compiler and polkit. smartmontools is recommended for the drives' own health data. Everything comes from the package manager.
+Python 3.11 or later with numpy and Pillow, GTK 3 with PyGObject and its Cairo bindings, a C compiler and polkit. smartmontools is recommended for the drives' own health data. Everything comes from the package manager.
 
 Two safeguards are missing on FreeBSD: the additional write protection at device level, which the system does not offer, and the warning if source and target share a USB dock.
 </details>

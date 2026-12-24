@@ -41,34 +41,41 @@ case ${1:-} in
     exit 2 ;;
 esac
 
-# Paketnamen: Arch, Debian/Ubuntu, Fedora, openSUSE, FreeBSD
+# Paketnamen: Arch, Debian/Ubuntu, Fedora, openSUSE, Solus, Void Linux, FreeBSD
 if command -v pacman >/dev/null; then system=1 holen="sudo pacman -S --needed"
 elif command -v apt >/dev/null; then system=2 holen="sudo apt install"
 elif command -v dnf >/dev/null; then system=3 holen="sudo dnf install"
 elif command -v zypper >/dev/null; then system=4 holen="sudo zypper install"
-elif command -v pkg >/dev/null; then system=5 holen="pkg install"
+elif command -v eopkg >/dev/null; then system=5 holen="sudo eopkg install"
+elif command -v xbps-install >/dev/null; then system=6 holen="sudo xbps-install -S"
+elif command -v pkg >/dev/null; then system=7 holen="pkg install"
 else system=1 holen=
 fi
 fehlt=
 braucht() {
     shift $((system - 1))
-    fehlt="$fehlt $1"
+    case "$fehlt " in *" $1 "*) ;; *) fehlt="$fehlt $1" ;; esac
 }
 if ! command -v python3 >/dev/null; then
-    braucht python python3 python3 python3 python3
+    braucht python python3 python3 python3 python3 python3 python3
 elif ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
     sage "Rettungsanker braucht Python 3.11 oder neuer, installiert ist $(python3 -V)." "Rettungsanker needs Python 3.11 or later, but $(python3 -V) is installed."
     exit 1
 fi
 py=py$(python3 -c 'import sys; print("%d%d" % sys.version_info[:2])' 2>/dev/null || echo 312)
-python3 -c 'import sqlite3' 2>/dev/null || braucht python python3 python3 python3 "$py-sqlite3"
-python3 -c 'import numpy' 2>/dev/null || braucht python-numpy python3-numpy python3-numpy python3-numpy "$py-numpy"
-python3 -c 'import PIL' 2>/dev/null || braucht python-pillow python3-pil python3-pillow python3-Pillow "$py-pillow"
+python3 -c 'import sqlite3' 2>/dev/null || braucht python python3 python3 python3 python3 python3 "$py-sqlite3"
+python3 -c 'import numpy' 2>/dev/null || braucht python-numpy python3-numpy python3-numpy python3-numpy numpy python3-numpy "$py-numpy"
+python3 -c 'import PIL' 2>/dev/null || braucht python-pillow python3-pil python3-pillow python3-Pillow python-pillow python3-Pillow "$py-pillow"
 python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' 2>/dev/null ||
-    braucht "python-gobject gtk3" "python3-gi gir1.2-gtk-3.0" "python3-gobject gtk3" "python3-gobject typelib-1_0-Gtk-3_0" "$py-pygobject gtk3"
-command -v cc >/dev/null || command -v gcc >/dev/null || command -v clang >/dev/null || braucht gcc "gcc libc6-dev" gcc gcc llvm
-command -v pkexec >/dev/null || braucht polkit pkexec polkit polkit polkit
-[ "$(uname)" != Linux ] || command -v lsblk >/dev/null || braucht util-linux util-linux util-linux util-linux
+    braucht "python-gobject gtk3" "python3-gi gir1.2-gtk-3.0" "python3-gobject gtk3" "python3-gobject typelib-1_0-Gtk-3_0" \
+        "python-gobject libgtk-3" "python3-gobject gtk+3" "$py-pygobject gtk3"
+python3 -c 'import gi; gi.require_foreign("cairo")' 2>/dev/null ||   # sonst bleibt die Laufwerkskarte leer, und GTK meldet es nur im Terminal
+    braucht python-cairo python3-gi-cairo python3-cairo python3-gobject-cairo python-cairo python3-cairo "$py-pycairo"
+# Probeweise übersetzen, denn manche Systeme liefern gcc ohne Header-Dateien oder ohne Linker aus
+echo '#include <stdlib.h>' | "$(command -v cc || command -v gcc || command -v clang || echo false)" -shared -fPIC -o /dev/null -x c - 2>/dev/null ||
+    braucht gcc "gcc libc6-dev" gcc gcc "gcc binutils glibc-devel linux-headers" gcc llvm
+command -v pkexec >/dev/null || braucht polkit pkexec polkit polkit polkit polkit polkit
+[ "$(uname)" != Linux ] || command -v lsblk >/dev/null || braucht util-linux util-linux util-linux util-linux util-linux util-linux
 if [ -n "$fehlt" ]; then
     sage "Es fehlen noch Programme. Bitte zuerst ausführen:" "Some programs are missing. Please run this first:"
     echo "  ${holen:-$(sage "Mit der Paketverwaltung installieren:" "Install with the package manager:")}$fehlt"

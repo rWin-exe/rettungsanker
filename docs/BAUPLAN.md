@@ -71,4 +71,4 @@ Stand: 24.12.2026, Version 1.2.0. Alle geplanten Teile sind fertig und getestet.
 - progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
 - weitere Sprachen neben Deutsch und Englisch; dafür genügt eine Tabelle wie `english.py`
 - fertige Pakete: [Installwerk](https://github.com/rWin-exe/installwerk) baut `.deb` und `.rpm` aus einer kleinen Projektdatei. Erprobt ist das `.deb` unter
-  Ubuntu 24.04. Für Arch und FreeBSD bleibt `install.sh`, denn dorthin baut Installwerk nicht
+  Ubuntu 24.04. Für Arch, Solus, Void Linux und FreeBSD bleibt `install.sh`, denn dorthin baut Installwerk nicht

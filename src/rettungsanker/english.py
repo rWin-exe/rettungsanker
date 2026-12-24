@@ -244,7 +244,7 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Der Stand der Rettung lässt sich nicht speichern ({}). Ist das Ziel voll oder schreibgeschützt?": "The progress of the recovery cannot be saved ({}). Is the target full or write-protected?",
 
     # ---- Oberfläche: Start
-    "Für die Oberfläche fehlt GTK 3 (Manjaro/Arch: sudo pacman -S gtk3 python-gobject). Die Befehlszeile funktioniert auch ohne.": "The graphical interface needs GTK 3 (Manjaro/Arch: sudo pacman -S gtk3 python-gobject). The command line works without it.",
+    "Für die Oberfläche fehlt GTK 3 (Manjaro/Arch: sudo pacman -S gtk3 python-gobject python-cairo). Die Befehlszeile funktioniert auch ohne.": "The graphical interface needs GTK 3 (Manjaro/Arch: sudo pacman -S gtk3 python-gobject python-cairo). The command line works without it.",
     "Es ist kein Bildschirm verfügbar. Die Befehle zeigt: rettungsanker --help": "No display is available. To see the commands: rettungsanker --help",
     "Was möchtest du tun?": "What would you like to do?",
     "Rettungsanker liest von defekten Laufwerken und verändert sie dabei nie.": "Rettungsanker reads from failing drives and never changes them.",
