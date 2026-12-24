@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from ..core.gaps import Gap, normalize
 from ..core.reader import Reader
 
-HOLE = -1
+HOLE, ABSENT = -1, -2                                      # Nullen; Inhalt, der gar nicht auf dem Laufwerk liegt
+ONLINE = "nur online"
 Tick = Callable[[], None]
 
 
@@ -37,7 +38,7 @@ class Listing:
 
 @dataclass(slots=True)
 class Extent:
-    """length Bytes ab Dateiposition file liegen auf dem Laufwerk ab source (HOLE = Nullen)."""
+    """length Bytes ab Dateiposition file liegen auf dem Laufwerk ab source (oder HOLE, ABSENT)."""
 
     file: int
     source: int
@@ -66,7 +67,7 @@ class Layout:
 
     def ranges(self) -> list[tuple[int, int]]:
         """Alle Laufwerksbereiche (Anfang, Länge), die für den Inhalt gebraucht werden."""
-        out = [(e.source, e.length) for e in self.extents if e.source != HOLE]
+        out = [(e.source, e.length) for e in self.extents if e.source >= 0]
         return out + [p for u in self.units for p in u.parts]
 
     @property
@@ -77,7 +78,7 @@ class Layout:
     @property
     def written(self) -> int:
         """So viele Bytes belegt die Datei auf dem Ziel; Löcher bleiben Löcher"""
-        return sum(e.length for e in self.extents if e.source != HOLE) + sum(u.size for u in self.units)
+        return sum(e.length for e in self.extents if e.source >= 0) + sum(u.size for u in self.units)
 
 
 class FileSystem:
@@ -156,9 +157,11 @@ def read_file(reader: Reader, layout: Layout, chunk: int = 1 << 20) -> Iterator[
         yield 0, layout.inline[:layout.size], []
         return
     for e in layout.extents:
-        if e.source == HOLE:
-            continue                                      # Löcher und Reste bleiben Nullen
         pos, end = 0, min(e.length, layout.size - e.file)
+        if e.source < 0:                                  # Löcher und Reste bleiben Nullen
+            if e.source == ABSENT and end > 0:
+                yield e.file, b"", [(e.file, e.file + end)]
+            continue
         while pos < end:
             n = min(chunk, end - pos)
             data, gaps = get(e.source + pos, n)
@@ -190,8 +193,8 @@ def find_gaps(reader: Reader, layout: Layout) -> list[Gap]:
     out: list[Gap] = []
     for e in layout.extents:
         n = min(e.length, layout.size - e.file)
-        if e.source != HOLE and n > 0:
-            out += [(a + e.file, b + e.file) for a, b in reader.gaps(e.source, n)]
+        if n > 0 and e.source != HOLE:
+            out += [(e.file, e.file + n)] if e.source == ABSENT else [(a + e.file, b + e.file) for a, b in reader.gaps(e.source, n)]
     return normalize(out)
 
 

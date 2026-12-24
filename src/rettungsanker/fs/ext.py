@@ -8,7 +8,7 @@ from ..core.source import readable
 from ..errors import RettungError, Unreadable
 from .base import HOLE, Extent, FileSystem, Layout, Listing, Node
 
-EXTENTS, INLINE = 0x80000, 0x10000000
+ENCRYPTED, EXTENTS, INLINE = 0x800, 0x80000, 0x10000000
 
 
 class Ext(FileSystem):
@@ -42,7 +42,8 @@ class Ext(FileSystem):
         low, self.first_block, bs, self.per_group = struct.unpack_from("<I", s, 4)[0], *struct.unpack_from("<II", s, 20), struct.unpack_from("<I", s, 32)[0]
         self.cluster = 1024 << bs
         self.inodes_per_group = struct.unpack_from("<I", s, 40)[0]
-        compat, incompat, _ = struct.unpack_from("<III", s, 92)
+        compat, incompat, ro_compat = struct.unpack_from("<III", s, 92)
+        self.bundled = bool(ro_compat & 0x200)             # bigalloc: Die Belegungskarte zählt dann Bündel statt Blöcke
         self.wide, self.meta_bg = bool(incompat & 0x80), bool(incompat & 0x10)
         self.blocks = low | (struct.unpack_from("<I", s, 336)[0] << 32 if self.wide else 0)
         self.inode_size = struct.unpack_from("<H", s, 88)[0] if struct.unpack_from("<I", s, 76)[0] else 128
@@ -170,7 +171,7 @@ class Ext(FileSystem):
                 if length < 8 or pos + length > len(raw):
                     break
                 name = readable(stored := raw[pos + 8:pos + 8 + n])
-                if ino and n and name not in (".", "..") and not (node.id == 2 and name == "lost+found"):
+                if ino and n and name not in (".", ".."):
                     out[stored] = Node(ino, name, kind == 2, key=kind)
                 pos += length
         for n in out.values():
@@ -184,6 +185,8 @@ class Ext(FileSystem):
             n.size = self._size(i) if mode in (0x8000, 0xA000) else 0
             if mode == 0xA000:
                 n.link = "Verknüpfung"
+        if node.id == 2 and (found := out.get(b"lost+found")) and found.id != 2 and not ((x := self.listdir(found)).nodes or x.damaged):
+            del out[b"lost+found"]                         # fast immer leer; sonst liegen dort Dateien, die eine Reparatur gefunden hat
         return Listing(sorted(out.values(), key=lambda n: (not n.is_dir, n.name.casefold())), damaged)
 
     def layout(self, node: Node) -> Layout:
@@ -193,6 +196,8 @@ class Ext(FileSystem):
             return Layout(size, inline=i[40:40 + size], note="Verknüpfung (Inhalt ist das Ziel)")
         if mode not in (0x8000, 0xA000):
             raise RettungError("Kein gewöhnlicher Dateiinhalt (Gerät, Socket oder Pipe).")
+        if struct.unpack_from("<I", i, 32)[0] & ENCRYPTED:
+            raise RettungError("Die Datei ist verschlüsselt (fscrypt).")
         if struct.unpack_from("<I", i, 32)[0] & INLINE:
             if size > 60:
                 raise RettungError("Im Dateieintrag abgelegte Inhalte über 60 Bytes werden nicht unterstützt.")
@@ -211,6 +216,8 @@ class Ext(FileSystem):
         return out
 
     def used(self) -> list[tuple[int, int]] | None:
+        if self.bundled:
+            return None
         import numpy as np
         out: list[tuple[int, int]] = []
         for g in range(self.groups):

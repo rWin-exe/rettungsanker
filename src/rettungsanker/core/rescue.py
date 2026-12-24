@@ -12,9 +12,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
-from ..errors import RettungError, TargetError, Unreadable
+from ..errors import NotStored, RettungError, TargetError, Unreadable
 from ..fs import open_fs
-from ..fs.base import Extent, FileSystem, Layout, Node, Unit, find_gaps, read_file
+from ..fs.base import ONLINE, Extent, FileSystem, Layout, Node, Unit, find_gaps, read_file
 from . import gaps as gp
 from .reader import Reader
 from .session import COMPLETE, DAMAGED, Session, numbered
@@ -197,6 +197,8 @@ class FileRescue:
             if share < self.policy.min_yield:
                 self.session.log("Weitere Wiederholungen lohnen sich nicht: zu geringe Ausbeute.")
                 break
+        if n := self._count(ONLINE):
+            self.session.log(f"{n} Dateien gibt es nur online, auf diesem Laufwerk liegen bloß Platzhalter. Ihren Inhalt bekommst du beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive.", "warnung")
         self._phase("Fertig", self.progress.round)
         self.reader.checkpoint()
 
@@ -244,6 +246,9 @@ class FileRescue:
                 layout = self._system(part).layout(node)
             except Unreadable as e:
                 self._state(ident, LOST, str(e))
+                return
+            except NotStored as e:
+                self._state(ident, ONLINE, str(e))
                 return
             except RettungError as e:
                 self._state(ident, FAILED, str(e))
@@ -322,9 +327,10 @@ class FileRescue:
                     os.fdatasync(f.fileno())
         except OSError as e:
             self.db.rollback()                             # nichts davon darf als vollständig gelten; beim Fortsetzen entsteht es neu
-            for _, path in files:
-                with contextlib.suppress(OSError):
-                    path.unlink(missing_ok=True)
+            for f, path in files:
+                for step in (f.close, path.unlink):
+                    with contextlib.suppress(OSError):
+                        step()
             raise TargetError(f"Schreiben auf das Ziel ist fehlgeschlagen: {e.strerror}. Ist das Ziellaufwerk selbst defekt?") from e
         self.db.commit()
 
@@ -350,7 +356,7 @@ class FileRescue:
         self._last, p, m = now, self.progress, self.reader.model
         rows = dict((s, (n, b)) for s, n, b in self.db.execute("SELECT zustand, count(*), coalesce(sum(groesse), 0) FROM dateien GROUP BY zustand"))
         g = lambda s: rows.get(s, (0, 0))
-        p.files, p.bytes_total = sum(n for n, _ in rows.values()), sum(b for _, b in rows.values())
+        p.files, p.bytes_total = sum(n for n, _ in rows.values()) - g(ONLINE)[0], sum(b for _, b in rows.values())
         p.complete, p.partial, p.lost, p.bytes_done = g(DONE)[0], g(PARTIAL)[0], g(LOST)[0] + g(FAILED)[0], g(DONE)[1] + g(PARTIAL)[1]
         p.blocks_bad = self.reader.map.bad
         if p.round <= 1:                                   # das Modell kennt weder Kopfbewegungen noch das Ziel: an der bisher gebrauchten Zeit eichen

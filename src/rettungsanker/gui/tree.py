@@ -81,10 +81,14 @@ class SelectionTree(Gtk.Box):
 
     def _row(self, e: Entry) -> list:
         n = e.node
-        name = n.name + (" →" if n.link else "")
+        name = n.name + (" →" if n.link == "Verknüpfung" else "")
         icon = "folder" if n.is_dir else "text-x-generic"
         when = time.strftime("%d.%m.%Y", time.localtime(n.mtime)) if n.mtime and 0 < n.mtime < 4e9 else ""
-        return [e.state == ON, e.state == MIXED, icon, name, self._size(e), self._count(e), when, f"{e.damaged} Listenteile unlesbar" if e.damaged else "", len(self.entries)]
+        return [e.state == ON, e.state == MIXED, icon, name, self._size(e), self._count(e), when, self._hint(e), len(self.entries)]
+
+    @staticmethod
+    def _hint(e: Entry) -> str:
+        return f"{e.damaged} Listenteile unlesbar" if e.damaged else e.node.link
 
     @staticmethod
     def _size(e: Entry) -> str:
@@ -131,7 +135,7 @@ class SelectionTree(Gtk.Box):
         if e.ref and (p := e.ref.get_path()):
             row = self.store[p]
             row[0], row[1], row[4], row[5] = e.state == ON, e.state == MIXED, self._size(e), self._count(e)
-            row[7] = f"{e.damaged} Listenteile unlesbar" if e.damaged else ""
+            row[7] = self._hint(e)
         self._changed = True
 
     def _scan_later(self) -> None:
@@ -223,7 +227,8 @@ class SelectionTree(Gtk.Box):
         for e in list(self.entries):
             parts = e.path.casefold().split("/")
             personal = parts[0] in ("users", "home", "documents and settings", "dokumente und einstellungen")
-            wanted = (personal and len(parts) == 3 and parts[2] in OWN and parts[1] not in ("public", "default", "all users")) or (len(parts) == 1 and parts[0] in OWN)
+            own = parts[-1] in OWN or parts[-1].startswith("onedrive")   # bei Firmenkonten heißt er "OneDrive - Firma"
+            wanted = own and (len(parts) == 1 or personal and len(parts) == 3 and parts[1] not in ("public", "default", "all users"))
             if e.node.is_dir and wanted and not e.node.link:
                 self.toggle(e, ON)
                 count += 1

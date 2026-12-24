@@ -82,7 +82,8 @@ rettungsanker pruefen *.png *.zip
 
 - **Elektronisch oder mechanisch tote Laufwerke** kann kein Programm lesen.
 - **Verschlüsselte Partitionen** (BitLocker, LUKS) werden erkannt, aber nicht entsperrt.
-- **Noch nicht unterstützt:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, RAID, Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. Progressive JPEGs werden nur einfach repariert.
+- **Dateien, die es nur online gibt** (OneDrive, iCloud, Dropbox): Auf dem Laufwerk liegen dafür bloß Platzhalter. Der Bericht nennt sie „nur online“, ihren Inhalt bekommst du beim Anbieter. Was Windows heruntergeladen hatte, wird normal gerettet.
+- **Noch nicht unterstützt:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, RAID, von Windows gepackte Systemdateien (CompactOS), Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. Progressive JPEGs werden nur einfach repariert.
 - **Unter FreeBSD** gibt es keinen zusätzlichen Schreibschutz auf Geräteebene (bitte das Laufwerk während der Rettung nicht einhängen) und keine Warnung vor einem gemeinsamen USB-Dock.
 - **Die Suche ohne Verzeichnis** findet nur zusammenhängend gespeicherte Dateien, ohne Namen und Ordner.
 - **Gelöschte Dateien auf SSDs** sind meist schon nach Minuten endgültig weg (TRIM).

@@ -159,27 +159,44 @@ class Fat(FileSystem):
                         return Listing(out, damaged)
                     gone = e[0] == 0xE5
                     if e[11] & 0x3F == 0x0F:
-                        long.append((gone, b"".join(e[a:b] for a, b in LFN_PARTS)))
+                        long.append(e)
                         continue
-                    parts, long = [t for g, t in long if g == gone], []
+                    above, long = [x for x in long if (x[0] == 0xE5) == gone], []
                     if gone != deleted or e[11] & 8 or e[:2] in (b". ", b".."):
                         continue
-                    n = self._entry(e, parts, self.start + at + o, gone)
+                    n = self._entry(e, above, self.start + at + o, gone)
                     if n:
                         out.append(n)
         except Unreadable:
             damaged += 1
         return Listing(out, damaged)
 
-    def _entry(self, e: bytes, parts: list[bytes], ident: int, gone: bool) -> Node | None:
-        if parts:
-            name = b"".join(reversed(parts)).decode("utf-16le", "replace").split("\0")[0]
-        else:
-            base = (b"_" if gone else b"\xe5" if e[0] == 5 else e[:1]) + e[1:8]
-            stem, ext = base.decode("cp850").rstrip(), e[8:11].decode("cp850").rstrip()
-            stem, ext = (stem.lower() if e[12] & 8 else stem), (ext.lower() if e[12] & 16 else ext)
-            name = f"{stem}.{ext}" if ext else stem
-        if not name or any(c in ILLEGAL or ord(c) < 32 for c in name):
+    @staticmethod
+    def _long(above: list[bytes], short: bytes, gone: bool) -> tuple[str, bool]:
+        """Langer Name aus den Einträgen vor dem kurzen, letztes Stück zuerst. -> (Name, vollständig?)"""
+        total = 0
+        for c in short:
+            total = ((total & 1) << 7 | total >> 1) + c & 0xFF
+        total = above[-1][13] if above and gone else total   # beim Löschen geht das erste Zeichen verloren, die Prüfsumme lässt sich nur noch untereinander vergleichen
+        raw, whole = b"", gone
+        for k, e in enumerate(reversed(above), 1):
+            if e[13] != total or not gone and e[0] & 0x3F != k:
+                break                                      # Rest eines anderen Namens
+            raw += b"".join(e[a:b] for a, b in LFN_PARTS)
+            whole = whole or bool(e[0] & 0x40)
+        return raw.decode("utf-16le", "replace").split("\0")[0], whole
+
+    def _entry(self, e: bytes, above: list[bytes], ident: int, gone: bool) -> Node | None:
+        base = (b"_" if gone else b"\xe5" if e[0] == 5 else e[:1]) + e[1:8]
+        stem, ext = base.decode("cp850").rstrip(), e[8:11].decode("cp850").rstrip()
+        stem, ext = (stem.lower() if e[12] & 8 else stem), (ext.lower() if e[12] & 16 else ext)
+        name, whole = self._long(above, e[:11], gone)
+        if name and ext and not whole:                     # das Ende stand in einem unlesbaren Stück: wenigstens die Endung stimmt so wieder
+            start, dot, rest = name.rpartition(".")
+            name = f"{start if dot and ext.casefold().startswith(rest.casefold()) else name}.{ext}"
+        legal = lambda n: n and not any(c in ILLEGAL or ord(c) < 32 for c in n)
+        name = next(filter(legal, (name, f"{stem}.{ext}" if ext else stem)), None)
+        if name is None:
             return None
         high, time, date, low, size = struct.unpack_from("<HHHHI", e, 20)
         first = low | (high << 16 if self.bits == 32 else 0)

@@ -8,6 +8,7 @@ Eine Durchsicht des ganzen Programms: Alle gefundenen Fehler sind nachgestellt, 
 
 - Wurden in einer Sitzung zwei Partitionen nacheinander gerettet, etwa C: und D:, konnten Dateien der ersten den Inhalt aus der zweiten bekommen, und gleichnamige Dateien der zweiten fehlten ohne Hinweis. Jeder Eintrag merkt sich jetzt seine Partition, und ab der zweiten hat jede einen eigenen Ergebnisordner.
 - Aus einer alten Sicherung ergänzte Dateien gingen bei der nächsten Nachbereitung wieder verloren, wenn die Sicherung dabei nicht angegeben war. Frühere Fassungen verschwinden jetzt erst, wenn eine mindestens gleich gute neue fertig ist.
+- Dateien, die es nur online gibt (OneDrive), galten als vollständig, bestanden aber nur aus Nullen. Der Bericht nennt sie jetzt „nur online“. Auch von Windows gepackte Systemdateien (CompactOS) gelten nicht mehr als vollständig.
 - Bei einem abgebrochenen Abbild galten Dateien hinter dem Ende als vollständig, obwohl sie Nullen enthielten. Sie zählen jetzt als Lücke, und das fehlende Stück wird gemeldet.
 - War das Ziel fast voll, konnte ein nur teilweise geschriebener Block unbemerkt bleiben. Die Rettung prüft jetzt jeden Schreibvorgang und hält an, solange noch Platz für den Stand ist.
 - Eine alte Sicherung mit denselben Lücken galt als vollständige Kopie. Nullen aus fremden Dateien sind kein Beleg mehr.
@@ -16,8 +17,10 @@ Eine Durchsicht des ganzen Programms: Alle gefundenen Fehler sind nachgestellt, 
 
 ### Mehr gerettete Dateien
 
+- OneDrive-Ordner werden gerettet. Bisher hielt das Programm sie für Verknüpfungen und überging sie ohne Hinweis, obwohl Windows dort oft Desktop, Dokumente und Bilder ablegt.
 - Die Suche ohne Verzeichnis umfasst jetzt alles, was zu keiner vorhandenen Datei gehört, auch gelöschte Partitionen. Bisher durchsuchte das Fenster nur den freien Platz einer einzigen Partition, die Befehlszeile dagegen immer alles.
 - Umlaute in Latin-1, wie sie alte Linux-Systeme schrieben, werden richtig gelesen. Bisher fielen Namen wie „März.txt“ und „Mörz.txt“ zusammen, und nur eine der Dateien wurde gerettet.
+- Liegt bei FAT das Ende eines langen Namens in einer unlesbaren Stelle, stimmt wenigstens die Endung. Dateien in `lost+found` (ext) werden nicht mehr ausgeblendet.
 - Gelöschte Dateien behalten ihren Namen. Vorher wurde je Ordner nur eine gerettet, und sie hieß wie der Ordner.
 - Bei FAT und exFAT werden auch Dateien aus gelöschten Ordnern gefunden. Ist ihr Platz schon neu vergeben, steht das im Bericht.
 - Sind Teile einer NTFS-Ordnerliste unlesbar, wird die Dateitabelle nach den fehlenden Einträgen durchsucht.

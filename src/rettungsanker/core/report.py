@@ -9,16 +9,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from .rescue import DONE, FAILED, LOST, OPEN, PARTIAL
+from ..fs.base import ONLINE
+from .rescue import DONE, FAILED, PARTIAL
 from .session import COMPLETE, DAMAGED, REPAIRED, Session
 
-ORDER = ("vollständig", "ergänzt", "repariert", "beschädigt", "nicht gefunden", "offen")
+ORDER = ("vollständig", "ergänzt", "repariert", "beschädigt", "nicht gefunden", FAILED, ONLINE, "offen")
 MEANING = {
     "vollständig": "Byte für Byte wie auf dem alten Laufwerk",
     "ergänzt": "Lücken aus einer identischen Kopie gefüllt",
     "repariert": "benutzbar, aber ein Teil ist berechnet oder fehlt sichtbar",
     "beschädigt": "Lücken, für die es keine Reparatur gab",
     "nicht gefunden": "Der Dateieintrag war unlesbar",
+    FAILED: "Der Grund steht bei der Datei",
+    ONLINE: "Platzhalter: Der Inhalt liegt in der Cloud, nicht auf diesem Laufwerk",
     "offen": "noch nicht gelesen",
 }
 
@@ -70,7 +73,7 @@ def lines(session: Session) -> list[Line]:
                 kind, file = "beschädigt", fixed or file
                 notes.insert(0, f"{percent(missing / max(1, n))} fehlen")
         else:
-            kind = {LOST: "nicht gefunden", FAILED: "nicht gefunden", OPEN: "offen"}.get(state, state)
+            kind = state
         out.append(Line(path, kind, n, missing, "; ".join(notes), file))
     return out
 
@@ -107,7 +110,7 @@ main{max-width:1000px;margin:0 auto;padding:32px 20px 64px}h1{font-size:1.7rem;m
 table{width:100%;border-collapse:collapse;background:var(--karte);border:1px solid var(--linie);border-radius:8px;overflow:hidden}
 td,th{padding:8px 12px;text-align:left;border-top:1px solid var(--linie);vertical-align:top}th{font-size:.85rem;color:var(--leise);border-top:0}
 .zahl{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.pfad{overflow-wrap:anywhere}
-.vollständig,.ergänzt{color:var(--gut)}.repariert{color:var(--blau)}.offen{color:var(--leise)}.beschädigt{color:var(--warn)}.nicht{color:var(--rot)}
+.vollständig,.ergänzt{color:var(--gut)}.repariert{color:var(--blau)}.offen,.nur{color:var(--leise)}.beschädigt{color:var(--warn)}.nicht{color:var(--rot)}
 input,select{font:inherit;padding:7px 10px;border:1px solid var(--linie);border-radius:6px;background:var(--karte);color:var(--text)}
 .filter{display:flex;gap:10px;flex-wrap:wrap;margin:28px 0 12px}.filter input{flex:1;min-width:220px}a{color:inherit}
 """

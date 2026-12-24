@@ -630,9 +630,9 @@ class Main(Gtk.Box):
         items = report.lines(r.session)
         parts = report.summary(items)
         good = sum(n for s, n, _ in parts if s in ("vollständig", "ergänzt", "repariert"))
-        p = Page("Angehalten" if stopped else "Rettung abgeschlossen", f"{good} von {len(items)} Dateien sind benutzbar." + (" Du kannst jederzeit weitermachen." if stopped else ""))
+        p = Page("Angehalten" if stopped else "Rettung abgeschlossen", f"{good} von {sum(n for s, n, _ in parts if s != 'nur online')} Dateien sind benutzbar." + (" Du kannst jederzeit weitermachen." if stopped else ""))
         grid = Gtk.Grid(column_spacing=22, row_spacing=8, margin_top=4)
-        kinds = {"vollständig": "gut", "ergänzt": "gut", "beschädigt": "warnung", "nicht gefunden": "schlecht"}
+        kinds = {"vollständig": "gut", "ergänzt": "gut", "beschädigt": "warnung", "nicht gefunden": "schlecht", "nicht rettbar": "schlecht"}
         for y, (state, n, size) in enumerate(parts):
             grid.attach(add_class(label(f"{n:,}".replace(",", "."), xalign=1.0), "abschnitt"), 0, y, 1, 1)
             grid.attach(label(state, "abschnitt", *([kinds[state]] if state in kinds else [])), 1, y, 1, 1)

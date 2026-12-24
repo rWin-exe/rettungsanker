@@ -32,6 +32,7 @@ from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
 from rettungsanker.errors import Cancelled, RettungError, SafetyError, TargetError, Unreadable
 from rettungsanker.fs import open_fs
 from rettungsanker.fs.base import Layout, Listing, Node
+from rettungsanker.fs.ntfs import fixup, runlist
 from rettungsanker.fs.partition import find_volumes
 
 
@@ -184,6 +185,161 @@ class ZweiPartitionen(Haertefall):
         self.rescue(1)
         self.assertLessEqual(set(self.want[0]), self.compare(0))
         self.assertLessEqual(set(self.want[1]), self.compare(1, self.r.session.get("partitionen")[1][2] + "/"))
+
+
+class Cloud(Haertefall):
+    """Windows kennzeichnet OneDrive-Ordner und Platzhalter mit Analysepunkten, genau wie Verknüpfungen."""
+
+    CLOUD, JUNCTION, COMPACT = 0x9000601A, 0xA0000003, 0x80000017
+
+    def setUp(self):
+        super().setUp()
+        self.data = fixture("ntfs")
+        self.fs = open_fs(self.reader(self.data), 0, len(self.data))
+
+    def find(self, path):
+        return match(self.fs, path)[0][1]
+
+    def mark(self, name, tag, **values):
+        """Kennung in allen Verzeichniseinträgen dieses Namens setzen, wie es Windows tut"""
+        raw, at = name.encode("utf-16le"), -1
+        while (at := self.data.find(raw, at + 1)) >= 0:
+            c = at - 66
+            if c > 0 and self.data[c + 64] == len(name) and struct.unpack_from("<Q", self.data, c)[0] & 0xFFFFFFFFFFFF == 5:   # liegt im Hauptordner
+                struct.pack_into("<II", self.data, c + 56, struct.unpack_from("<I", self.data, c + 56)[0] | 0x400, tag)
+                if "used" in values:
+                    struct.pack_into("<Q", self.data, c + 40, values["used"])
+
+    def placeholder(self, name, tag, keep=0):
+        """Dateieintrag umbauen: Nur die ersten keep Cluster sind belegt, dazu kommt der Analysepunkt."""
+        node = self.find(name)
+        self.mark(name, tag, used=keep * self.fs.cluster)
+        at = self.fs._record_offset(node.id)
+        size = self.fs.record_size
+        rec = bytearray(fixup(bytes(self.data[at:at + size])))
+        out, off = bytearray(rec[:struct.unpack_from("<H", rec, 20)[0]]), struct.unpack_from("<H", rec, 20)[0]
+        while (kind := struct.unpack_from("<I", rec, off)[0]) != 0xFFFFFFFF:
+            a = bytearray(rec[off:off + struct.unpack_from("<I", rec, off + 4)[0]])
+            off += len(a)
+            if kind == 0x80:
+                (_, count, lcn), = runlist(a[struct.unpack_from("<H", a, 32)[0]:], 0)
+                runs = (b"\x44" + struct.pack("<II", keep, lcn) if keep else b"") + b"\x04" + struct.pack("<I", count - keep) + b"\0"
+                a = a[:64] + runs + bytes(-len(runs) % 8)
+                struct.pack_into("<I", a, 4, len(a))
+                struct.pack_into("<H", a, 12, 0x8000)
+                struct.pack_into("<HH", a, 32, 64, 0)
+                struct.pack_into("<QQ", a, 40, keep * self.fs.cluster, struct.unpack_from("<Q", a, 48)[0])
+                struct.pack_into("<Q", a, 56, keep * self.fs.cluster)
+            out += a
+        point = struct.pack("<IIBBHHHIHBB", 0xC0, 40, 0, 0, 24, 0, 9, 12, 24, 0, 0) + struct.pack("<IHHI", tag, 4, 0, 1)
+        out += point.ljust(40, b"\0") + b"\xff" * 4 + bytes(4)
+        struct.pack_into("<I", out, 24, len(out))
+        out = bytearray(out.ljust(size, b"\0"))
+        o, n = struct.unpack_from("<HH", out, 4)
+        for i in range(1, n):                                        # Schutzmarken an den Sektorenden wieder einsetzen
+            out[o + 2 * i:o + 2 * i + 2], out[i * 512 - 2:i * 512] = out[i * 512 - 2:i * 512], out[o:o + 2]
+        self.data[at:at + size] = out
+
+    def rescue(self):
+        (self.tmp / "platte.img").write_bytes(self.data)
+        warnings = []
+        with Recovery.start(str(self.tmp / "platte.img"), self.tmp, on_log=lambda level, text: warnings.append(text) if level == "warnung" else None) as r:
+            r.rescue_files([("", r.open_volume(r.volumes()[0]).root())], Policy(retries=1))
+            r.finish()
+            return {x.path: x for x in report.lines(r.session)}, "\n".join(warnings)
+
+    def test_ordner_werden_gerettet(self):
+        self.mark("Viele", self.CLOUD)
+        self.mark("Dokumente", self.JUNCTION)
+        fs = open_fs(self.reader(self.data), 0, len(self.data))
+        self.assertEqual({n.name: n.link for n in fs.listdir(fs.root()).nodes if n.link}, {"Dokumente": "Verknüpfung"})
+        lines, _ = self.rescue()
+        want = inhalt()
+        for p in (p for p in want if p.startswith("Viele/")):
+            self.assertEqual((lines[p].state, Path(lines[p].file).read_bytes()), ("vollständig", want[p]))
+        self.assertFalse([p for p in lines if p.startswith("Dokumente/")], "Verknüpfungen führen woandershin, ihr Ziel kommt dort an die Reihe")
+
+    def test_nur_online_ist_nicht_vollstaendig(self):
+        self.placeholder("groß.bin", self.CLOUD)
+        fs = open_fs(self.reader(self.data), 0, len(self.data))
+        node = next(n for n in fs.listdir(fs.root()).nodes if n.name == "groß.bin")
+        self.assertEqual((node.link, node.size), ("nur online", 0))
+        lines, warnings = self.rescue()
+        self.assertEqual((lines["groß.bin"].state, lines["groß.bin"].file), ("nur online", ""))
+        self.assertIn("1 Dateien gibt es nur online", warnings)
+        self.assertEqual(lines["liesmich.txt"].state, "vollständig")
+
+    def test_halb_heruntergeladen_ist_eine_luecke(self):
+        self.placeholder("groß.bin", self.CLOUD, keep=20)
+        line = self.rescue()[0]["groß.bin"]
+        want = inhalt()["groß.bin"]
+        self.assertEqual((line.state, line.missing), ("beschädigt", len(want) - 20 * 4096))
+        self.assertEqual(Path(line.file).read_bytes(), want[:20 * 4096] + bytes(len(want) - 20 * 4096))
+
+    def test_gepackte_systemdatei(self):
+        self.placeholder("groß.bin", self.COMPACT)
+        line = self.rescue()[0]["groß.bin"]
+        self.assertEqual(line.state, "nicht rettbar")
+        self.assertIn("CompactOS", line.note)
+
+
+class Verzeichnisse(Haertefall):
+    """Was in einer Ordnerliste steht, darf nicht still verschwinden oder falsch heißen."""
+
+    def test_langer_name_im_unlesbaren_stueck(self):
+        """Fehlt bei FAT das Ende eines langen Namens, stimmt wenigstens die Endung. Sonst ließe sich die Datei weder öffnen noch reparieren."""
+        data = fixture("fat32")
+        fs = open_fs(self.reader(data), 0, len(data))
+        folder = match(fs, "Viele")[0][1]
+        good = {n.id: n.name for n in fs.listdir(folder).nodes}
+        for at in good:                                              # kurze Namen mit Endung, wie Windows sie schreibt
+            data[at + 8:at + 11] = b"TXT"
+            total = 0
+            for c in data[at:at + 11]:
+                total = ((total & 1) << 7 | total >> 1) + c & 0xFF
+            while not data[at := at - 32] & 0x40:
+                data[at + 13] = total
+            data[at + 13] = total
+        cut = []
+        for block in sorted({(fs.start + a) // BLOCK for a, _ in fs._dir_blocks(folder)}):
+            fs2 = open_fs(self.reader(data, {block}), 0, len(data))
+            for n in fs2.listdir(folder).nodes:
+                self.assertEqual(Path(n.name).suffix.casefold(), ".txt", n.name)
+                if n.name != good[n.id] and not n.name.startswith("N00"):
+                    self.assertTrue(good[n.id].startswith(Path(n.name).stem))
+                    cut.append(n.name)
+        self.assertEqual(cut, ["Datei_0047.TXT"])
+        at = min(good)
+        data[at - 32 + 13] ^= 1                                      # Rest eines anderen Namens: Prüfsumme passt nicht
+        names = {n.id: n.name for n in open_fs(self.reader(data), 0, len(data)).listdir(folder).nodes}
+        self.assertEqual((names[at], len(names)), (data[at:at + 8].decode().rstrip() + ".TXT", 150))
+
+    def test_gefuelltes_lost_found(self):
+        data = fixture("ext4")
+        for old, new in ((b"lost+found", b"alt+leer.."), (b"Komprimiert", b"lost+found")):
+            at = data.index(old)
+            data[at - 2], data[at:at + len(new)] = len(new), new
+        fs = open_fs(self.reader(data), 0, len(data))
+        self.assertEqual(sorted(p for p, _ in match(fs, "lost+found/*")), ["lost+found/text.txt", "lost+found/zufall.bin"])
+        fs = open_fs(self.reader(fixture("ext4")), 0, len(data))
+        self.assertNotIn("lost+found", [n.name for n in fs.listdir(fs.root()).nodes], "leer interessiert es niemanden")
+        data = fixture("ext4")
+        struct.pack_into("<I", data, data.index(b"lost+found") - 8, 2)   # verfälscht: zeigt auf den Hauptordner selbst
+        fs = open_fs(self.reader(data), 0, len(data))
+        self.assertIn("liesmich.txt", [n.name for n in fs.listdir(fs.root()).nodes])
+
+    def test_ext_sonderfaelle(self):
+        data = fixture("ext4")
+        fs = open_fs(self.reader(data), 0, len(data))
+        self.assertIsNotNone(fs.used())
+        g, i = divmod(match(fs, "liesmich.txt")[0][1].id - 1, fs.inodes_per_group)
+        at = struct.unpack_from("<I", fs._descriptor(g), 8)[0] * fs.cluster + i * fs.inode_size + 32
+        struct.pack_into("<I", data, at, struct.unpack_from("<I", data, at)[0] | 0x800)
+        struct.pack_into("<I", data, 1024 + 100, struct.unpack_from("<I", data, 1024 + 100)[0] | 0x200)
+        fs = open_fs(self.reader(data), 0, len(data))
+        self.assertIsNone(fs.used(), "die Belegungskarte zählt hier Bündel statt Blöcke")
+        with self.assertRaisesRegex(RettungError, "verschlüsselt"):
+            fs.layout(match(fs, "liesmich.txt")[0][1])
 
 
 class AlteNamen(Haertefall):
