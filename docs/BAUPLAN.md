@@ -1,6 +1,6 @@
 # Bauplan und Stand
 
-Stand: 23.12.2026, Version 1.0.0. Alle geplanten Teile sind fertig und getestet.
+Stand: 24.12.2026, Version 1.1.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Aufbau
 
@@ -11,6 +11,7 @@ Stand: 23.12.2026, Version 1.0.0. Alle geplanten Teile sind fertig und getestet.
 | `core/recovery` | ein Vorhaben von Anfang bis Ende; hier stehen alle Sicherheitsregeln |
 | `core/rescue, imager, finish, merge, report` | Dateien retten, Abbild, Kopien und Reparatur, Bericht |
 | `core/devices, health, privileges` | Laufwerke, Zielprüfung, SMART, Empfehlung, Rechte |
+| `core/freebsd` | Laufwerke und Einhängepunkte unter FreeBSD, aufbereitet wie die Ausgabe von `lsblk` |
 | `fs/` | Partitionen, NTFS, FAT, exFAT, ext2/3/4 |
 | `carve/` | Dateien ohne Verzeichnis finden |
 | `repair/` | Reparatur je Dateiart, Prüfung (`verify`) |

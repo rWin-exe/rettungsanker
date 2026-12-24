@@ -9,6 +9,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT-0"
 license-files = ["LICENSE"]
+keywords = ["data-recovery", "file-recovery", "undelete", "ntfs", "fat32", "exfat", "ext4", "file-repair"]
+classifiers = ["Development Status :: 5 - Production/Stable", "Environment :: X11 Applications :: GTK", "Environment :: Console", "Natural Language :: German",
+               "Operating System :: POSIX :: Linux", "Operating System :: POSIX :: BSD :: FreeBSD", "Programming Language :: Python :: 3", "Topic :: System :: Recovery Tools"]
 dynamic = ["version"]
 dependencies = ["numpy>=1.26", "Pillow>=10"]
 
@@ -30,9 +33,17 @@ where = ["src"]
 [tool.setuptools.package-data]
 "rettungsanker.native" = ["rettung.c"]
 
+[tool.setuptools.data-files]
+"share/applications" = ["daten/de.rettungsanker.Rettungsanker.desktop"]
+"share/icons/hicolor/scalable/apps" = ["daten/de.rettungsanker.Rettungsanker.svg"]
+
 [tool.setuptools.dynamic]
 version = {attr = "rettungsanker.__version__"}
 
 [tool.ruff]
 line-length = 210
 target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "BLE", "SIM115", "RUF100"]
+ignore = ["E501", "E731", "E741", "B905"]

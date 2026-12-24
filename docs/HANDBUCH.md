@@ -5,7 +5,7 @@
 - **Nichts reparieren, formatieren oder überprüfen lassen**, bevor die Dateien gerettet sind – auch nicht von Windows.
 - **Klackert oder schleift eine Festplatte**, sofort ausschalten. Da hilft nur ein Labor.
 - **Sind die Daten unersetzlich**, zuerst ein Labor fragen. Jede Betriebsstunde kann ein krankes Laufwerk weiter schädigen.
-- Du brauchst ein **zweites Laufwerk** mit genug Platz. Es sollte nicht im selben USB-Dock stecken: Hängt sich das kranke Laufwerk auf, setzt sich oft das ganze Dock zurück.
+- Du brauchst ein **zweites Laufwerk** mit etwa doppelt so viel freiem Platz, wie die Dateien groß sind, am besten mit exFAT, NTFS oder ext4 formatiert (FAT32 endet nach 4 GB). Es sollte nicht im selben USB-Dock stecken: Hängt sich das kranke Laufwerk auf, setzt sich oft das ganze Dock zurück.
 
 Am besten machst du einmal die Übung („Erst einmal üben“). Dabei kann nichts passieren.
 
@@ -19,7 +19,7 @@ Am besten machst du einmal die Übung („Erst einmal üben“). Dabei kann nich
    - *Ganzes Laufwerk sichern*, solange es noch gut lesbar ist. Danach brauchst du das alte Laufwerk nicht mehr.
    - *Verlorene Dateien suchen* bei gelöschten Dateien, nach dem Formatieren oder ohne lesbares Verzeichnis.
 5. **Auswählen und starten.** „Eigene Dateien vorschlagen“ kreuzt Desktop, Dokumente, Bilder usw. an.
-6. **Laufen lassen.** Der Rechner geht dabei nicht in den Ruhezustand. Anhalten geht jederzeit. Das alte Laufwerk ist bis zum nächsten Anstecken schreibgeschützt.
+6. **Laufen lassen.** Der Rechner geht dabei nicht in den Ruhezustand. Anhalten geht jederzeit. Das alte Laufwerk ist bis zum nächsten Anstecken schreibgeschützt. Fällt es aus, wartet das Programm bis zu 15 Minuten auf seine Rückkehr.
 
 Am Ende liegen im Rettungsordner:
 
@@ -30,12 +30,13 @@ Am Ende liegen im Rettungsordner:
 | `3_Beschädigt` | Rohfassungen mit Lücken (Nullen). Bitte aufheben, falls später mehr lesbar wird |
 | `BERICHT.html` | alle Dateien mit Zustand, durchsuchbar |
 
-**Kopiere die wichtigen Dateien danach auf ein zweites Laufwerk.**
+**Kopiere die wichtigen Dateien danach auf ein zweites Laufwerk.** Der ganze Rettungsordner darf umziehen; fortsetzen lässt er sich auch am neuen Ort.
 
 ## Mehr herausholen
 
+- **Gelöschte Dateien:** In der Dateiauswahl unter „Gelöschte Dateien …“, bei NTFS, FAT und exFAT mit Namen und Ordner, auch wenn der ganze Ordner gelöscht wurde. Der Bericht nennt, wenn ihr Platz schon neu vergeben und der Inhalt deshalb wahrscheinlich überschrieben ist.
 - **Kaputte Stellen weiter versuchen:** Bei SSDs, die lange ohne Strom lagen, kommen manche Stellen erst nach mehreren Versuchen zurück.
-- **Mit einer alten Sicherung vergleichen:** Findet Kopien derselben Dateien auch unter anderem Namen und füllt damit Lücken.
+- **Mit einer alten Sicherung vergleichen:** Findet Kopien derselben Dateien auch unter anderem Namen und füllt damit Lücken. Stellen, an denen die Kopie nur Nullen enthält, gelten nicht als Beleg: Sie könnten dort ebenfalls fehlen.
 - **Dateien einzeln reparieren:** auf der Startseite. Das Original bleibt unverändert, die reparierte Fassung liegt daneben.
 
 ## Was „repariert“ bedeutet
@@ -74,13 +75,14 @@ rettungsanker reparieren foto.jpg brief.docx --nach repariert
 rettungsanker pruefen *.png *.zip
 ```
 
-`Strg+C` hält an und sichert den Stand. `**` steht für beliebig viele Ordner.
+`Strg+C` hält an und sichert den Stand; `weiter` setzt auch eine Suche oder ein Abbild fort. `**` steht für beliebig viele Ordner. `rettungsanker BEFEHL --help` erklärt alle Angaben.
 
 ## Grenzen
 
 - **Elektronisch oder mechanisch tote Laufwerke** kann kein Programm lesen.
 - **Verschlüsselte Partitionen** (BitLocker, LUKS) werden erkannt, aber nicht entsperrt.
-- **Noch nicht unterstützt:** Btrfs, XFS, APFS, HFS+, RAID, Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. Progressive JPEGs werden nur einfach repariert.
+- **Noch nicht unterstützt:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, RAID, Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. Progressive JPEGs werden nur einfach repariert.
+- **Unter FreeBSD** gibt es keinen zusätzlichen Schreibschutz auf Geräteebene (bitte das Laufwerk während der Rettung nicht einhängen) und keine Warnung vor einem gemeinsamen USB-Dock.
 - **Die Suche ohne Verzeichnis** findet nur zusammenhängend gespeicherte Dateien, ohne Namen und Ordner.
 - **Gelöschte Dateien auf SSDs** sind meist schon nach Minuten endgültig weg (TRIM).
 
@@ -90,7 +92,10 @@ rettungsanker pruefen *.png *.zip
 |---|---|
 | Laufwerk fehlt in der Liste | Kabel, Anschluss oder USB-Adapter wechseln, eine Minute warten |
 | „Quelle und Ziel stecken im selben USB-Dock“ | Eines von beiden an einen anderen Anschluss stecken |
-| „Das Laufwerk antwortet nicht mehr“ | Abstecken, abkühlen lassen, wieder anstecken, „Rettung fortsetzen“ |
+| „Das Laufwerk antwortet nicht mehr“ | Abstecken, abkühlen lassen, wieder anstecken. Nach mehr als 15 Minuten „Rettung fortsetzen“ |
+| „Das Laufwerk ist noch eingehängt“ | Aushängen. Viele Systeme öffnen angesteckte Laufwerke von selbst und könnten dann darauf schreiben |
+| „… hat einen anderen Inhalt als das in dieser Sitzung“ | Es ist ein anderes Laufwerk. Viele USB-Adapter melden für jedes denselben Namen |
+| „Das Ziel ist voll“ | Platz schaffen und fortsetzen, oder den Rettungsordner auf ein größeres Laufwerk kopieren und dort fortsetzen |
 | „Zur Sicherheit angehalten: Auf dem Ziellaufwerk …“ | Das Ziel wird selbst krank. Rettungsordner auf ein anderes Laufwerk kopieren und dort fortsetzen |
 
 Was genau passiert ist, steht im Rettungsordner in `protokoll.log`.
