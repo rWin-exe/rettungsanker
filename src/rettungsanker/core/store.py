@@ -4,9 +4,12 @@ from __future__ import annotations
 import errno
 import os
 import sqlite3
+from array import array
+from bisect import bisect_right
 from pathlib import Path
 
 from ..errors import TargetError
+from .blockmap import CHUNK
 from .source import BLOCK
 
 RESERVE = 64 << 20                                        # so viel bleibt auf dem Ziel frei, sonst ließe sich auch der Stand nicht mehr sichern
@@ -20,19 +23,60 @@ def make_room(target: Path | int, need: int = 0) -> None:
         raise TargetError("Das Ziel ist voll. Der Stand ist gespeichert: Bitte Platz schaffen und die Rettung dann fortsetzen.")
 
 
+class Runs:
+    """Zusammenhängende Bereiche (erstes Stück, sein Platz, Anzahl), nach Stücken geordnet"""
+
+    __slots__ = ("count", "first", "slot")
+
+    def __init__(self) -> None:
+        self.first, self.slot, self.count = array("q"), array("q"), array("q")
+
+    def add(self, first: int, slot: int, count: int) -> None:
+        i = bisect_right(self.first, first)
+        if i and self.first[i - 1] + self.count[i - 1] == first and self.slot[i - 1] + self.count[i - 1] == slot:
+            self.count[i - 1] += count                     # schließt an den vorigen an
+        else:
+            self.first.insert(i, first)
+            self.slot.insert(i, slot)
+            self.count.insert(i, count)
+
+    def find(self, block: int) -> tuple[int, int]:
+        """-> (Platz, so viele Stücke liegen dort hintereinander)"""
+        i = bisect_right(self.first, block) - 1
+        o = block - self.first[i]
+        return self.slot[i] + o, self.count[i] - o
+
+
 class BlockStore:
-    """Datendatei plus Verzeichnis (Stück -> Platz). Vorhandene Dateien werden nie überschrieben, nur fortgesetzt."""
+    """Datendatei plus Verzeichnis (Stücke -> Plätze). Vorhandene Dateien werden nie überschrieben, nur fortgesetzt.
+
+    Das Verzeichnis kennt nur zusammenhängende Bereiche. Mit einem Eintrag je Stück wäre es bei einem ganzen Laufwerk
+    größer als der Arbeitsspeicher.
+    """
 
     def __init__(self, path: Path, db: sqlite3.Connection):
         self.path, self.db = path, db
-        db.execute("CREATE TABLE IF NOT EXISTS plaetze (stueck INTEGER PRIMARY KEY, platz INTEGER)")
-        self._slots: dict[int, int] = dict(db.execute("SELECT stueck, platz FROM plaetze"))
-        self._new: list[tuple[int, int]] = []
-        self._next = max(self._slots.values(), default=-1) + 1
+        db.execute("CREATE TABLE IF NOT EXISTS plaetze (stueck INTEGER PRIMARY KEY, platz INTEGER, anzahl INTEGER DEFAULT 1)")
+        if "anzahl" not in (column[1] for column in db.execute("PRAGMA table_info(plaetze)")):   # Version 1.0.0: ein Eintrag je Stück
+            db.execute("ALTER TABLE plaetze ADD COLUMN anzahl INTEGER DEFAULT 1")
+        self._runs: dict[int, Runs] = {}                   # nach Kartenabschnitt, damit das Einfügen schnell bleibt
+        self._new = Runs()
+        self._next = 0
+        for first, slot, count in db.execute("SELECT stueck, platz, anzahl FROM plaetze ORDER BY stueck"):
+            self._add(first, slot, count)
+            self._next = max(self._next, slot + count)
         try:
             self._fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
         except OSError as e:
             raise TargetError(f"Blockspeicher lässt sich nicht anlegen: {e.strerror}") from e
+
+    def _add(self, first: int, slot: int, count: int) -> None:
+        while count:
+            n = min(count, CHUNK - first % CHUNK)
+            if (runs := self._runs.get(first // CHUNK)) is None:
+                runs = self._runs[first // CHUNK] = Runs()
+            runs.add(first, slot, n)
+            first, slot, count = first + n, slot + n, count - n
 
     def write(self, first: int, data: bytes) -> None:
         count = -(-len(data) // BLOCK)
@@ -49,19 +93,25 @@ class BlockStore:
             if e.errno == errno.EFBIG:
                 raise TargetError("Das Ziel ist mit FAT32 formatiert und fasst höchstens 4 GB je Datei. Bitte den Rettungsordner auf ein Laufwerk mit exFAT, NTFS oder ext4 kopieren und dort fortsetzen.") from e
             raise TargetError(f"Schreiben auf das Ziel ist fehlgeschlagen: {e.strerror}") from e
-        for i in range(count):
-            self._slots[first + i] = self._next + i
-            self._new.append((first + i, self._next + i))
+        self._add(first, self._next, count)
+        self._new.add(first, self._next, count)
         self._next += count
 
-    def read(self, block: int) -> bytes:
-        try:
-            data = os.pread(self._fd, BLOCK, self._slots[block] * BLOCK)
-        except OSError as e:
-            raise TargetError(f"{self.path.name} lässt sich nicht lesen: {e.strerror}. Ist das Ziellaufwerk selbst defekt?") from e
-        if len(data) < BLOCK:
-            raise TargetError(f"{self.path.name} ist unvollständig. Wurde der Rettungsordner nur teilweise kopiert?")
-        return data
+    def read(self, first: int, count: int = 1) -> bytes:
+        """Inhalt gespeicherter Stücke"""
+        parts = []
+        while count:
+            slot, length = self._runs[first // CHUNK].find(first)
+            n = min(count, length)
+            try:
+                data = os.pread(self._fd, n * BLOCK, slot * BLOCK)
+            except OSError as e:
+                raise TargetError(f"{self.path.name} lässt sich nicht lesen: {e.strerror}. Ist das Ziellaufwerk selbst defekt?") from e
+            if len(data) < n * BLOCK:
+                raise TargetError(f"{self.path.name} ist unvollständig. Wurde der Rettungsordner nur teilweise kopiert?")
+            parts.append(data)
+            first, count = first + n, count - n
+        return b"".join(parts)
 
     def checkpoint(self) -> None:
         """Erst die Daten sichern, dann das Verzeichnis: Nach einem Absturz verweist nichts ins Leere."""
@@ -69,8 +119,8 @@ class BlockStore:
             os.fdatasync(self._fd)
         except OSError as e:
             raise TargetError(f"Sichern auf dem Ziel ist fehlgeschlagen: {e.strerror}") from e
-        self.db.executemany("INSERT OR REPLACE INTO plaetze VALUES (?, ?)", self._new)
-        self._new.clear()
+        self.db.executemany("INSERT OR REPLACE INTO plaetze (stueck, platz, anzahl) VALUES (?, ?, ?)", zip(self._new.first, self._new.slot, self._new.count))
+        self._new = Runs()
 
     def close(self) -> None:
         os.close(self._fd)

@@ -87,7 +87,11 @@ class Nachbereitung(unittest.TestCase):
         states = {x.path: x.state for x in report.lines(s)}
         self.assertEqual(states, {"heil.txt": "vollständig", "a/kopie1.bin": "ergänzt", "b/kopie2.bin": "ergänzt", "bild.png": "ergänzt", "bild kopie.png": "ergänzt", "foto.jpg": "repariert", "nur.exe": "beschädigt"})
         page = report.write(s).read_text()
-        self.assertIn("foto.jpg", page)
+        data = json.loads(page.split('<script type="application/json" id="d">')[1].split("</script>")[0])
+        self.assertEqual({r[0]: data["zustaende"][r[2]] for r in data["dateien"]}, states)
+        for path, _, _, _, link in data["dateien"]:
+            self.assertTrue((s.folder / (f"{data['ordner']}/{path}" if link == 1 else link)).is_file(), path)
+        self.assertLess(page.count("<tr>"), 10, "nur die Übersicht steht als Tabelle in der Datei, alles andere sind Daten")
         self.assertIn("RETTUNGSBERICHT", (s.folder / "BERICHT.txt").read_text())
 
     def test_eigene_aenderungen_bleiben_erhalten(self):

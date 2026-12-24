@@ -74,6 +74,41 @@ class Kern(unittest.TestCase):
         self.check(r, self.bad)
         self.assertFalse(any(r.map.view(0, 601)[b] == 0 for b in range(601)))
 
+    def test_blockspeicher_merkt_sich_bereiche(self):
+        """Ein Eintrag je Stück wäre bei einem ganzen Laufwerk größer als der Arbeitsspeicher."""
+        r = self.reader(ImageSource(self.image))
+        r.fetch(0, len(self.data))
+        r.close()
+        db = sqlite3.connect(self.path / "s.sqlite")
+        rows = db.execute("SELECT stueck, platz, anzahl FROM plaetze").fetchall()
+        self.assertLessEqual(len(rows), 3)
+        self.assertEqual(sum(n for _, _, n in rows), 601)
+        with db:                                           # so legte Version 1.0.0 es ab: ein Eintrag je Stück, ohne Anzahl
+            db.execute("DROP TABLE plaetze")
+            db.execute("CREATE TABLE plaetze (stueck INTEGER PRIMARY KEY, platz INTEGER)")
+            db.executemany("INSERT INTO plaetze VALUES (?, ?)", [(a + i, s + i) for a, s, n in rows for i in range(n)])
+        db.close()
+        r = self.reader(None)
+        self.check(r, set())
+        self.assertEqual(sum(len(x.first) for x in r.store._runs.values()), 1)
+
+    def test_blockspeicher_in_beliebiger_reihenfolge(self):
+        r, rng = self.reader(ImageSource(self.image)), random.Random(3)
+        starts = list(range(0, 601, 7))
+        rng.shuffle(starts)
+        for k, b in enumerate(starts):
+            r.fetch(b * BLOCK, 7 * BLOCK)
+            if k % 20 == 0:
+                r.checkpoint()
+        self.check(r, set())
+        r.close()
+        r = self.reader(None)
+        self.check(r, set())
+        for _ in range(200):
+            a = rng.randrange(len(self.data))
+            n = rng.randrange(1, 90000)
+            self.assertEqual(r.get(a, n), (self.data[a:a + n], []))
+
     def test_verwaltungsdaten_melden_luecken(self):
         r = self.reader(FaultySource(ImageSource(self.image), {3}))
         self.assertEqual(r.meta(BLOCK, 100), self.data[BLOCK:BLOCK + 100])

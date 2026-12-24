@@ -38,6 +38,8 @@ Eine Durchsicht des ganzen Programms: Alle gefundenen Fehler sind nachgestellt, 
 
 ### Bedienung und Tempo
 
+- Ein ganzes Laufwerk zu sichern braucht kaum noch Arbeitsspeicher. Bisher waren es bei 1 TB mehr als 25 GB, auf den meisten Rechnern hätte das Programm also abgebrochen.
+- Der Bericht öffnet sich auch bei Hunderttausenden Dateien sofort. Bisher konnte ihn der Browser dann nicht mehr anzeigen.
 - Viele kleine Dateien sind mehr als doppelt so schnell gerettet, weil das Programm sie gemeinsam auf das Ziel sichert.
 - Abbild und Export zeigen Fortschritt, Tempo und Restzeit. Die Restzeit richtet sich nach dem gemessenen Tempo.
 - Verschwindet das Laufwerk, sagt das Programm, dass es auf die Rückkehr wartet.

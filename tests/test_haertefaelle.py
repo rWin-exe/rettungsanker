@@ -691,6 +691,16 @@ class Nachbereitung(Haertefall):
         Finisher(s, r).run()
         self.assertEqual(state(), good)
 
+    def test_bericht_mit_seltsamen_namen(self):
+        """Namen von einem kranken Laufwerk dürfen die Berichtsseite nicht verändern."""
+        with Session(self.tmp / "s", create=True) as s:
+            for name in ('</script><script>alert(1)</script>', '"Zitat" & <b>.txt', "Tab\tund\nZeile"):
+                s.db.execute("INSERT INTO dateien (pfad, groesse, zustand) VALUES (?, 1, 'vollständig')", (name,))
+            page = report.write(s).read_text()
+        self.assertEqual(page.count("</script>"), 2)
+        data = json.loads(page.split('id="d">')[1].split("</script>")[0])
+        self.assertIn('</script><script>alert(1)</script>', [r[0] for r in data["dateien"]])
+
     def test_widerlegte_fassung_verschwindet(self):
         """Eine Kopie passte überall, wo gelesen wurde. Später Gelesenes zeigt, dass sie doch von einer anderen Datei stammt."""
         data = random.Random(4).randbytes(40000)

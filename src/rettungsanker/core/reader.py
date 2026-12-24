@@ -8,7 +8,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from collections.abc import Callable
-from itertools import islice
+from itertools import groupby, islice
 from pathlib import Path
 
 from ..errors import MediumError, SourceGone, Unreadable
@@ -131,16 +131,17 @@ class Reader:
         if not length:
             return b"", []
         first, last = offset // BLOCK, (offset + length - 1) // BLOCK
-        state, parts, gaps = self.map.view(first, last - first + 1), [], []
-        for i, s in enumerate(state.tolist()):
-            if s == OK:
-                parts.append(self.store.read(first + i))
+        state, parts, gaps, at = self.map.view(first, last - first + 1), [], [], first
+        for ok, group in groupby((state == OK).tolist()):
+            n = len(list(group))
+            if ok:
+                parts.append(self.store.read(at, n))
             else:
-                parts.append(bytes(BLOCK))
-                a = (first + i) * BLOCK - offset
-                gaps.append((max(a, 0), min(a + BLOCK, length)))
+                parts.append(bytes(n * BLOCK))
+                gaps.append((max(at * BLOCK - offset, 0), min((at + n) * BLOCK - offset, length)))
+            at += n
         skip = offset - first * BLOCK
-        return b"".join(parts)[skip:skip + length], normalize(gaps)
+        return b"".join(parts)[skip:skip + length], gaps
 
     def gaps(self, offset: int, length: int) -> list[Gap]:
         """Nicht lesbare Teile eines Bereichs, relativ zu offset; was hinter dem Ende der Quelle liegt, gehört dazu."""
