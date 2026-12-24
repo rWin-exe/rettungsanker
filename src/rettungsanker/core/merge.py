@@ -7,7 +7,6 @@ Programmbibliotheken unterscheidet sich gerade der Teil in der Lücke.
 """
 from __future__ import annotations
 
-import os
 import zlib
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -17,6 +16,7 @@ from pathlib import Path
 from .. import native
 from . import gaps as gp
 from .gaps import Gap
+from .store import sync
 
 STEP, SECTOR = 4096, 512
 
@@ -81,7 +81,7 @@ def fill_exact(damaged: list[Item], others: Iterable[Item], tick: Callable[[], N
                         out.write(data[x:y])
                         filled.append((a + x, a + y))
                 out.flush()
-                os.fdatasync(out.fileno())
+                sync(out.fileno())
             if filled:
                 d.gaps = gp.subtract(d.gaps, filled)
                 done.setdefault(d.path, []).append((o.path, gp.total(filled)))

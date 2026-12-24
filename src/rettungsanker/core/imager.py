@@ -1,7 +1,6 @@
 """Ganzes Laufwerk oder nur die belegten Bereiche sichern (Strategie wie ddrescue, plus anpassungsfähige Lesegröße)."""
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,7 +10,7 @@ from ..errors import SafetyError, TargetError
 from .blockmap import CHUNK_FAILED, FIRST_BAD, OK, UNTRIED
 from .reader import Reader
 from .source import BLOCK
-from .store import make_room
+from .store import make_room, sync
 
 Areas = list[tuple[int, int]]
 SKIP_START, SKIP_MAX = 16, 4096                            # 64 KB bis 16 MB
@@ -135,7 +134,7 @@ def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda
                     done += n
                     on_step(done * BLOCK, reader.map.ok * BLOCK)
             f.flush()
-            os.fsync(f.fileno())
+            sync(f.fileno())
         target.with_suffix(".mapfile").write_text(reader.map.to_ddrescue(BLOCK, reader.size), encoding="ascii", errors="replace")
     except BaseException as e:
         if not isinstance(e, FileExistsError):

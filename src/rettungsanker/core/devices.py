@@ -12,10 +12,12 @@ from pathlib import Path
 
 from ..errors import RettungError, SafetyError
 from . import freebsd
+from .store import free_space
 
 FREEBSD = sys.platform.startswith("freebsd")
 COLUMNS = "NAME,PATH,TYPE,SIZE,MODEL,VENDOR,SERIAL,TRAN,ROTA,RO,FSTYPE,LABEL,PARTLABEL,MOUNTPOINTS,FSAVAIL"
 SMALL_FILES = {"vfat", "msdos", "msdosfs"}               # Dateisysteme mit höchstens 4 GB je Datei
+WINDOWS = {*SMALL_FILES, "exfat", "ntfs", "ntfs3", "fuseblk", "fusefs.ntfs", "fusefs.exfat", "cifs", "smb3", "smbfs"}   # werden meist unter Windows gelesen
 MEMORY = {"tmpfs", "ramfs", "overlay"}
 
 
@@ -134,12 +136,12 @@ def disks_below(path: Path) -> set[str]:
     while not at.exists():
         at = at.parent
     if FREEBSD:
-        source, kind, _ = _mount(at)
+        source, kind, _ = mount_of(at)
         return freebsd.disks_below(source, kind)
     number = os.stat(at).st_dev
     start = [f"/sys/dev/block/{os.major(number)}:{os.minor(number)}"]
     if not os.path.exists(start[0]):                       # Btrfs und andere vergeben eigene Nummern
-        source = _mount(at)[0]
+        source = mount_of(at)[0]
         if not source.startswith("/dev/"):
             return set()
         name = os.path.basename(os.path.realpath(source))
@@ -168,7 +170,7 @@ def _mountinfo(text: str) -> list[freebsd.Mount]:
     return out
 
 
-def _mount(path: Path) -> tuple[str, str, str]:
+def mount_of(path: Path) -> tuple[str, str, str]:
     """(Gerät, Dateisystem, Optionen) des Einhängepunkts, zu dem path gehört"""
     table = freebsd.mounts() if FREEBSD else _mountinfo(Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape"))
     best, real = ("", "", "", ""), os.path.realpath(path)
@@ -195,11 +197,10 @@ def check_target(folder: Path, source: Drive | None, need: int = 0, *, allow_sam
     disks = disks_below(at)
     if source and source.node in disks:
         raise SafetyError("Das Ziel liegt auf dem defekten Laufwerk selbst. Dort würde das Speichern Daten überschreiben. Bitte ein anderes Laufwerk wählen.")
-    _, kind, options = _mount(at)
+    _, kind, options = mount_of(at)
     if "ro" in options.split(",") or not os.access(at, os.W_OK):
         raise SafetyError(f"In {at} darf nicht geschrieben werden.")
-    info = os.statvfs(at)
-    out = TargetCheck(info.f_bavail * info.f_frsize)
+    out = TargetCheck(free_space(at))
     if need > out.free:
         raise SafetyError(f"Auf dem Ziel sind nur {size(out.free)} frei, gebraucht werden etwa {size(need)}.")
     if source and source.bridge:

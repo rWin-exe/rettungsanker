@@ -34,6 +34,7 @@ Eine Durchsicht des ganzen Programms: Alle gefundenen Fehler sind nachgestellt, 
 - Anhalten wirkt während der Reparatur sofort und lässt keine leeren Dateien zurück.
 - Zu lange Pfade, zu große Dateien für FAT32 und verfälschte NTFS-Komprimierung betreffen nur noch die einzelne Datei.
 - Unlesbare Dateien oder alte Umlaute in einer Sicherung brechen die Nachbereitung nicht mehr ab.
+- Als Ziel eignen sich auch Netzwerkfreigaben, die keine Sperren, Zeitstempel oder Größenangaben kennen.
 - `weiter` setzt auch eine angehaltene Suche oder ein angehaltenes Abbild fort. Bis dahin gefundene Dateien bleiben erhalten.
 
 ### Bedienung und Tempo

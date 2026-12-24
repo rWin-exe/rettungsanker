@@ -1,5 +1,6 @@
 """Härtefälle: Was früher zu falschen Ergebnissen, verlorenen Dateien oder einem Abbruch der ganzen Rettung führte."""
 import contextlib
+import errno
 import io
 import json
 import lzma
@@ -22,7 +23,7 @@ from fixtures.gpt import several
 from test_nachbereitung import Speicher, image
 
 from rettungsanker import cli
-from rettungsanker.core import devices, finish, merge, practice, report, store
+from rettungsanker.core import devices, finish, health, merge, practice, report, store
 from rettungsanker.core.finish import Finisher, _Workshop
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery, match
@@ -432,6 +433,10 @@ class Vollstaendigkeit(Haertefall):
                     self.assertGreaterEqual(missing, sum(a != b for a, b in zip(data, want[path])))
         self.assertGreater(partial, 0)
 
+    def test_leseprobe_zaehlt_nur_vorhandenes(self):
+        r = self.reader(bytes(10 * BLOCK), set(range(10)))           # ganz unlesbar, die Partition reichte aber viel weiter
+        self.assertEqual(health.probe(r, 5, areas=[(0, 1000 * BLOCK)]).share, 1.0)
+
     def test_verfaelschte_komprimierung_ist_eine_luecke(self):
         body = fixture("ntfs")
         fs = open_fs(self.reader(body), 0, len(body))
@@ -519,6 +524,25 @@ class Ziel(Haertefall):
         with mock.patch.object(os, "statvfs", return_value=full), self.assertRaisesRegex(TargetError, "Das Ziel ist voll"):
             store.make_room(self.tmp)
 
+    def test_netzwerkfreigaben_duerfen_weniger_koennen(self):
+        """Ohne Sperren, Zeitstempel, Sichern oder Größenangabe lässt sich trotzdem retten."""
+        practice.build(self.tmp / "x.img")
+        refuse = lambda code: mock.Mock(side_effect=OSError(code, "geht hier nicht"))
+        limits = (mock.patch("fcntl.flock", refuse(errno.ENOLCK)), mock.patch.object(os, "utime", refuse(errno.EPERM)), mock.patch.object(os, "fdatasync", refuse(errno.EINVAL)),
+                  mock.patch.object(os, "statvfs", return_value=mock.Mock(f_blocks=0, f_bavail=0, f_frsize=4096)))
+        with contextlib.ExitStack() as stack, Recovery.start(str(self.tmp / "x.img"), self.tmp) as r:
+            for x in limits:
+                stack.enter_context(x)
+            r.rescue_files([("", r.open_volume(r.volumes()[0]).root())], Policy(retries=0))
+            self.assertEqual({z for z, in r.session.db.execute("SELECT zustand FROM dateien")}, {"vollständig"})
+            Session(self.tmp / "ohne Sperren", create=True).close()
+
+    def test_namen_fuer_windows(self):
+        """Linux legt auf NTFS auch Namen an, die Windows nicht öffnen kann."""
+        for kind, name in (("ext4", "Was: 1?.txt"), ("ntfs3", "Was_ 1_.txt"), ("cifs", "Was_ 1_.txt")):
+            with mock.patch.object(devices, "mount_of", lambda p, k=kind: ("/dev/sdx1", k, "rw")), Session(self.tmp / kind, create=True) as s:
+                self.assertEqual(s.place(DAMAGED, "Was: 1?.txt").name, name)
+
     def test_rettungsordner_darf_umziehen(self):
         with Recovery.practice(self.tmp, slow=False) as r:
             fs = r.open_volume(r.volumes()[0])
@@ -595,7 +619,7 @@ class Laufwerke(Haertefall):
 
     def test_fat32_ziel_wird_genannt(self):
         plenty = mock.Mock(f_bavail=1 << 30, f_frsize=4096)
-        with mock.patch.object(devices, "_mount", lambda p: ("/dev/sdx1", "vfat", "rw")), mock.patch.object(os, "statvfs", return_value=plenty):
+        with mock.patch.object(devices, "mount_of", lambda p: ("/dev/sdx1", "vfat", "rw")), mock.patch.object(os, "statvfs", return_value=plenty):
             self.assertIn("FAT32", " ".join(devices.check_target(self.tmp, None).warnings))
             with self.assertRaisesRegex(SafetyError, "FAT32"):
                 devices.check_target(self.tmp, None, 5 << 30)

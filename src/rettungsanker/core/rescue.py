@@ -5,7 +5,6 @@ import base64
 import contextlib
 import errno
 import json
-import os
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
@@ -19,7 +18,7 @@ from . import gaps as gp
 from .reader import Reader
 from .session import COMPLETE, DAMAGED, Session, numbered
 from .source import BLOCK
-from .store import make_room
+from .store import free_space, make_room, set_time, sync
 
 SKIP = {"desktop.ini", "thumbs.db", "pagefile.sys", "hiberfil.sys", "swapfile.sys"}
 OPEN, DONE, PARTIAL, LOST, FAILED = "offen", "vollständig", "lücken", "nicht gefunden", "nicht rettbar"
@@ -207,8 +206,7 @@ class FileRescue:
         from .report import size
         total = self.db.execute("SELECT coalesce(sum(groesse), 0) FROM dateien WHERE zustand = ?", (OPEN,)).fetchone()[0]
         need = total + min(total, self.reader.size - self.reader.map.ok * BLOCK)
-        info = os.statvfs(self.session.folder)
-        if need > (free := info.f_bavail * info.f_frsize):
+        if need > (free := free_space(self.session.folder)):
             self.session.log(f"Der Platz auf dem Ziel reicht wahrscheinlich nicht: Gebraucht werden etwa {size(need)}, frei sind {size(free)}. Gerettet wird von der kleinsten zur größten Datei, bis das Ziel voll ist.", "warnung")
 
     def focus(self, paths: Iterable[str], minutes: float) -> int:
@@ -306,8 +304,7 @@ class FileRescue:
         missing = gp.normalize(missing)
         if area != (wanted := DAMAGED if missing else COMPLETE):
             out = self.session.move(out, wanted, path)
-        if mtime:
-            os.utime(out, (mtime, mtime))
+        set_time(out, mtime)
         self.db.execute("UPDATE dateien SET zustand = ?, fehlt = ?, ausgabe = ?, hinweis = ? WHERE id = ?",
                         (PARTIAL if missing else DONE, gp.total(missing), str(out), layout.note, ident))
         if not missing and state == PARTIAL:
@@ -324,7 +321,7 @@ class FileRescue:
         try:
             for f, _ in files:
                 with f:
-                    os.fdatasync(f.fileno())
+                    sync(f.fileno())
         except OSError as e:
             self.db.rollback()                             # nichts davon darf als vollständig gelten; beim Fortsetzen entsteht es neu
             for f, path in files:

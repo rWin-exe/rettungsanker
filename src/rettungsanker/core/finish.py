@@ -28,6 +28,7 @@ from .reader import Reader
 from .rescue import DONE, PARTIAL, load_layout
 from .session import REPAIRED, WORK, Session
 from .source import readable
+from .store import set_time, sync
 
 LIMIT = 1 << 30                                           # größere Dateien werden nur ergänzt, nicht repariert
 SEARCHABLE = 64 << 20
@@ -66,7 +67,7 @@ def _work(path: str, source: str, gaps: list[gp.Gap], target: str, memory: int, 
         with open(target, "wb") as f:
             f.write(r.data)
             f.flush()
-            os.fdatasync(f.fileno())
+            sync(f.fileno())
         return r.method, [*r.notes, *([v.text] if v.good is not None else [])], r.estimated, v.good, v.strong and bool(v.good), r.ext
     except NotRepairable as e:
         return str(e)
@@ -297,8 +298,7 @@ class Finisher:
             o.copies = self.merged[ident].foreign
         self._discard(ident)
         target = self.session.move(file, REPAIRED, path + ext)
-        if mtime:
-            os.utime(target, (mtime, mtime))
+        set_time(target, mtime)
         self.db.execute("UPDATE dateien SET repariert = ?, bewertung = ? WHERE id = ?", (str(target), o.text(target), ident))
         self.session.log(f"{o.method}: {path} – {'; '.join(o.notes)}")
 

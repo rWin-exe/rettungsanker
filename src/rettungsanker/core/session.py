@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..errors import RettungError, SafetyError, TargetError
+from . import devices
 
 DB_NAME = "sitzung.sqlite"
 COMPLETE, REPAIRED, DAMAGED = "1_Vollständig", "2_Repariert", "3_Beschädigt"
@@ -81,8 +82,9 @@ class Session:
         try:
             fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
-            self._lock.close()
-            raise SafetyError("Diese Sitzung ist bereits in einem anderen Fenster geöffnet.") from e
+            if e.errno in (errno.EWOULDBLOCK, errno.EACCES):   # alles andere heißt nur, dass eine Netzwerkfreigabe keine Sperren kennt
+                self._lock.close()
+                raise SafetyError("Diese Sitzung ist bereits in einem anderen Fenster geöffnet.") from e
         try:
             self.db = sqlite3.connect(folder / DB_NAME, check_same_thread=False, timeout=30)
             self.db.executescript(SCHEMA)
@@ -126,7 +128,9 @@ class Session:
 
     # -- Ausgabe
     def _target_is_strict(self) -> bool:
-        """Verweigert das Ziel Sonderzeichen in Namen (exFAT, NTFS)?"""
+        """Verträgt das Ziel keine Sonderzeichen in Namen? Linux erlaubt sie auch auf NTFS, unter Windows ließen sich solche Dateien aber nicht öffnen."""
+        if devices.mount_of(self.folder)[1] in devices.WINDOWS:
+            return True
         probe = self.folder / ".namensprobe:?"
         try:
             probe.touch()

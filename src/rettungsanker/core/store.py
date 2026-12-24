@@ -1,6 +1,7 @@
 """Blockspeicher: legt gelesene Stücke dicht hintereinander ab (funktioniert auf jedem Dateisystem, auch exFAT)."""
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import sqlite3
@@ -16,10 +17,31 @@ RESERVE = 64 << 20                                        # so viel bleibt auf d
 CHECK = 4096                                              # nach so vielen Stücken (16 MB) wird der freie Platz geprüft
 
 
+# Netzwerkfreigaben können manches nicht, was hier nur zur Sicherheit oder der Ordnung halber geschieht. Daran soll keine Rettung scheitern.
+def sync(fd: int) -> None:
+    """Geschriebenes sicher auf das Ziel bringen"""
+    try:
+        os.fdatasync(fd)
+    except OSError as e:
+        if e.errno not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
+            raise
+
+
+def set_time(path: Path, mtime: float | None) -> None:
+    if mtime:
+        with contextlib.suppress(OSError, OverflowError):
+            os.utime(path, (mtime, mtime))
+
+
+def free_space(target: Path | int) -> int:
+    """Freie Bytes; reichlich, wenn das Ziel keine Größe nennt"""
+    info = os.statvfs(target)
+    return info.f_bavail * info.f_frsize if info.f_blocks else 1 << 60
+
+
 def make_room(target: Path | int, need: int = 0) -> None:
     """Rechtzeitig anhalten, bevor das Ziel randvoll ist. target: Ordner oder geöffnete Datei"""
-    info = os.statvfs(target)
-    if info.f_bavail * info.f_frsize < need + RESERVE:
+    if free_space(target) < need + RESERVE:
         raise TargetError("Das Ziel ist voll. Der Stand ist gespeichert: Bitte Platz schaffen und die Rettung dann fortsetzen.")
 
 
@@ -116,7 +138,7 @@ class BlockStore:
     def checkpoint(self) -> None:
         """Erst die Daten sichern, dann das Verzeichnis: Nach einem Absturz verweist nichts ins Leere."""
         try:
-            os.fdatasync(self._fd)
+            sync(self._fd)
         except OSError as e:
             raise TargetError(f"Sichern auf dem Ziel ist fehlgeschlagen: {e.strerror}") from e
         self.db.executemany("INSERT OR REPLACE INTO plaetze (stueck, platz, anzahl) VALUES (?, ?, ?)", zip(self._new.first, self._new.slot, self._new.count))
