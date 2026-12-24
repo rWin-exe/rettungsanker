@@ -512,8 +512,11 @@ class Ablauf(Haertefall):
                     self.assertIn("unlesbar: 0 Bytes", text)
 
     def test_unbekannte_dateiart_bei_der_suche(self):
-        code, text = call("suchen", self.tmp / "egal.img", "--ziel", self.tmp, "--typ", "jgp")
+        practice.build(self.tmp / "x.img")
+        code, text = call("suchen", self.tmp / "x.img", "--ziel", self.tmp, "--typ", "jgp")
         self.assertEqual(code, 1)
+        self.assertIn("jpg", text)
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["x.img"], "ein Tippfehler legt keinen Rettungsordner an")
 
     def test_halbes_abbild_bleibt_nicht_liegen(self):
         practice.build(self.tmp / "x.img")

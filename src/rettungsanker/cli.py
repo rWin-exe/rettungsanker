@@ -6,6 +6,7 @@ import os
 import signal
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 from . import APP_NAME, __version__
@@ -27,15 +28,17 @@ class Screen:
     """Ausgabe mit einer laufend erneuerten Statuszeile"""
 
     def __init__(self) -> None:
-        self.live, self._width = sys.stderr.isatty(), 0
+        self.live, self._width, self._last = sys.stderr.isatty(), 0, 0.0
 
     def line(self, text: str = "") -> None:
         self.status("")
         print(text, flush=True)
 
     def status(self, text: str) -> None:
-        if not self.live:
+        now = time.monotonic()
+        if not self.live or (text and now - self._last < 0.1):   # häufiger liest es niemand
             return
+        self._last = now
         text = text[:max(20, os.get_terminal_size(2).columns - 1)] if text else ""
         sys.stderr.write("\r" + text.ljust(self._width) + ("\r" if not text else ""))
         sys.stderr.flush()
@@ -47,7 +50,7 @@ class Screen:
 
 
 def duration(seconds: float | None) -> str:
-    if seconds is None:
+    if not seconds:
         return ""
     if seconds < 90:
         return f"noch etwa {max(1, round(seconds))} s"
@@ -161,14 +164,15 @@ def _progress(screen: Screen):
 
     def show(p) -> None:
         done = f"{p.complete + p.partial + p.lost}/{p.files}" if p.round <= 1 else f"Runde {p.round}, +{p.recovered // 4096} Stücke"
-        screen.status(f"{p.phase}: {done} Dateien, {p.partial} mit Lücken, {size(p.bytes_done)} von {size(p.bytes_total)}, {duration(p.remaining)}  {p.current}")
+        left = duration(p.remaining)
+        screen.status(f"{p.phase}: {done} Dateien, {p.partial} mit Lücken, {size(p.bytes_done)} von {size(p.bytes_total)}{', ' + left if left else ''}  {p.current}")
     return show
 
 
 def _image(r, screen: Screen, *, used_only: bool, retries: int) -> None:
     from .core.report import size
     r.rescue_image(used_only=used_only, retries=retries, on_progress=lambda p: screen.status(
-        f"{p.phase}: {100 * p.done / max(1, p.total):.1f} % von {size(p.total)}, {size(p.speed)}/s, {size(p.bad)} unlesbar, {duration(p.remaining)}"))
+        ", ".join(x for x in (f"{p.phase}: {100 * p.done / max(1, p.total):.1f} % von ".replace(".", ",") + size(p.total), f"{size(p.speed)}/s" if p.speed else "", f"{size(p.bad)} unlesbar", duration(p.remaining)) if x)))
     screen.line(f"Gelesen: {size(r.reader.map.ok * 4096)}, unlesbar: {size(r.reader.map.bad * 4096)}")
 
 
@@ -194,6 +198,7 @@ def _finish(r, screen: Screen, extra: list[Path] = [], *, repair: bool = True) -
 def _drive_commands(a: argparse.Namespace, screen: Screen) -> int:
     from .core.recovery import Recovery, match
     from .core.rescue import FileRescue, Policy
+    kinds = _kinds(a.typ) if a.befehl == "suchen" else None   # Tippfehler melden, bevor ein Rettungsordner entsteht
     offline = a.befehl == "nachbereiten"
     r = Recovery.resume(Path(a.quelle), offline=True, on_log=screen.log) if offline else _open(a, screen)
     signal.signal(signal.SIGINT, lambda *_: r.stop())
@@ -256,7 +261,7 @@ def _drive_commands(a: argparse.Namespace, screen: Screen) -> int:
                     missing = r.export(a.datei, lambda i, n: screen.status(f"Abbild schreiben: {size(i)} von {size(n)}"))
                     screen.line(f"Abbild: {a.datei} ({size(missing)} fehlen, siehe Mapfile)")
             elif a.befehl == "suchen":
-                _search(r, screen, kinds=_kinds(a.typ), everywhere=a.ueberall)
+                _search(r, screen, kinds=kinds, everywhere=a.ueberall)
             elif a.befehl == "geloescht":
                 import fnmatch
                 fs = _volume(r, a, screen)
