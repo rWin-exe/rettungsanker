@@ -1,5 +1,7 @@
-"""Oberfläche unsichtbar durchspielen: Übung vom Start bis zum Ergebnis, Anhalten, Fortsetzen, Dateien reparieren."""
+"""Oberfläche unsichtbar durchspielen: Übung vom Start bis zum Ergebnis, Anhalten, Fortsetzen, Dateien reparieren, Sprache wechseln."""
+import locale
 import lzma
+import os
 import tempfile
 import time
 import unittest
@@ -7,8 +9,11 @@ from pathlib import Path
 from unittest import mock
 
 import hilfe
+import numpy as np
 from fixtures.gpt import several
 from test_reparatur import desktop, encode
+
+from rettungsanker import language
 
 try:
     import gi
@@ -111,6 +116,23 @@ class Oberflaeche(unittest.TestCase):
         tree.toggle(tree.root.children[2].children[5])
         self.assertEqual((folder[0], folder[1], tree.selected()[0][0]), (False, True, "Ordner 02/datei 0005.txt"))
 
+    def test_laufwerkskarte_wird_gezeichnet(self):
+        """Dafür braucht PyGObject die Anbindung an Cairo, oft ein eigenes Paket. Fehlt sie, meldet GTK das nur im Terminal, und die Karte bleibt leer."""
+        from rettungsanker.gui.widgets import BlockMapView
+        window, view = Gtk.OffscreenWindow(), BlockMapView()
+        window.add(view)
+        window.set_default_size(300, 110)
+        window.show_all()
+        self.addCleanup(window.destroy)
+
+        def drawn(*colours):
+            p = window.get_pixbuf()
+            data, n, stride = p.get_pixels(), p.get_n_channels(), p.get_rowstride()
+            found = {tuple(data[y * stride + x * n:y * stride + x * n + 3]) for y in range(p.get_height()) for x in range(p.get_width())}
+            return all(any(max(abs(a - b) for a, b in zip(c, x)) < 4 for x in found) for c in colours)
+        view.show_map(np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]], np.float32))
+        self.until(lambda: drawn((46, 140, 87), (230, 115, 13)), 5)          # grün gelesen, orange unlesbar
+
     def test_zwei_partitionen_nacheinander(self):
         from rettungsanker.core.recovery import Recovery
         m, disk = self.main, self.tmp / "platte.img"
@@ -194,6 +216,66 @@ class Oberflaeche(unittest.TestCase):
         for page, title in ((m.drive_page, "Von welchem Laufwerk?"), (m.resume_page, "Welche Rettung fortsetzen?"), (m.repair_page, "Beschädigte Dateien reparieren"), (m.start_page, "Was möchtest du tun?")):
             page()
             self.until(lambda t=title: self.title == t, 5)
+
+    def widgets(self, kind, w=None):
+        """Alle Bausteine einer Art auf der gezeigten Seite"""
+        w = w or self.main.stack.get_visible_child()
+        inner = []
+        if isinstance(w, Gtk.Container):
+            w.forall(inner.append)
+        return [w] * isinstance(w, kind) + [x for c in inner for x in self.widgets(kind, c)]
+
+    def test_sprache_wechseln(self):
+        """Umschalten auf der Startseite: Danach ist jede Seite englisch, auch GTK selbst, und beim nächsten Start gilt es noch."""
+        from rettungsanker.core.recovery import Recovery
+        m, old = self.main, locale.setlocale(locale.LC_MESSAGES)
+        self.addCleanup(locale.setlocale, locale.LC_MESSAGES, old)
+        self.addCleanup(language.use, "de")
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.tmp / "config"), "LANGUAGE": "de"}))
+
+        def click(name):
+            next(b for b in self.widgets(Gtk.RadioButton) if b.get_label() == name).clicked()
+
+        def english(title):
+            self.until(lambda: self.title == title)
+            texts = [x.get_text() for x in self.widgets(Gtk.Label)] + [x.get_placeholder_text() or "" for x in self.widgets(Gtk.Entry)] + [c.get_title() for t in self.widgets(Gtk.TreeView) for c in t.get_columns()]
+            self.assertEqual([x for x in texts if hilfe.GERMAN.search(x)], [], f"deutscher Text auf der Seite {title!r}")
+        click("English")
+        english("What would you like to do?")
+        self.assertEqual([b.get_label() for b in self.widgets(Gtk.RadioButton) if b.get_active()], ["English"])
+        self.assertEqual((language.preferred(), locale.setlocale(locale.LC_MESSAGES)), ("en", "C"))
+        m.origin = str(self.tmp / "disk.img")
+        for page, title in ((m.drive_page, "From which drive?"), (m.target_page, "Where should the files go?"), (m.repair_page, "Repair damaged files"), (m.resume_page, "Which recovery do you want to resume?")):
+            page()
+            english(title)
+        m.practice = True
+        page = m._waiting("Preparing", "")
+        m.worker.submit(lambda: Recovery.practice(self.tmp, slow=False), lambda r: m._opened(r, page), m._failed)
+        self.until(lambda: m.result)
+        english(m.result[2].title)
+        m.selection_page()
+        self.until(lambda: m.tree.entries and not m.tree.scanning)
+        self.assertEqual(m.tree.suggest(), 3, "Pictures, Documents und Music")
+        english("What should be recovered?")
+        m.tree.clear_all()
+        m.tree.toggle(next(e for e in m.tree.entries if e.path == "Music"))
+        m._start_files()
+        english("Recovery finished")
+        self.assertTrue((m.recovery.session.folder / "REPORT.html").exists())
+        m._image()
+        english("The drive has been saved")
+        m._image_halted()
+        english("Stopped")
+        m.selection_page()
+        m._deleted()
+        english("Deleted files: 0")
+        folder = m.recovery.session.folder
+        m._resume(folder)                                            # hier noch offen: der Fall wird am Typ der Ausnahme erkannt, nicht am Wortlaut
+        self.until(lambda: self.messages)
+        self.assertEqual(self.messages.pop()[1], "This session is already open in another window.")
+        click("Deutsch")
+        self.until(lambda: self.title == "Was möchtest du tun?")
+        self.assertEqual(language.preferred(), "de")
 
     def test_dateien_reparieren(self):
         m = self.main

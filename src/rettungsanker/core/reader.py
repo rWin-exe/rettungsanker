@@ -12,6 +12,7 @@ from itertools import groupby, islice
 from pathlib import Path
 
 from ..errors import MediumError, SourceGone, Unreadable
+from ..language import tr
 from .blockmap import CHUNK_FAILED, FIRST_BAD, OK, UNTRIED, BlockMap
 from .gaps import Gap, clip, normalize
 from .source import BLOCK, Source
@@ -151,8 +152,9 @@ class Reader:
             missing.append((max(offset, self.size), offset + length))
         return clip(normalize(missing), offset, offset + length)
 
-    def meta(self, offset: int, length: int, what: str = "Verwaltungsdaten", tries: int = 2) -> bytes:
+    def meta(self, offset: int, length: int, what: str = "", tries: int = 2) -> bytes:
         """Verwaltungsdaten vollständig liefern oder Unreadable auslösen."""
+        what = what or tr("Verwaltungsdaten")
         if offset < 0:                                     # verfälschter Verweis
             raise Unreadable(what, offset, length)
         first, count = offset // BLOCK, -(-(offset + length) // BLOCK) - offset // BLOCK

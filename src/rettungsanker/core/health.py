@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..errors import SourceGone
+from ..language import tr
 from .blockmap import FIRST_BAD, OK
 from .reader import Reader
 from .source import BLOCK
@@ -25,7 +26,7 @@ class Health:
 
     def worse_than(self, before: Health) -> list[str]:
         """Welche Fehlerzähler sind seit der letzten Messung gestiegen? (Überwachung des Ziels)"""
-        return [f"{k}: {before.counters[k]} → {v}" for k, v in self.counters.items() if k in before.counters and v > before.counters[k] and "Kabel" not in k]
+        return [f"{tr(k)}: {before.counters[k]} → {v}" for k, v in self.counters.items() if k in before.counters and v > before.counters[k] and "Kabel" not in k]
 
 
 def judge(smart: dict) -> Health:
@@ -35,7 +36,7 @@ def judge(smart: dict) -> Health:
     status = (smart.get("smart_status") or {}).get("passed")
     if status is False:
         level(BAD)
-        h.notes.append("Das Laufwerk meldet selbst, dass es bald ausfällt.")
+        h.notes.append(tr("Das Laufwerk meldet selbst, dass es bald ausfällt."))
     table = (smart.get("ata_smart_attributes") or {}).get("table") or []
     for a in table:
         value = int((a.get("raw") or {}).get("value") or 0)
@@ -43,30 +44,30 @@ def judge(smart: dict) -> Health:
             value &= 0xFFFFFFFF
             h.counters[WATCHED[a["id"]]] = value
             if value and a["id"] == 199:
-                h.notes.append(f"{value} Übertragungsfehler – oft liegt das am Kabel oder Adapter.")
+                h.notes.append(tr("{} Übertragungsfehler – oft liegt das am Kabel oder Adapter.", value))
             elif value and a["id"] != 196:
                 level(BAD if value > (200 if a["id"] == 5 else 50) else WARN)
-                h.notes.append(f"{value} {WATCHED[a['id']]}")
+                h.notes.append(f"{value} {tr(WATCHED[a['id']])}")
         if a["id"] in WEAR and 0 < int(a.get("value") or 100) <= 10:
             level(WARN)
-            h.notes.append(f"Die Speicherzellen sind stark abgenutzt (Restwert {a['value']} %).")
+            h.notes.append(tr("Die Speicherzellen sind stark abgenutzt (Restwert {} %).", a["value"]))
     n = smart.get("nvme_smart_health_information_log") or {}
     if n:
         h.counters["Medienfehler"] = int(n.get("media_errors") or 0)
         if n.get("critical_warning"):
             level(BAD)
-            h.notes.append("Das Laufwerk meldet eine kritische Warnung.")
+            h.notes.append(tr("Das Laufwerk meldet eine kritische Warnung."))
         if h.counters["Medienfehler"]:
             level(BAD if h.counters["Medienfehler"] > 50 else WARN)
-            h.notes.append(f"{h.counters['Medienfehler']} nicht korrigierbare Lesefehler")
+            h.notes.append(f"{h.counters['Medienfehler']} {tr('nicht korrigierbare Lesefehler')}")
         if int(n.get("percentage_used") or 0) >= 90:
             level(WARN)
-            h.notes.append(f"Die Speicherzellen sind zu {n['percentage_used']} % verbraucht.")
+            h.notes.append(tr("Die Speicherzellen sind zu {} % verbraucht.", n["percentage_used"]))
     if h.level == UNKNOWN and (status or table or n):
         h.level = GOOD
-        h.notes.append("keine Auffälligkeiten in den Eigenangaben des Laufwerks")
+        h.notes.append(tr("keine Auffälligkeiten in den Eigenangaben des Laufwerks"))
     if not h.notes:
-        h.notes.append("Das Laufwerk liefert keine Zustandsdaten (bei manchen USB-Adaptern normal).")
+        h.notes.append(tr("Das Laufwerk liefert keine Zustandsdaten (bei manchen USB-Adaptern normal)."))
     return h
 
 
@@ -127,17 +128,18 @@ class Advice:
 
 def advise(health: Health, p: Probe, ssd: bool) -> Advice:
     """Vorgehen empfehlen. Grundgedanke: Je kränker das Laufwerk, desto gezielter und kürzer lesen."""
-    lab = "Sind die Daten unersetzlich, ist ein Datenrettungslabor der sicherste Weg – dann jetzt nichts mehr selbst lesen."
+    lab = tr("Sind die Daten unersetzlich, ist ein Datenrettungslabor der sicherste Weg – dann jetzt nichts mehr selbst lesen.")
     if p.gone:
-        return Advice("dateien", "Das Laufwerk trennt sich immer wieder", "Bitte Kabel, Netzteil und Anschluss wechseln. Danach die wichtigsten Dateien zuerst retten. " + lab, True)
+        return Advice("dateien", tr("Das Laufwerk trennt sich immer wieder"), f"{tr('Bitte Kabel, Netzteil und Anschluss wechseln. Danach die wichtigsten Dateien zuerst retten.')} {lab}", True)
     if p.share >= 0.25:
-        return Advice("dateien", "Schwer beschädigt", f"Etwa {round(100 * p.share)} % der Proben waren unlesbar. Rette nur die wichtigsten Dateien. " + lab, True)
+        return Advice("dateien", tr("Schwer beschädigt"), f"{tr('Etwa {} % der Proben waren unlesbar. Rette nur die wichtigsten Dateien.', round(100 * p.share))} {lab}", True)
     if p.share >= 0.01:
-        cause = "Das ist typisch für SSDs, die lange ohne Strom lagen: Die gespeicherte Ladung ist verblasst." if ssd else "Die Schäden sind über die Platte verteilt."
-        return Advice("dateien", "Verstreute Schäden", f"Etwa {round(100 * p.share)} % der Proben waren unlesbar. {cause} Am meisten bringt es, gezielt die wichtigen Dateien zu retten, die kleinsten zuerst.", p.share >= 0.05)
+        cause = tr("Das ist typisch für SSDs, die lange ohne Strom lagen: Die gespeicherte Ladung ist verblasst.") if ssd else tr("Die Schäden sind über die Platte verteilt.")
+        text = tr("Etwa {} % der Proben waren unlesbar. {} Am meisten bringt es, gezielt die wichtigen Dateien zu retten, die kleinsten zuerst.", round(100 * p.share), cause)
+        return Advice("dateien", tr("Verstreute Schäden"), text, p.share >= 0.05)
     if p.failed or health.level == BAD:
-        text = "Einzelne Stellen sind unlesbar." if p.failed else "Das Laufwerk meldet Fehler, die Leseprobe war aber sauber."
-        return Advice("abbild", "Angeschlagen", f"{text} Sichere möglichst das ganze Laufwerk als Abbild, solange es noch läuft.", not ssd and health.level == BAD)
+        text = tr("Einzelne Stellen sind unlesbar.") if p.failed else tr("Das Laufwerk meldet Fehler, die Leseprobe war aber sauber.")
+        return Advice("abbild", tr("Angeschlagen"), tr("{} Sichere möglichst das ganze Laufwerk als Abbild, solange es noch läuft.", text), not ssd and health.level == BAD)
     if health.level == WARN:
-        return Advice("abbild", "Erste Anzeichen von Verschleiß", "Noch lässt sich alles lesen. Ein vollständiges Abbild ist jetzt der beste Schutz.")
-    return Advice("gesund", "Das Laufwerk lässt sich gut lesen", "Kein Hinweis auf einen Defekt. Gelöschte Dateien suchst du am besten in einem Abbild oder direkt mit der Dateiauswahl.")
+        return Advice("abbild", tr("Erste Anzeichen von Verschleiß"), tr("Noch lässt sich alles lesen. Ein vollständiges Abbild ist jetzt der beste Schutz."))
+    return Advice("gesund", tr("Das Laufwerk lässt sich gut lesen"), tr("Kein Hinweis auf einen Defekt. Gelöschte Dateien suchst du am besten in einem Abbild oder direkt mit der Dateiauswahl."))

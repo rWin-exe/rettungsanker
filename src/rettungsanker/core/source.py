@@ -17,6 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..errors import MediumError, RettungError, SourceGone
+from ..language import tr
 
 BLOCK = 4096
 MAX_READ = 1 << 20
@@ -60,7 +61,7 @@ class ImageSource(Source):
         try:
             self._fd = os.open(self.path, os.O_RDONLY | os.O_CLOEXEC)
         except OSError as e:
-            raise RettungError(f"Abbild lässt sich nicht öffnen: {self.path} ({e.strerror})") from e
+            raise RettungError(tr("Abbild lässt sich nicht öffnen: {} ({})", self.path, e.strerror)) from e
         self.size = os.lseek(self._fd, 0, os.SEEK_END)
         self.name = readable(self.path.name)
         self.identity = f"abbild:{self.path.resolve()}:{self.size}"
@@ -116,7 +117,7 @@ class DeviceSource(Source):
         if flags & os.O_ACCMODE != os.O_RDONLY:
             os.close(self._fd)
             self._fd = -1
-            raise RettungError("Interner Schutz: Das Laufwerk wurde nicht rein lesend geöffnet.")
+            raise RettungError(tr("Interner Schutz: Das Laufwerk wurde nicht rein lesend geöffnet."))
 
     def _device_size(self) -> int:
         try:

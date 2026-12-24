@@ -79,6 +79,19 @@ def tag(text: str, kind: str = "") -> Gtk.Label:
     return add_class(Gtk.Label(label=text, valign=Gtk.Align.CENTER), "marke", *([kind] if kind else []))
 
 
+def switch(names: dict[str, str], active: str, action: Callable[[str], object]) -> Gtk.Box:
+    """Umschalter: aneinandergefügte Knöpfe, von denen immer genau einer gedrückt ist"""
+    box, first = add_class(Gtk.Box(valign=Gtk.Align.CENTER), "linked"), None
+    for key, name in names.items():
+        b = Gtk.RadioButton.new_with_label_from_widget(first, name)
+        first = first or b
+        b.set_mode(False)                                  # als Knopf zeichnen, nicht als Punkt mit Beschriftung
+        b.set_active(key == active)
+        b.connect("toggled", lambda b, key=key: b.get_active() and action(key))
+        box.pack_start(b, False, False, 0)
+    return box
+
+
 class Page(Gtk.Box):
     """Seite mit Überschrift, Erklärung, Inhalt und Fußleiste"""
 

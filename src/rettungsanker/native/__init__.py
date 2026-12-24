@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from ..errors import RettungError
+from ..language import tr
 
 HERE = Path(__file__).resolve().parent
 VERSION = 27
@@ -37,14 +38,14 @@ def build(target: Path) -> Path:
     """rettung.c übersetzen; das Ergebnis erscheint erst nach Erfolg unter dem endgültigen Namen."""
     cc = next((c for c in (os.environ.get("CC"), "cc", "gcc", "clang") if c and shutil.which(c)), None)
     if cc is None:
-        raise RettungError("Zum ersten Start wird ein C-Compiler benötigt (Manjaro/Arch: sudo pacman -S gcc).")
+        raise RettungError(tr("Zum ersten Start wird ein C-Compiler benötigt (Manjaro/Arch: sudo pacman -S gcc)."))
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(suffix=".so", dir=target.parent)
     os.close(fd)
     try:
         r = subprocess.run([cc, *FLAGS, "-o", tmp, str(HERE / "rettung.c")], capture_output=True, text=True)
         if r.returncode:
-            raise RettungError(f"Der Rechenkern ließ sich nicht übersetzen:\n{r.stderr[-800:]}")
+            raise RettungError(tr("Der Rechenkern ließ sich nicht übersetzen:\n{}", r.stderr[-800:]))
         os.chmod(tmp, 0o755)
         os.replace(tmp, target)
     finally:
@@ -67,7 +68,7 @@ def _locate() -> Path:
 def lib() -> C.CDLL:
     k = C.CDLL(str(_locate()))
     if k.rk_version() != VERSION:
-        raise RettungError("Der Rechenkern passt nicht zu dieser Programmversion.")
+        raise RettungError(tr("Der Rechenkern passt nicht zu dieser Programmversion."))
     i64, i32, p = C.c_int64, C.c_int, C.c_void_p
     k.rk_inflate.argtypes = [p, i64, i64, p, i32, i64, C.POINTER(C.POINTER(_Segment))]
     k.rk_free_segments.argtypes = [C.POINTER(_Segment), i32]
@@ -121,7 +122,7 @@ def inflate(data: bytes, gaps: Sequence[tuple[int, int]], start_bit: int = 0, ma
     out, g = C.POINTER(_Segment)(), _gaps(gaps)
     n = lib().rk_inflate(data, len(data), start_bit, _ptr(g), len(g), max_values, C.byref(out))
     if n < 0:
-        raise MemoryError("zu wenig Arbeitsspeicher beim Entpacken")
+        raise MemoryError(tr("zu wenig Arbeitsspeicher beim Entpacken"))
     try:
         return [Segment(s.start, s.end, s.kind, np.ctypeslib.as_array(s.values, (s.count,)).copy() if s.count else np.empty(0, np.int32)) for s in out[:n]]
     finally:
@@ -144,7 +145,7 @@ def jpeg_decode(scan: bytes, tables: bytes, comp: Sequence[int], td: Sequence[in
     c, d, a = np.array(comp, np.int32), pad(td), pad(ta)
     n = lib().rk_jpeg_decode(scan, len(scan), tables, _ptr(c), len(c), _ptr(d), _ptr(a), _ptr(g), len(g), max_blocks, C.byref(out))
     if n < 0:
-        raise MemoryError("JPEG lässt sich nicht zerlegen")
+        raise MemoryError(tr("JPEG lässt sich nicht zerlegen"))
     try:
         return [JpegChunk(k.kind == 0, k.marker, k.end, k.phase, np.ctypeslib.as_array(k.coef, (k.blocks, 64)).copy()) for k in out[:n] if k.blocks]
     finally:
@@ -158,7 +159,7 @@ def jpeg_encode(coef: np.ndarray, comp: Sequence[int], table: Sequence[int]) -> 
     c, t = np.array(comp, np.int32), np.array(list(table) + [0] * (4 - len(table)), np.int32)
     size = lib().rk_jpeg_encode(_ptr(a), a.shape[0], _ptr(c), len(c), _ptr(t), dht, C.byref(n), C.byref(scan))
     if size < 0:
-        raise MemoryError("JPEG lässt sich nicht schreiben")
+        raise MemoryError(tr("JPEG lässt sich nicht schreiben"))
     try:
         return dht.raw[:n.value], C.string_at(scan, size)
     finally:
@@ -185,7 +186,7 @@ MODEL_SHAPE = (9, 5 * 1024 + 256)
 def _model(model: np.ndarray) -> np.ndarray:
     m = np.ascontiguousarray(model, np.float32)
     if m.shape != MODEL_SHAPE:
-        raise ValueError("Falsche Größe des Bildmodells")
+        raise ValueError(tr("Falsche Größe des Bildmodells"))
     return m
 
 
@@ -203,7 +204,7 @@ def png_base(raw: np.ndarray, bpp: int, model: np.ndarray, top: np.ndarray | Non
         top = far = None
     rows = [None if a is None else np.ascontiguousarray(a, np.uint8) for a in (top, after)]
     if any(a is not None and a.shape != (w,) for a in rows) or w % bpp:
-        raise ValueError("Falsche Zeilenlänge")
+        raise ValueError(tr("Falsche Zeilenlänge"))
     f, out = None if far is None else _model(far), np.zeros(w, np.uint8)
     cost = lib().rk_png_base(_ptr(r), len(r), w, bpp, _ptr(m), *(None if a is None else _ptr(a) for a in (rows[0], f, rows[1])), opaque, _ptr(out))
     if cost < 0:
@@ -218,9 +219,9 @@ def png_fill(raw: np.ndarray, ident: np.ndarray, count: int, bpp: int, first: in
     u, k = np.ascontiguousarray(usual, np.float32), np.ascontiguousarray(usual_kind, np.float32)
     for a in (image, level):
         if a.shape != (r.shape[0], r.shape[1] - 1) or a.dtype != np.uint8 or not a.flags.c_contiguous:
-            raise ValueError("Falsche Feldgröße")
+            raise ValueError(tr("Falsche Feldgröße"))
     if r.shape != d.shape or u.shape != (256,) or k.shape != (5,) or not 0 <= first <= last <= len(r) or (d.size and d.max() >= max(1, count)) or passes < 2:
-        raise ValueError("Falsche Angaben")
+        raise ValueError(tr("Falsche Angaben"))
     value, sure = np.zeros(max(1, count), np.uint8), np.zeros(max(1, count), np.uint8)
     if lib().rk_png_fill(_ptr(r), _ptr(d), count, r.shape[1], bpp, first, last, _ptr(image), _ptr(level), _ptr(m), None if far is None else _ptr(_model(far)), reach, _ptr(u), _ptr(k), opaque, passes, _ptr(value), _ptr(sure)) < 0:
         raise MemoryError
@@ -259,7 +260,7 @@ def find_patterns(data: bytes, patterns: Sequence[bytes], per_pattern: int = 50,
         return []
     joined = b"".join(patterns)
     if len(joined) != 16 * len(patterns):
-        raise ValueError("Muster müssen genau 16 Bytes lang sein")
+        raise ValueError(tr("Muster müssen genau 16 Bytes lang sein"))
     limit = min(max_hits, per_pattern * len(patterns))
     hits = np.zeros((limit, 2), np.int64)
     n = lib().rk_find_patterns(data, len(data), joined, len(patterns), per_pattern, _ptr(hits), limit)

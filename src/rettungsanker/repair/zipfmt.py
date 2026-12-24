@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..core.gaps import Gap, clip, normalize, overlaps
+from ..language import tr
 from . import NotRepairable, Result, deflate, handler_for, markup
 
 SHORTEST = 12                                             # kürzere Bruchstücke zwischen Unbekanntem sagen nichts aus
@@ -193,7 +194,7 @@ def _content(d: bytes, m: Member, gaps: list[Gap]) -> None:
             m.data, m.state = healed, "geflickt"
             return
     elif low.endswith(TEXTUAL) and parts:
-        m.data = b"\n[... fehlt ...]\n".join(np.where(v < 0, 0x3F, v).astype(np.uint8).tobytes() for v, _ in parts)
+        m.data = tr("\n[... fehlt ...]\n").encode().join(np.where(v < 0, 0x3F, v).astype(np.uint8).tobytes() for v, _ in parts)
         m.state = "geflickt"
         return
     if lost and handler_for(m.name, content) not in (None, "text"):
@@ -210,7 +211,7 @@ def _office(parts: dict[str, Member], notes: list[str]) -> None:
     """Fehlende Pflichtteile eines Office-Dokuments ersetzen, damit es sich wieder öffnen lässt."""
     def add(name: str, text: str) -> None:
         parts[name] = Member(name, 8, -1, 0, 0, 0, 0, text.encode("utf-8"), "ersetzt")
-        notes.append(f"{name} durch eine Standardfassung ersetzt")
+        notes.append(tr("{} durch eine Standardfassung ersetzt", name))
 
     lost = lambda n: n not in parts or parts[n].state in ("verloren", "beschädigt")
     for name in [n for n in parts if n in SPARE and lost(n)]:
@@ -230,7 +231,7 @@ def _office(parts: dict[str, Member], notes: list[str]) -> None:
                 + "".join(f'<w:num w:numId="{n}"><w:abstractNumId w:val="{n}"/></w:num>' for n in ids) + "</w:numbering>")
     sheets = [n for n in parts if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n) and not lost(n)]
     if sheets and lost("xl/workbook.xml"):
-        rows = "".join(f'<sheet name="Tabelle{i}" sheetId="{i}" r:id="rId{i}"/>' for i in range(1, len(sheets) + 1))
+        rows = "".join(f'<sheet name="{tr("Tabelle")}{i}" sheetId="{i}" r:id="rId{i}"/>' for i in range(1, len(sheets) + 1))
         add("xl/workbook.xml", f'{HEAD}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{REL}"><sheets>{rows}</sheets></workbook>')
         more = [(n, k) for n, k in (("xl/styles.xml", "styles"), ("xl/sharedStrings.xml", "sharedStrings")) if not lost(n)]
         links = [(n[3:], "worksheet") for n in sheets] + [(n[3:], k) for n, k in more]
@@ -266,28 +267,28 @@ def _office(parts: dict[str, Member], notes: list[str]) -> None:
 def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
     items = members(data, gaps)
     if not items:
-        raise NotRepairable("Im Archiv ist kein Eintrag mehr lesbar.")
+        raise NotRepairable(tr("Im Archiv ist kein Eintrag mehr lesbar."))
     for m in items:
         if not m.name.endswith("/"):
             _content(data, m, gaps)
     parts = {m.name: m for m in items}
     files = [m for m in items if not m.name.endswith("/")]
     good = sum(m.state == "gut" for m in files)
-    notes = [f"{good} von {len(files)} Bestandteilen unversehrt"]
+    notes = [tr("{} von {} Bestandteilen unversehrt", good, len(files))]
     fixed = [m.name for m in files if m.state == "geflickt"]
     if fixed:
-        notes.append("geflickt: " + ", ".join(fixed[:6]) + (" …" if len(fixed) > 6 else ""))
+        notes.append(tr("geflickt: {}", ", ".join(fixed[:6]) + (" …" if len(fixed) > 6 else "")))
     core = [m for m in files if re.fullmatch(r"word/document\d*\.xml|content\.xml|xl/worksheets/sheet\d+\.xml|ppt/slides/slide\d+\.xml", m.name)]
     if core and all(m.state in ("verloren", "beschädigt") for m in core):
-        raise NotRepairable("Der eigentliche Inhalt des Dokuments liegt vollständig in der Lücke.")
+        raise NotRepairable(tr("Der eigentliche Inhalt des Dokuments liegt vollständig in der Lücke."))
     office = "[Content_Types].xml" in parts or "content.xml" in parts or name.casefold().endswith((".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"))
     if office:
         _office(parts, notes)
     gone = [m.name for m in parts.values() if m.state in ("verloren", "beschädigt") and not m.name.endswith("/")]
     if gone:
-        notes.append("nicht zu retten: " + ", ".join(gone[:6]) + (" …" if len(gone) > 6 else ""))
+        notes.append(tr("nicht zu retten: {}", ", ".join(gone[:6]) + (" …" if len(gone) > 6 else "")))
     if good == 0 and not fixed:
-        raise NotRepairable("Kein Bestandteil des Archivs ist noch brauchbar.")
+        raise NotRepairable(tr("Kein Bestandteil des Archivs ist noch brauchbar."))
     out = io.BytesIO()
     order = sorted(parts.values(), key=lambda m: (m.name != "mimetype", m.name != "[Content_Types].xml"))
     with zipfile.ZipFile(out, "w") as z:

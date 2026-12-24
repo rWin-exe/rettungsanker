@@ -7,6 +7,7 @@ from collections.abc import Iterator
 
 from ..core.reader import Reader
 from ..errors import RettungError, Unreadable
+from ..language import tr
 from .base import Extent, FileSystem, Layout, Listing, Node, Tick
 
 LFN_PARTS = ((1, 11), (14, 26), (28, 32))
@@ -55,7 +56,7 @@ class Fat(FileSystem):
         super().__init__(reader, start, size)
         b = self._boot(reader, start, size)
         if b is None:
-            raise RettungError("Der FAT-Startsektor ist unlesbar.")
+            raise RettungError(tr("Der FAT-Startsektor ist unlesbar."))
         self.sector, per, reserved, self.fats, self.root_entries, small, _, fat16 = struct.unpack_from("<HBHBHHBH", b, 11)
         total, self.fat_sectors = small or struct.unpack_from("<I", b, 32)[0], fat16 or struct.unpack_from("<I", b, 36)[0]
         self.cluster, self.fat_at = self.sector * per, reserved * self.sector
@@ -87,10 +88,10 @@ class Fat(FileSystem):
                         continue
             data = self._fat[page]
             if data is None:
-                raise Unreadable("Die Zuordnungstabelle (FAT) ist hier unlesbar")
+                raise Unreadable(tr("Die Zuordnungstabelle (FAT) ist hier unlesbar"))
             part = data[o:o + length]
             if not part:
-                raise Unreadable("Clusternummer außerhalb der FAT")
+                raise Unreadable(tr("Clusternummer außerhalb der FAT"))
             out, pos, length = out + part, pos + len(part), length - len(part)
         return out
 
@@ -132,7 +133,7 @@ class Fat(FileSystem):
         """Cluster eines gelöschten Ordners. Seine Kette ist gelöscht: Fortsetzungen gelten nur, solange der Inhalt wirklich eine Ordnerliste ist."""
         c = first = int(node.key or 0)                     # type: ignore[call-overload]
         while 2 <= c < self.clusters + 2 and (c == first or not self._next(c)):
-            raw = self.meta(self._at(c), self.cluster, "Ordner")
+            raw = self.meta(self._at(c), self.cluster, tr("Ordner"))
             if c == first and (raw[:11] != b".          " or raw[32:43] != b"..         "):
                 return                                     # inzwischen überschrieben
             entries = [raw[o:o + 32] for o in range(0, len(raw), 32)]
@@ -149,7 +150,7 @@ class Fat(FileSystem):
         try:
             for at, size in self._dir_blocks(node):
                 try:
-                    raw = self.meta(at, size, "Ordner")
+                    raw = self.meta(at, size, tr("Ordner"))
                 except Unreadable:
                     damaged, long = damaged + 1, []
                     continue
@@ -213,11 +214,11 @@ class Fat(FileSystem):
         if not need:
             return Layout(0, inline=b"")
         if node.deleted:                                   # die Kette ist gelöscht: Datei als zusammenhängend annehmen
-            chain, note = [c for c in range(first, first + need) if 2 <= c < self.clusters + 2], "Lage nach dem Löschen geschätzt"
+            chain, note = [c for c in range(first, first + need) if 2 <= c < self.clusters + 2], tr("Lage nach dem Löschen geschätzt")
         else:
             chain, note = self._chain(first, need), ""
         if len(chain) < need:
-            raise Unreadable("Die Clusterkette der Datei ist unvollständig")
+            raise Unreadable(tr("Die Clusterkette der Datei ist unvollständig"))
         out, pos = Layout(node.size, note=note), 0
         for a, n in runs(chain):
             size = min(n * self.cluster, node.size - pos)

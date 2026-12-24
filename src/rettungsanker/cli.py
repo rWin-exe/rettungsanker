@@ -10,8 +10,9 @@ import sys
 import time
 from pathlib import Path
 
-from . import APP_NAME, __version__
+from . import APP_NAME, __version__, language
 from .errors import Cancelled, RettungError, SourceGone
+from .language import every, number, tr
 
 BRIEF = """Beispiele:
   rettungsanker laufwerke
@@ -47,75 +48,93 @@ class Screen:
 
     def log(self, level: str, text: str) -> None:
         if level == "warnung":
-            self.line(f"Achtung: {text}")
+            self.line(tr("Achtung: {}", text))
 
 
 def duration(seconds: float | None) -> str:
     if not seconds:
         return ""
     if seconds < 90:
-        return f"noch etwa {max(1, round(seconds))} s"
+        return tr("noch etwa {} s", max(1, round(seconds)))
     if seconds < 5400:
-        return f"noch etwa {round(seconds / 60)} min"
-    return f"noch etwa {seconds / 3600:.1f} h".replace(".", ",")
+        return tr("noch etwa {} min", round(seconds / 60))
+    return tr("noch etwa {} h", number(seconds / 3600, 1))
+
+
+def _language(argv: list[str]) -> list[str]:
+    """--sprache darf überall stehen und gilt schon für die Hilfe, muss also vor allem anderen ausgewertet werden. -> die übrigen Angaben"""
+    p = argparse.ArgumentParser(prog="rettungsanker", add_help=False, allow_abbrev=False)
+    p.add_argument(*every("--sprache"), dest="sprache", choices=list(language.NAMES))
+    a, rest = p.parse_known_args(argv)
+    if a.sprache:
+        language.use(a.sprache)
+    return rest
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="rettungsanker", description=f"{APP_NAME} {__version__}: Dateien von defekten Laufwerken retten und beschädigte Dateien reparieren.",
-                                epilog=BRIEF, formatter_class=argparse.RawDescriptionHelpFormatter)
+    """Befehle und Angaben haben in jeder Sprache einen Namen. Es gelten immer alle, damit Skripte überall laufen; die Hilfe nennt nur die eingestellten."""
+    p = argparse.ArgumentParser(prog="rettungsanker", description=tr("{} {}: Dateien von defekten Laufwerken retten und beschädigte Dateien reparieren.", APP_NAME, __version__),
+                                epilog=tr(BRIEF), formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
-    sub = p.add_subparsers(dest="befehl", metavar="BEFEHL")
+    sub = p.add_subparsers(dest="befehl", metavar=tr("BEFEHL"))
+
+    def option(q: argparse.ArgumentParser, name: str, **more) -> None:
+        x = q.add_argument(*every(name), dest=name[2:].replace("-", "_"), **more)
+        x.option_strings = [tr(name)]                          # das betrifft nur noch die Anzeige
 
     def add(name: str, text: str, *, source: bool = False) -> argparse.ArgumentParser:
-        q = sub.add_parser(name, help=text, description=text)
+        q = sub.add_parser(tr(name), help=text, description=text)
+        q.set_defaults(befehl=name)
+        sub.choices.update(dict.fromkeys(every(name), q))
         if source:
-            q.add_argument("quelle", metavar="QUELLE", help="Laufwerk, Abbilddatei oder Rettungsordner")
-            q.add_argument("--ziel", type=Path, metavar="ORDNER", help="hier wird der Rettungsordner angelegt (nur bei neuer Rettung nötig)")
-            q.add_argument("--partition", type=int, metavar="NR", help="Nummer der Partition (siehe 'dateien'); sonst " + ("alle" if name == "suchen" else "die größte mit Dateien"))
+            q.add_argument("quelle", metavar=tr("QUELLE"), help=tr("Laufwerk, Abbilddatei oder Rettungsordner"))
+            option(q, "--ziel", type=Path, metavar=tr("ORDNER"), help=tr("hier wird der Rettungsordner angelegt (nur bei neuer Rettung nötig)"))
+            q.add_argument("--partition", type=int, metavar=tr("NR"), help=tr("Nummer der Partition (siehe 'dateien'); sonst alle") if name == "suchen" else tr("Nummer der Partition (siehe 'dateien'); sonst die größte mit Dateien"))
             dock(q)
         return q
 
     def dock(q: argparse.ArgumentParser) -> None:
-        q.add_argument("--gleiches-dock", action="store_true", help="erlauben, dass Quelle und Ziel am selben USB-Dock hängen (nicht empfohlen)")
+        option(q, "--gleiches-dock", action="store_true", help=tr("erlauben, dass Quelle und Ziel am selben USB-Dock hängen (nicht empfohlen)"))
 
-    add("oberflaeche", "Grafische Oberfläche starten")
-    add("laufwerke", "Angeschlossene Laufwerke anzeigen")
-    add("diagnose", "Zustand prüfen und Vorgehen empfehlen", source=True)
-    q = add("dateien", "Partitionen und Ordner anzeigen", source=True)
-    q.add_argument("ordner", nargs="?", default="", help="Ordner auf dem Laufwerk, z. B. Users/ich")
-    q = add("retten", "Dateien und Ordner retten, kleinste zuerst", source=True)
-    q.add_argument("--pfad", action="append", default=[], metavar="MUSTER", help="Ordner oder Datei; * und ** sind erlaubt; mehrfach möglich. Ohne Angabe: alles")
-    q.add_argument("--wiederholungen", type=int, default=3, metavar="N", help="höchstens so viele Runden für kaputte Stellen (Standard 3)")
-    q.add_argument("--kopien", action="append", type=Path, default=[], metavar="ORDNER", help="Ordner mit möglichen Kopien, z. B. eine alte Sicherung (wird nur gelesen)")
-    q.add_argument("--ohne-reparatur", action="store_true", help="beschädigte Dateien nicht reparieren")
-    q = add("weiter", "Unterbrochene Rettung, Suche oder Sicherung fortsetzen")
-    q.add_argument("quelle", metavar="RETTUNGSORDNER")
+    option(p, "--sprache", choices=list(language.NAMES), help=tr("Sprache für diesen Aufruf; sonst gilt die im Fenster gewählte oder die des Systems"))
+    add("oberflaeche", tr("Grafische Oberfläche starten"))
+    add("laufwerke", tr("Angeschlossene Laufwerke anzeigen"))
+    add("diagnose", tr("Zustand prüfen und Vorgehen empfehlen"), source=True)
+    q = add("dateien", tr("Partitionen und Ordner anzeigen"), source=True)
+    q.add_argument("ordner", nargs="?", default="", metavar=tr("ordner"), help=tr("Ordner auf dem Laufwerk, z. B. Users/ich"))
+    q = add("retten", tr("Dateien und Ordner retten, kleinste zuerst"), source=True)
+    option(q, "--pfad", action="append", default=[], metavar=tr("MUSTER"), help=tr("Ordner oder Datei; * und ** sind erlaubt; mehrfach möglich. Ohne Angabe: alles"))
+    option(q, "--wiederholungen", type=int, default=3, metavar="N", help=tr("höchstens so viele Runden für kaputte Stellen (Standard 3)"))
+    option(q, "--kopien", action="append", type=Path, default=[], metavar=tr("ORDNER"), help=tr("Ordner mit möglichen Kopien, z. B. eine alte Sicherung (wird nur gelesen)"))
+    option(q, "--ohne-reparatur", action="store_true", help=tr("beschädigte Dateien nicht reparieren"))
+    q = add("weiter", tr("Unterbrochene Rettung, Suche oder Sicherung fortsetzen"))
+    q.add_argument("quelle", metavar=tr("RETTUNGSORDNER"))
     dock(q)
-    q = add("nachlesen", "Wenige wichtige Dateien immer wieder lesen", source=True)
-    q.add_argument("--pfad", action="append", required=True, metavar="PFAD", help="Pfad wie im Bericht")
-    q.add_argument("--minuten", type=float, default=30)
-    q = add("abbild", "Ganzes Laufwerk als Abbilddatei sichern", source=True)
-    q.add_argument("--nur-belegt", action="store_true", help="nur die belegten Bereiche der Partition")
-    q.add_argument("--wiederholungen", type=int, default=1, metavar="N")
-    q.add_argument("--datei", type=Path, help="gewöhnliche Abbilddatei samt ddrescue-Mapfile hier ablegen")
-    q = add("suchen", "Dateien ohne Verzeichnis suchen (gelöscht, formatiert)", source=True)
-    q.add_argument("--typ", default="", help="nur diese Endungen, z. B. jpg,png,pdf,zip")
-    q.add_argument("--ueberall", action="store_true", help="auch dort suchen, wo vorhandene Dateien liegen")
-    q = add("geloescht", "Gelöschte Dateien anzeigen oder retten", source=True)
-    q.add_argument("--pfad", action="append", default=[], metavar="MUSTER", help="nur diese retten; ohne Angabe nur anzeigen")
-    q = add("nachbereiten", "Kopien zusammenführen und reparieren (ohne Laufwerk)")
-    q.add_argument("quelle", metavar="RETTUNGSORDNER")
-    q.add_argument("--kopien", action="append", type=Path, default=[], metavar="ORDNER")
-    q = add("bericht", "Bericht einer Rettung anzeigen")
-    q.add_argument("quelle", metavar="RETTUNGSORDNER")
-    q = add("reparieren", "Einzelne beschädigte Dateien reparieren")
-    q.add_argument("dateien", nargs="+", type=Path, metavar="DATEI")
-    q.add_argument("--nach", type=Path, metavar="ORDNER", help="Ergebnisse hier ablegen (Standard: neben der Datei)")
-    q.add_argument("--karte", type=Path, metavar="MAPFILE", help="ddrescue-Mapfile zu dieser einen Datei; sonst gelten Nullblöcke als Lücken")
-    q = add("pruefen", "Dateien auf Unversehrtheit prüfen")
-    q.add_argument("dateien", nargs="+", type=Path, metavar="DATEI")
-    q = add("ueben", "Den ganzen Ablauf an einem künstlich beschädigten Laufwerk ausprobieren")
-    q.add_argument("--ziel", type=Path, default=Path.home(), metavar="ORDNER")
+    q = add("nachlesen", tr("Wenige wichtige Dateien immer wieder lesen"), source=True)
+    option(q, "--pfad", action="append", required=True, metavar=tr("PFAD"), help=tr("Pfad wie im Bericht"))
+    option(q, "--minuten", type=float, default=30, metavar=tr("MINUTEN"))
+    q = add("abbild", tr("Ganzes Laufwerk als Abbilddatei sichern"), source=True)
+    option(q, "--nur-belegt", action="store_true", help=tr("nur die belegten Bereiche der Partition"))
+    option(q, "--wiederholungen", type=int, default=1, metavar="N")
+    option(q, "--datei", type=Path, metavar=tr("DATEI"), help=tr("gewöhnliche Abbilddatei samt ddrescue-Mapfile hier ablegen"))
+    q = add("suchen", tr("Dateien ohne Verzeichnis suchen (gelöscht, formatiert)"), source=True)
+    option(q, "--typ", default="", metavar=tr("TYP"), help=tr("nur diese Endungen, z. B. jpg,png,pdf,zip"))
+    option(q, "--ueberall", action="store_true", help=tr("auch dort suchen, wo vorhandene Dateien liegen"))
+    q = add("geloescht", tr("Gelöschte Dateien anzeigen oder retten"), source=True)
+    option(q, "--pfad", action="append", default=[], metavar=tr("MUSTER"), help=tr("nur diese retten; ohne Angabe nur anzeigen"))
+    q = add("nachbereiten", tr("Kopien zusammenführen und reparieren (ohne Laufwerk)"))
+    q.add_argument("quelle", metavar=tr("RETTUNGSORDNER"))
+    option(q, "--kopien", action="append", type=Path, default=[], metavar=tr("ORDNER"))
+    q = add("bericht", tr("Bericht einer Rettung anzeigen"))
+    q.add_argument("quelle", metavar=tr("RETTUNGSORDNER"))
+    q = add("reparieren", tr("Einzelne beschädigte Dateien reparieren"))
+    q.add_argument("dateien", nargs="+", type=Path, metavar=tr("DATEI"))
+    option(q, "--nach", type=Path, metavar=tr("ORDNER"), help=tr("Ergebnisse hier ablegen (Standard: neben der Datei)"))
+    option(q, "--karte", type=Path, metavar="MAPFILE", help=tr("ddrescue-Mapfile zu dieser einen Datei; sonst gelten Nullblöcke als Lücken"))
+    q = add("pruefen", tr("Dateien auf Unversehrtheit prüfen"))
+    q.add_argument("dateien", nargs="+", type=Path, metavar=tr("DATEI"))
+    q = add("ueben", tr("Den ganzen Ablauf an einem künstlich beschädigten Laufwerk ausprobieren"))
+    option(q, "--ziel", type=Path, default=Path.home(), metavar=tr("ORDNER"))
     return p
 
 
@@ -124,9 +143,9 @@ def _open(a: argparse.Namespace, screen: Screen):
     if a.befehl == "weiter" or is_session(Path(a.quelle)):
         return Recovery.resume(Path(a.quelle), allow_same_bridge=a.gleiches_dock, on_log=screen.log)
     if not getattr(a, "ziel", None):
-        raise RettungError("Für eine neue Rettung fehlt das Ziel: --ziel ORDNER (auf einem anderen Laufwerk).")
+        raise RettungError(tr("Für eine neue Rettung fehlt das Ziel: --ziel ORDNER (auf einem anderen Laufwerk)."))
     r = Recovery.start(a.quelle, a.ziel, allow_same_bridge=a.gleiches_dock, on_log=screen.log)
-    screen.line(f"Rettungsordner: {r.session.folder}")
+    screen.line(tr("Rettungsordner: {}", r.session.folder))
     return r
 
 
@@ -136,10 +155,10 @@ def _volume(r, a: argparse.Namespace, screen: Screen, *, show: bool = False):
         fs = r.reopen_volume()
         if not show:
             return fs
-    screen.status("Partitionen werden gelesen …")
+    screen.status(tr("Partitionen werden gelesen …"))
     found = r.volumes()
     if not found:
-        raise RettungError("Keine Partition gefunden. Mit 'suchen' lassen sich Dateien auch ohne Verzeichnis retten.")
+        raise RettungError(tr("Keine Partition gefunden. Mit 'suchen' lassen sich Dateien auch ohne Verzeichnis retten."))
     usable = []
     for i, v in enumerate(found, 1):
         try:
@@ -147,15 +166,15 @@ def _volume(r, a: argparse.Namespace, screen: Screen, *, show: bool = False):
             usable.append((v.size, i, v, fs))
             kind = fs.kind
         except RettungError as e:
-            kind = f"nicht lesbar ({e})"
+            kind = tr("nicht lesbar ({})", e)
         if show:
             screen.line(f"{i:3d}  {size(v.size):>9s}  {kind:10s} {v.label}")
     if not usable:
-        raise RettungError("Auf keiner Partition ist ein Dateisystem lesbar.")
+        raise RettungError(tr("Auf keiner Partition ist ein Dateisystem lesbar."))
     if getattr(a, "partition", None):
         usable = [u for u in usable if u[1] == a.partition]
         if not usable:
-            raise RettungError(f"Partition {a.partition} gibt es nicht oder sie ist nicht lesbar.")
+            raise RettungError(tr("Partition {} gibt es nicht oder sie ist nicht lesbar.", a.partition))
     _, _, v, _ = max(usable, key=lambda u: u[0])
     return r.open_volume(v)
 
@@ -164,36 +183,36 @@ def _progress(screen: Screen):
     from .core.report import size
 
     def show(p) -> None:
-        done = f"{p.complete + p.partial + p.lost}/{p.files}" if p.round <= 1 else f"Runde {p.round}, +{p.recovered // 4096} Stücke"
+        done = tr("{}/{} Dateien", p.complete + p.partial + p.lost, p.files) if p.round <= 1 else tr("Runde {}, +{} Stücke", p.round, p.recovered // 4096)
         left = duration(p.remaining)
-        screen.status(f"{p.phase}: {done} Dateien, {p.partial} mit Lücken, {size(p.bytes_done)} von {size(p.bytes_total)}{', ' + left if left else ''}  {p.current}")
+        screen.status(tr("{}: {}, {} mit Lücken, {} von {}", p.phase, done, p.partial, size(p.bytes_done), size(p.bytes_total)) + f"{', ' + left if left else ''}  {p.current}")
     return show
 
 
 def _image(r, screen: Screen, *, used_only: bool, retries: int) -> None:
     from .core.report import size
     r.rescue_image(used_only=used_only, retries=retries, on_progress=lambda p: screen.status(
-        ", ".join(x for x in (f"{p.phase}: {100 * p.done / max(1, p.total):.1f} % von ".replace(".", ",") + size(p.total), f"{size(p.speed)}/s" if p.speed else "", f"{size(p.bad)} unlesbar", duration(p.remaining)) if x)))
-    screen.line(f"Gelesen: {size(r.reader.map.ok * 4096)}, unlesbar: {size(r.reader.map.bad * 4096)}")
+        ", ".join(x for x in (tr("{}: {} % von {}", p.phase, number(100 * p.done / max(1, p.total), 1), size(p.total)), f"{size(p.speed)}/s" if p.speed else "", tr("{} unlesbar", size(p.bad)), duration(p.remaining)) if x)))
+    screen.line(tr("Gelesen: {}, unlesbar: {}", size(r.reader.map.ok * 4096), size(r.reader.map.bad * 4096)))
 
 
 def _search(r, screen: Screen, **options) -> None:
     from .core.report import files, size
-    count = r.search_files(**options, on_step=lambda i, n: screen.status(f"Suche: {size(i)} von {size(n)}"), on_progress=_progress(screen))
-    screen.line(f"{files(count)} gefunden.")
+    count = r.search_files(**options, on_step=lambda i, n: screen.status(tr("Suche: {} von {}", size(i), size(n))), on_progress=_progress(screen))
+    screen.line(tr("{} gefunden.", files(count)))
     _finish(r, screen)
 
 
 def _finish(r, screen: Screen, extra: list[Path] = [], *, repair: bool = True) -> None:   # noqa: B006 – wird nur gelesen
     from .core import report
     if repair:
-        page = r.finish(extra, lambda what, i, n: screen.status(f"{what}: {i} von {n}"))
+        page = r.finish(extra, lambda what, i, n: screen.status(tr("{}: {} von {}", what, i, n)))
     else:
         page = report.write(r.session)
     screen.line()
     for state, n, total in report.summary(report.lines(r.session)):
-        screen.line(f"  {state:15s} {report.files(n, 6)}  {report.size(total):>9s}")
-    screen.line(f"\nErgebnisse: {r.session.folder}\nBericht:    {page}")
+        screen.line(f"  {tr(state):15s} {report.files(n, 6)}  {report.size(total):>9s}")
+    screen.line("\n" + tr("Ergebnisse: {}\nBericht:    {}", r.session.folder, page))
 
 
 def _drive_commands(a: argparse.Namespace, screen: Screen) -> int:
@@ -212,20 +231,20 @@ def _drive_commands(a: argparse.Namespace, screen: Screen) -> int:
                         _volume(r, a, screen)
                     except RettungError:
                         pass
-                h, p, advice = r.diagnose(on_step=lambda p: screen.status(f"Leseprobe: {p.tried} Stücke, {p.failed} unlesbar"))
-                screen.line(f"{r.session.get('quelle')}: {advice.title}\n\n{advice.text}\n\nEigenangaben: {h.level} – {'; '.join(h.notes)}")
-                screen.line(f"Leseprobe: {p.failed} von {p.tried} Stücken unlesbar, {1000 * p.seconds_ok:.0f} ms je lesbarem Stück")
+                h, p, advice = r.diagnose(on_step=lambda p: screen.status(tr("Leseprobe: {} Stücke, {} unlesbar", p.tried, p.failed)))
+                screen.line(f"{r.session.get('quelle')}: {advice.title}\n\n{advice.text}\n\n" + tr("Eigenangaben: {} – {}", tr(h.level), "; ".join(h.notes)))
+                screen.line(tr("Leseprobe: {} von {} Stücken unlesbar, {} ms je lesbarem Stück", p.failed, p.tried, f"{1000 * p.seconds_ok:.0f}"))
             elif a.befehl == "dateien":
                 fs = _volume(r, a, screen, show=not a.ordner)
                 nodes = match(fs, a.ordner) if a.ordner else [("", fs.root())]
                 if not nodes:
-                    raise RettungError(f"{a.ordner} wurde nicht gefunden.")
+                    raise RettungError(tr("{} wurde nicht gefunden.", a.ordner))
                 from .core.report import size
                 for path, node in nodes:
                     listing = fs.complete(node, r._tick) if node.is_dir else None
-                    screen.line(f"\n{path or '/'}" + (f"   ({listing.damaged} Listenteile unlesbar)" if listing and listing.damaged else ""))
+                    screen.line(f"\n{path or '/'}" + (f"   ({tr('{} Listenteile unlesbar', listing.damaged)})" if listing and listing.damaged else ""))
                     for n in sorted(listing.nodes if listing else [node], key=lambda n: (not n.is_dir, n.name.casefold())):
-                        screen.line(f"  {'Ordner' if n.is_dir else size(n.size):>9s}  {n.name}")
+                        screen.line(f"  {tr('Ordner') if n.is_dir else size(n.size):>9s}  {n.name}")
             elif a.befehl == "weiter" and r.job.get("art") == "abbild":
                 _image(r, screen, used_only=r.job["belegt"], retries=r.job["wiederholungen"])
             elif a.befehl == "weiter" and r.job.get("art") == "suchen":
@@ -235,23 +254,23 @@ def _drive_commands(a: argparse.Namespace, screen: Screen) -> int:
                 if a.befehl == "retten":
                     fs = _volume(r, a, screen)
                     for pattern in a.pfad or [""]:
-                        screen.status(f"Suche {pattern or 'alle Dateien'} …")
+                        screen.status(tr("Suche {} …", pattern or tr("alle Dateien")))
                         hits = match(fs, pattern, r._tick)
                         if not hits:
-                            screen.line(f"Achtung: Zu {pattern} wurde nichts gefunden.")
+                            screen.line(tr("Achtung: {}", tr("Zu {} wurde nichts gefunden.", pattern)))
                         items += hits
                     if not items:
-                        raise RettungError("Es gibt nichts zu retten.")
+                        raise RettungError(tr("Es gibt nichts zu retten."))
                 r.rescue_files(items, Policy(retries=getattr(a, "wiederholungen", 3)), _progress(screen))
                 _finish(r, screen, getattr(a, "kopien", []), repair=not getattr(a, "ohne_reparatur", False))
             elif a.befehl == "nachlesen":
                 known = {p for p, in r.session.db.execute("SELECT pfad FROM dateien")}
                 if unknown := [p for p in a.pfad if p not in known]:
-                    raise RettungError(f"Steht nicht im Bericht dieser Rettung: {', '.join(unknown)}")
+                    raise RettungError(tr("Steht nicht im Bericht dieser Rettung: {}", ", ".join(unknown)))
                 r.guard()
                 f = FileRescue(r.session, r.reader, r.fs or r.reopen_volume(), on_progress=_progress(screen))
                 won = f.focus(a.pfad, a.minuten)
-                screen.line(f"{won} Stücke nachgeholt.")
+                screen.line(tr("{} Stücke nachgeholt.", won))
                 _finish(r, screen)
             elif a.befehl == "abbild":
                 if a.nur_belegt:
@@ -259,36 +278,36 @@ def _drive_commands(a: argparse.Namespace, screen: Screen) -> int:
                 _image(r, screen, used_only=a.nur_belegt, retries=a.wiederholungen)
                 if a.datei:
                     from .core.report import size
-                    missing = r.export(a.datei, lambda i, n: screen.status(f"Abbild schreiben: {size(i)} von {size(n)}"))
-                    screen.line(f"Abbild: {a.datei} ({size(missing)} fehlen, siehe Mapfile)")
+                    missing = r.export(a.datei, lambda i, n: screen.status(tr("Abbild schreiben: {} von {}", size(i), size(n))))
+                    screen.line(tr("Abbild: {} ({} fehlen, siehe Mapfile)", a.datei, size(missing)))
             elif a.befehl == "suchen":
                 within = None
                 if a.partition:                            # muss nicht lesbar sein, gerade dann lohnt die Suche
                     v = next(iter(r.volumes()[a.partition - 1:a.partition]), None)
                     if not v:
-                        raise RettungError(f"Partition {a.partition} gibt es nicht.")
+                        raise RettungError(tr("Partition {} gibt es nicht.", a.partition))
                     within = v.start, v.size
                 _search(r, screen, kinds=kinds, everywhere=a.ueberall, within=within)
             elif a.befehl == "geloescht":
                 import fnmatch
                 fs = _volume(r, a, screen)
                 if not fs.can_undelete:
-                    raise RettungError(f"Bei {fs.kind} lassen sich gelöschte Dateien nicht über das Verzeichnis finden. Bitte 'suchen' verwenden.")
+                    raise RettungError(tr("Bei {} lassen sich gelöschte Dateien nicht über das Verzeichnis finden. Bitte 'suchen' verwenden.", fs.kind))
                 hits = [(p, n) for p, n in r.deleted_files() if not a.pfad or any(fnmatch.fnmatch(p.casefold(), m.casefold()) or fnmatch.fnmatch(n.name.casefold(), m.casefold()) for m in a.pfad)]
                 if not a.pfad:
                     from .core.report import size
                     for p, n in hits:
                         screen.line(f"  {size(n.size):>9s}  {p}")
-                    screen.line(f"\n{len(hits)} gelöschte Dateien. Zum Retten: --pfad MUSTER")
+                    screen.line("\n" + tr("{} gelöschte Dateien. Zum Retten: --pfad MUSTER", len(hits)))
                 elif not hits:
-                    raise RettungError("Dazu wurde keine gelöschte Datei gefunden. Ohne --pfad erscheint die ganze Liste.")
+                    raise RettungError(tr("Dazu wurde keine gelöschte Datei gefunden. Ohne --pfad erscheint die ganze Liste."))
                 else:
-                    r.rescue_files([(f"Gelöscht/{p}", n) for p, n in hits], Policy(), _progress(screen))
+                    r.rescue_files([(f"{r.session.tr('Gelöscht')}/{p}", n) for p, n in hits], Policy(), _progress(screen))
                     _finish(r, screen)
             elif a.befehl == "nachbereiten":
                 _finish(r, screen, a.kopien)
     except Cancelled:
-        screen.line(f"\nAngehalten. Der Stand ist gespeichert. Fortsetzen mit:\n  rettungsanker weiter \"{r.session.folder}\"")
+        screen.line("\n" + tr("Angehalten. Der Stand ist gespeichert. Fortsetzen mit:\n  rettungsanker weiter \"{}\"", r.session.folder))
         return 130
     return 0
 
@@ -299,7 +318,7 @@ def _kinds(text: str) -> set[str] | None:
     known = {k[0] for k in KINDS} | set(FAMILY)
     wanted = {"jpg" if k == "jpeg" else k for k in (x.strip().casefold().lstrip(".") for x in text.split(",")) if k}
     if wanted - known:
-        raise RettungError(f"Diese Dateiart erkennt die Suche nicht: {', '.join(sorted(wanted - known))}. Möglich sind: {', '.join(sorted(known))}")
+        raise RettungError(tr("Diese Dateiart erkennt die Suche nicht: {}. Möglich sind: {}", ", ".join(sorted(wanted - known)), ", ".join(sorted(known))))
     return wanted or None
 
 
@@ -307,7 +326,7 @@ def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
     from .core import gaps as gp
     from .repair import NotRepairable, repair, siblings, verify
     if a.karte and len(a.dateien) > 1:
-        raise RettungError("Ein Mapfile gehört immer zu genau einer Datei.")
+        raise RettungError(tr("Ein Mapfile gehört immer zu genau einer Datei."))
     failed = 0
     if a.nach:
         a.nach.mkdir(parents=True, exist_ok=True)
@@ -331,12 +350,12 @@ def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
             screen.line(f"{path.name}: {e}")
             failed += 1
             continue
-        target = (a.nach or path.parent) / ((path.name if a.nach else f"{path.stem} (repariert){path.suffix}") + r.ext)
+        target = (a.nach or path.parent) / ((path.name if a.nach else f"{path.stem} ({tr('repariert')}){path.suffix}") + r.ext)
         try:
             with open(target, "xb") as f:
                 f.write(r.data)
         except FileExistsError:
-            screen.line(f"{path.name}: {target} gibt es schon, nichts überschrieben.")
+            screen.line(tr("{}: {} gibt es schon, nichts überschrieben.", path.name, target))
             failed += 1
             continue
         v = verify.verify(r.data, path.name)
@@ -348,8 +367,11 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError):          # umgeleitet auf etwas, das kein echter Datenstrom ist
             stream.reconfigure(errors="replace")           # ein Zeichen, das das Terminal nicht kennt, ist kein Grund abzubrechen
+    argv = _language(sys.argv[1:] if argv is None else argv)
     parser, screen = _parser(), Screen()
     a = parser.parse_args(argv)
+    if a.sprache:                                              # abgekürzt angegeben, das erkennt erst dieser Durchgang
+        language.use(a.sprache)
     try:
         if a.befehl in (None, "oberflaeche"):
             if a.befehl is None and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
@@ -361,8 +383,8 @@ def main(argv: list[str] | None = None) -> int:
             from .core.devices import drives
             from .core.report import size
             for d in drives():
-                kind = "SSD" if d.ssd else "Festplatte"
-                screen.line(f"{d.node:14s} {size(d.size):>8s}  {d.name}  [{kind}{', USB' if d.bus == 'usb' else ''}{', dieses System' if d.system else ''}{', eingehängt' if d.mounted else ''}]")
+                about = ("SSD" if d.ssd else tr("Festplatte"), "USB" if d.bus == "usb" else "", tr("dieses System") if d.system else "", tr("eingehängt") if d.mounted else "")
+                screen.line(f"{d.node:14s} {size(d.size):>8s}  {d.name}  [{', '.join(filter(None, about))}]")
             return 0
         if a.befehl == "bericht":
             from .core import report
@@ -380,35 +402,35 @@ def main(argv: list[str] | None = None) -> int:
                     v = verify(path.read_bytes(), path.name)
                 except OSError as e:
                     bad += 1
-                    screen.line(f"nicht lesbar  {path}  ({e.strerror})")
+                    screen.line(f"{tr('nicht lesbar')}  {path}  ({e.strerror})")
                     continue
                 bad += v.good is False
-                screen.line(f"{'?' if v.good is None else 'in Ordnung' if v.good else 'BESCHÄDIGT':10s}  {path}  ({v.text})")
+                screen.line(f"{'?' if v.good is None else tr('in Ordnung') if v.good else tr('BESCHÄDIGT'):10s}  {path}  ({v.text})")
             return 1 if bad else 0
         if a.befehl == "ueben":
             from .core.recovery import Recovery
             from .core.rescue import Policy
             with Recovery.practice(a.ziel, on_log=screen.log) as r:
                 signal.signal(signal.SIGINT, lambda *_: r.stop())
-                screen.line(f"Übungslaufwerk angelegt in {r.session.folder}")
+                screen.line(tr("Übungslaufwerk angelegt in {}", r.session.folder))
                 fs = r.open_volume(r.volumes()[0])
                 _, _, advice = r.diagnose(6)
-                screen.line(f"Diagnose: {advice.title}. {advice.text}\n")
+                screen.line(tr("Diagnose: {}. {}", advice.title, advice.text) + "\n")
                 r.rescue_files([("", fs.root())], Policy(retries=2), _progress(screen))
                 _finish(r, screen)
             return 0
         return _drive_commands(a, screen)
     except Cancelled:
-        screen.line("\nAngehalten.")
+        screen.line("\n" + tr("Angehalten."))
         return 130
     except KeyboardInterrupt:
-        screen.line("\nAbgebrochen.")
+        screen.line("\n" + tr("Abgebrochen."))
         return 130
     except SourceGone:
-        screen.line("\nDas Laufwerk antwortet nicht mehr. Der Stand ist gespeichert; nach dem Wiederanstecken mit 'weiter' fortsetzen.")
+        screen.line("\n" + tr("Das Laufwerk antwortet nicht mehr. Der Stand ist gespeichert; nach dem Wiederanstecken mit 'weiter' fortsetzen."))
         return 2
     except sqlite3.Error as e:
-        screen.line(f"\nDer Stand der Rettung lässt sich nicht speichern ({e}). Ist das Ziel voll oder schreibgeschützt?")
+        screen.line("\n" + tr("Der Stand der Rettung lässt sich nicht speichern ({}). Ist das Ziel voll oder schreibgeschützt?", e))
         return 1
     except (RettungError, OSError) as e:
         screen.line("\n" + (str(e) if isinstance(e, RettungError) else f"{e.strerror}: {e.filename or ''}"))

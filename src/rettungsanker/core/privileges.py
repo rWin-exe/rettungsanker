@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .. import helper
 from ..errors import RettungError, SourceGone
+from ..language import tr
 
 HELPER = Path(helper.__file__).resolve()
 
@@ -25,7 +26,7 @@ def elevate() -> list[str]:
         return ["pkexec"]
     if sys.stdin and sys.stdin.isatty() and (tool := next(filter(shutil.which, ("sudo", "doas")), None)):
         return [tool]
-    raise RettungError("Für den Zugriff auf Laufwerke wird das Programm pkexec (Paket polkit) benötigt.")
+    raise RettungError(tr("Für den Zugriff auf Laufwerke wird das Programm pkexec (Paket polkit) benötigt."))
 
 
 class Access:
@@ -49,7 +50,7 @@ class Access:
             self._process = subprocess.Popen(command, stdin=theirs, stdout=subprocess.DEVNULL)
         except OSError as e:
             ours.close()
-            raise RettungError(f"Das Hilfsprogramm lässt sich nicht starten: {e.strerror}") from e
+            raise RettungError(tr("Das Hilfsprogramm lässt sich nicht starten: {}", e.strerror)) from e
         finally:
             theirs.close()
         self._sock = ours
@@ -57,10 +58,10 @@ class Access:
             hello, _ = self._exchange({"befehl": "hallo"})
         except RettungError as e:
             self.close()
-            raise RettungError("Ohne Passwort kann das Programm nicht auf das Laufwerk zugreifen.") from e
+            raise RettungError(tr("Ohne Passwort kann das Programm nicht auf das Laufwerk zugreifen.")) from e
         if hello.get("version") != helper.VERSION:
             self.close()
-            raise RettungError("Das Hilfsprogramm passt nicht zu dieser Programmversion.")
+            raise RettungError(tr("Das Hilfsprogramm passt nicht zu dieser Programmversion."))
 
     def _exchange(self, message: dict) -> tuple[dict, int]:
         assert self._sock is not None
@@ -69,9 +70,9 @@ class Access:
             # nicht socket.recv_fds: Das reserviert für den Dateizeiger zu wenig Platz, und FreeBSD verwirft ihn dann
             data, extra, _, _ = self._sock.recvmsg(1 << 18, socket.CMSG_SPACE(4))
         except OSError as e:
-            raise RettungError("Die Verbindung zum Hilfsprogramm ist abgebrochen.") from e
+            raise RettungError(tr("Die Verbindung zum Hilfsprogramm ist abgebrochen.")) from e
         if not data:
-            raise RettungError("Das Hilfsprogramm wurde beendet.")
+            raise RettungError(tr("Das Hilfsprogramm wurde beendet."))
         fds = [int.from_bytes(d[:4], sys.byteorder) for level, kind, d in extra if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS)]
         return json.loads(data), fds[0] if fds else -1
 
@@ -91,14 +92,14 @@ class Access:
             raise self._translated(e.errno, e.strerror) from e
         reply, fd = self.ask("oeffnen", node)
         if fd < 0:
-            raise self._translated(reply.get("errno"), reply.get("fehler", "unbekannter Fehler"))
+            raise self._translated(reply.get("errno"), tr(reply.get("fehler", "unbekannter Fehler")))   # das Hilfsprogramm kennt die Sprache nicht
         return fd
 
     @staticmethod
     def _translated(code: int | None, text: str) -> Exception:
         if code in (errno.ENOMEDIUM, errno.ENXIO, errno.ENODEV, errno.ENOENT):
             return SourceGone(text)
-        return RettungError(f"Das Laufwerk lässt sich nicht öffnen: {text}")
+        return RettungError(tr("Das Laufwerk lässt sich nicht öffnen: {}", text))
 
     def smart(self, node: str) -> dict:
         reply, _ = self.ask("smart", node)
@@ -127,10 +128,10 @@ class Access:
 class Awake:
     """Ruhezustand während der Rettung verhindern."""
 
-    def __init__(self, reason: str = "Datenrettung läuft"):
+    def __init__(self) -> None:
         self._process = None
         if tool := shutil.which("systemd-inhibit"):
-            self._process = subprocess.Popen([tool, "--what=sleep:idle:handle-lid-switch", "--who=Rettungsanker", f"--why={reason}", "sleep", "infinity"],
+            self._process = subprocess.Popen([tool, "--what=sleep:idle:handle-lid-switch", "--who=Rettungsanker", f"--why={tr('Datenrettung läuft')}", "sleep", "infinity"],
                                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def close(self) -> None:

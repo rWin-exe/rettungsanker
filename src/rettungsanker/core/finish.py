@@ -20,8 +20,10 @@ from dataclasses import dataclass, field
 from heapq import nsmallest
 from pathlib import Path
 
+from .. import language
 from ..errors import TargetError
 from ..fs.base import find_gaps
+from ..language import tr
 from . import gaps as gp
 from .merge import Item, evidence, fill_exact, fill_proven
 from .reader import Reader
@@ -55,6 +57,12 @@ class Outcome:
 Fixed = tuple[str, list[str], float, bool | None, bool, str]
 
 
+def _begin(code: str) -> None:
+    """Start eines Hilfsprozesses. Von der eingestellten Sprache weiß er nichts, und Strg+C behandelt das Hauptprogramm."""
+    language.use(code)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
 def _work(path: str, source: str, gaps: list[gp.Gap], target: str, memory: int, similar: list[tuple[str, list[gp.Gap]]]) -> Fixed | str:
     """Läuft in einem eigenen Prozess: Ein Absturz oder Speichermangel betrifft nur diese Datei."""
     from ..repair import NotRepairable, repair, verify
@@ -72,9 +80,9 @@ def _work(path: str, source: str, gaps: list[gp.Gap], target: str, memory: int, 
     except NotRepairable as e:
         return str(e)
     except MemoryError:
-        return "Für die Reparatur reicht der Arbeitsspeicher nicht."
+        return tr("Für die Reparatur reicht der Arbeitsspeicher nicht.")
     except OSError as e:
-        return f"Schreiben fehlgeschlagen: {e.strerror}"
+        return tr("Schreiben fehlgeschlagen: {}", e.strerror)
 
 
 @dataclass(slots=True)
@@ -102,8 +110,6 @@ class _Workshop:
     wieder abstürzt, war der Schuldige, und alle anderen Dateien werden trotzdem repariert.
     """
 
-    CRASHED = "Die Reparatur ist abgestürzt. Die Rohfassung bleibt erhalten."
-
     def __init__(self, workers: int, work: Callable[..., Fixed | str]):
         self.workers, self.work = workers, work
         self._running: dict[Future, tuple[_Job, tuple]] = {}
@@ -112,7 +118,7 @@ class _Workshop:
 
     def _open(self) -> ProcessPoolExecutor:
         """Ein eigener kleiner Prozess startet die Helfer: Die Oberfläche hat mehrere Threads und darf sich nicht selbst verdoppeln."""
-        return ProcessPoolExecutor(self.workers, multiprocessing.get_context("forkserver"), signal.signal, (signal.SIGINT, signal.SIG_IGN))   # Strg+C behandelt das Hauptprogramm
+        return ProcessPoolExecutor(self.workers, multiprocessing.get_context("forkserver"), _begin, (language.current,))
 
     def run(self, jobs: Iterator[tuple[_Job, tuple]], tick: Callable[[], None]) -> Iterator[tuple[_Job, Fixed | str]]:
         while True:
@@ -129,7 +135,7 @@ class _Workshop:
                 except BrokenProcessPool:
                     crashed.append((job, arguments))
                 except Exception as e:                     # noqa: BLE001 – auch ein Programmfehler darf nur diese eine Datei betreffen
-                    yield job, f"Die Reparatur ist gescheitert ({type(e).__name__}: {e})."
+                    yield job, tr("Die Reparatur ist gescheitert ({}: {}).", type(e).__name__, e)
                 else:
                     yield job, result
             if crashed:
@@ -137,7 +143,7 @@ class _Workshop:
                 self.stop()
                 self._running, self._pool = {}, self._open()
                 if len(crashed) == 1:
-                    yield crashed[0][0], self.CRASHED
+                    yield crashed[0][0], tr("Die Reparatur ist abgestürzt. Die Rohfassung bleibt erhalten.")
                 else:
                     self._suspects += crashed
 
@@ -194,13 +200,13 @@ class Finisher:
         old, rating = self.old.pop(ident, ("", ""))
         self.db.execute("UPDATE dateien SET repariert = NULL, bewertung = NULL WHERE id = ?", (ident,))
         p = Path(old)
-        if not old or not p.is_file() or not p.resolve().is_relative_to((self.session.folder / REPAIRED).resolve()):
+        if not old or not p.is_file() or not p.resolve().is_relative_to((self.session.folder / self.session.tr(REPAIRED)).resolve()):
             return
         size, time = json.loads(rating).get("stempel") or (-1, 0)
         if p.stat().st_size == size and abs(p.stat().st_mtime_ns - time) < 2_100_000_000:   # beim Kopieren auf ein anderes Laufwerk wird die Zeit gerundet
             p.unlink()
         else:
-            self.session.log(f"Von dir geänderte Datei bleibt erhalten: {p.name}")
+            self.session.log(tr("Von dir geänderte Datei bleibt erhalten: {}", p.name))
 
     def _rest(self, ident: int) -> int:
         """So viele Bytes fehlten der früheren Fassung noch. Version 1.0.0 merkte sich das nur bei vollständigen."""
@@ -265,7 +271,7 @@ class Finisher:
         for o in self._copies({i.size for i in items.values() if i.gaps}, extra):
             by_size[o.size].append(o)
         for k, (i, path, raw, mtime, _) in enumerate(damaged):
-            self.step("Kopien vergleichen", k, len(damaged))
+            self.step(tr("Kopien vergleichen"), k, len(damaged))
             self.tick()
             others = [o for o in by_size[items[i].size] if o.path != raw]
             if not others:
@@ -275,7 +281,7 @@ class Finisher:
             try:
                 shutil.copyfile(raw, copy)
             except OSError as e:
-                raise TargetError(f"Kopieren fehlgeschlagen: {e.strerror}") from e
+                raise TargetError(tr("Kopieren fehlgeschlagen: {}", e.strerror)) from e
             item = Item(copy, items[i].size, list(items[i].gaps))
             found = [p for p, _ in fill_exact([item], others, self.tick).get(copy, ())]
             if not found:
@@ -284,7 +290,7 @@ class Finisher:
             items[i] = item
             m = self.merged[i] = _Merged(copy, [self._origin(p) for p in found], [str(p) for p in found if not p.is_relative_to(self.session.folder)])
             if not item.gaps:
-                self._finish(i, copy, mtime, Outcome("Kopie", [f"vollständig ergänzt aus: {', '.join(m.names)}"], 0.0, True), path)
+                self._finish(i, copy, mtime, Outcome("Kopie", [tr("vollständig ergänzt aus: {}", ", ".join(m.names))], 0.0, True), path)
 
     def _origin(self, p: Path) -> str:
         """Eigene Dateien ohne den Ergebnisordner davor, fremde mit vollem Pfad"""
@@ -300,7 +306,7 @@ class Finisher:
         target = self.session.move(file, REPAIRED, path + ext)
         set_time(target, mtime)
         self.db.execute("UPDATE dateien SET repariert = ?, bewertung = ? WHERE id = ?", (str(target), o.text(target), ident))
-        self.session.log(f"{o.method}: {path} – {'; '.join(o.notes)}")
+        self.session.log(f"{tr(o.method)}: {path} – {'; '.join(o.notes)}")
 
     def _repair(self, damaged: list) -> None:
         items, merged = self.items, self.merged
@@ -317,9 +323,9 @@ class Finisher:
                 if proven := self._proven(path, source, items[i], raw):   # Prüfsumme belegt den Originalzustand
                     (target := self.folder / str(i)).write_bytes(proven[0])
                     origin = [*(merged[i].names if i in merged else []), *proven[1]]
-                    self._finish(i, target, mtime, Outcome("Kopie", [*([f"ergänzt aus: {', '.join(origin)}"] if origin else []), "Prüfsumme stimmt"], 0.0, True, True), path)
+                    self._finish(i, target, mtime, Outcome("Kopie", [*([tr("ergänzt aus: {}", ", ".join(origin))] if origin else []), tr("Prüfsumme stimmt")], 0.0, True, True), path)
                 elif items[i].size > LIMIT:
-                    self._refused(i, "Datei ist für die Reparatur zu groß.", mtime, path)
+                    self._refused(i, tr("Datei ist für die Reparatur zu groß."), mtime, path)
                 else:
                     job = _Job(i, path, source, mtime, self.folder / str(i))
                     yield job, (path, str(source), items[i].gaps, str(job.target), memory, similar(path, items[i].size))
@@ -330,7 +336,7 @@ class Finisher:
         try:
             for job, r in shop.run(jobs(), self.tick):
                 count += 1
-                self.step("Dateien reparieren", count, len(todo))
+                self.step(tr("Dateien reparieren"), count, len(todo))
                 if isinstance(r, str):
                     self._refused(job.ident, r, job.mtime, job.path)
                 else:
@@ -338,12 +344,12 @@ class Finisher:
                 self.db.commit()
         finally:
             shop.stop()
-        self.step("Dateien reparieren", len(todo), len(todo))
+        self.step(tr("Dateien reparieren"), len(todo), len(todo))
 
     def _accept(self, job: _Job, result: Fixed) -> None:
         method, notes, estimated, good, strong, ext = result   # ext: anderes Format, z. B. ZIP statt 7z
         if m := self.merged.get(job.ident):
-            notes.append(f"teilweise ergänzt aus: {', '.join(m.names)}")
+            notes.append(tr("teilweise ergänzt aus: {}", ", ".join(m.names)))
         if method == "Text":
             good = None                                        # gekennzeichnete Lücken sind keine geprüfte Reparatur
         proven = strong and estimated == 0 and not ext
@@ -374,7 +380,7 @@ class Finisher:
         if ident in self.old and (not m or self._rest(ident) <= rest):   # die frühere Fassung ist besser als keine
             return
         if m:                                                  # wenigstens die teilweise ergänzte Fassung behalten
-            self._finish(ident, m.file, mtime, Outcome("Kopie", [f"teilweise ergänzt aus: {', '.join(m.names)}", why], 0.0, False, rest=rest), path)
+            self._finish(ident, m.file, mtime, Outcome("Kopie", [tr("teilweise ergänzt aus: {}", ", ".join(m.names)), why], 0.0, False, rest=rest), path)
         else:
             self.db.execute("UPDATE dateien SET bewertung = ? WHERE id = ?", (Outcome("", [why], 0.0, False, rest=rest).text(), ident))
 

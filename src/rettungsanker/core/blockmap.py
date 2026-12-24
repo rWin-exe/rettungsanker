@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterator
 
 import numpy as np
 
+from ..language import tr
+
 UNTRIED = 0          # noch nie versucht
 CHUNK_FAILED = 1     # ein größerer Lesevorgang ist gescheitert, dieses Stück selbst ist noch nicht einzeln geprüft
 FIRST_BAD = 2        # 2..254: einzeln gescheitert, Wert - 1 = Zahl der Versuche
@@ -167,7 +169,7 @@ class BlockMap:
     # -- Austausch mit GNU ddrescue
     def to_ddrescue(self, block: int, size: int) -> str:
         """Als ddrescue-Mapfile ('+' gelesen, '-' kaputt, '*' offen nach Fehler, '?' unversucht)."""
-        lines = ["# Mapfile. Erstellt von Rettungsanker", "# current_pos  current_status  current_pass", "0x00000000     ?               1", "#      pos        size  status"]
+        lines = [tr("# Mapfile. Erstellt von Rettungsanker"), "# current_pos  current_status  current_pass", "0x00000000     ?               1", "#      pos        size  status"]
         kinds = (("+", lambda a: a == OK), ("?", lambda a: a == UNTRIED), ("*", lambda a: a == CHUNK_FAILED), ("-", lambda a: (a >= FIRST_BAD) & (a < OK)))
         rows = sorted((f, n, s) for s, t in kinds for f, n in self.runs(0, self.blocks, t))
         for f, n, s in rows:

@@ -14,6 +14,10 @@ class SafetyError(RettungError):
     """Eine Sicherheitsprüfung hat den Vorgang verweigert."""
 
 
+class InUse(SafetyError):
+    """Die Sitzung ist schon in einem anderen Fenster geöffnet."""
+
+
 class NotStored(RettungError):
     """Auf dem Laufwerk liegt nur ein Platzhalter für eine Datei in der Cloud."""
 

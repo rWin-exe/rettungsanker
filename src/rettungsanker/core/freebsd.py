@@ -10,6 +10,8 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass
 
+from ..language import tr
+
 Mount = tuple[str, str, str, str]                          # Einhängepunkt, Gerät, Dateisystem, Optionen
 SOLID = ("nda", "nvd", "mmcsd", "md", "vtbd")              # melden keine Drehzahl, haben aber sicher keine
 
@@ -85,7 +87,7 @@ def listing(tree: Geom | None = None, mounted: list[Mount] | None = None) -> dic
         if kind not in ("PART", "LABEL"):                  # reichen Zugriffe nur weiter
             for b in tree.base([k], ("PART", "DISK", "MD")):
                 if not uses[b]:
-                    uses[b].append({"SWAP": "[SWAP]", "ZFS::VDEV": "ZFS", "DEV": "von einem Programm benutzt"}.get(kind, kind))
+                    uses[b].append({"SWAP": "[SWAP]", "ZFS::VDEV": "ZFS", "DEV": tr("von einem Programm benutzt")}.get(kind, kind))
 
     def entry(k: str, p: Provider) -> dict:
         speed = p.config.get("rotationrate", "unknown")

@@ -6,6 +6,7 @@ import struct
 import numpy as np
 
 from ..core.gaps import Gap, normalize, overlaps
+from ..language import tr
 from . import NotRepairable, Result
 
 ORDER, CONTEXT = 400, 6000
@@ -71,7 +72,7 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
     frame = channels * bits // 8
     dtype = {(1, 8): "u1", (1, 16): "<i2", (1, 32): "<i4", (3, 32): "<f4", (3, 64): "<f8"}.get((kind, bits))
     if frame == 0 or (dtype is None and (kind, bits) != (1, 24)):
-        raise NotRepairable("Dieses WAV-Format wird nicht unterstützt.")
+        raise NotRepairable(tr("Dieses WAV-Format wird nicht unterstützt."))
     n = (end - start) // frame
     if dtype is None:                                         # 24 Bit: auf 32 Bit erweitern
         raw = np.frombuffer(data, np.uint8, n * frame, start).reshape(n, channels, 3)
@@ -96,7 +97,7 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
     else:
         body = s.tobytes()
     lost = sum(b - a for a, b in holes)
-    notes = [f"{len(holes)} Aussetzer (zusammen {lost / rate:.1f} s von {n / rate:.0f} s) überbrückt"]
+    notes = [tr("{} Aussetzer (zusammen {} s von {} s) überbrückt", len(holes), f"{lost / rate:.1f}", f"{n / rate:.0f}")]
     if rebuilt:
-        notes.append("Dateikopf fehlte: 44,1 kHz, Stereo, 16 Bit angenommen")
+        notes.append(tr("Dateikopf fehlte: 44,1 kHz, Stereo, 16 Bit angenommen"))
     return Result(head + body + data[start + n * frame:], "Audio (WAV)", notes, lost / max(1, n))

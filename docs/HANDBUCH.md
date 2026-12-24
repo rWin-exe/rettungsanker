@@ -1,5 +1,7 @@
 # Handbuch
 
+<p><a href="MANUAL.md"><img src="bilder/sprache-de.svg" height="36" alt="Sprache: Deutsch – switch to English"></a></p>
+
 ## Zuerst das Wichtigste
 
 - **Nichts reparieren, formatieren oder überprüfen lassen**, bevor die Dateien gerettet sind – auch nicht von Windows.
@@ -77,6 +79,12 @@ rettungsanker pruefen *.png *.zip
 ```
 
 `Strg+C` hält an und sichert den Stand; `weiter` setzt auch eine Suche oder ein Abbild fort. `**` steht für beliebig viele Ordner. `rettungsanker BEFEHL --help` erklärt alle Angaben.
+
+## Sprache
+
+Das Programm richtet sich nach dem System: Deutsch, wo Deutsch eingestellt ist, sonst Englisch. Unten links auf der Startseite lässt es sich umschalten, das gilt dann auch für die Befehlszeile und beim nächsten Start. `--sprache en` stellt nur einen einzelnen Aufruf um.
+
+Befehle und Angaben haben in beiden Sprachen einen Namen, etwa `retten --ziel` und `recover --target`. Es gelten immer beide, Skripte laufen also überall. Ein Rettungsordner behält die Namen der Sprache, in der er angelegt wurde, auch wenn du ihn später in der anderen fortsetzt. Hinweise zu einzelnen Dateien, die schon im Bericht stehen, bleiben ebenfalls in der früheren Sprache.
 
 ## Grenzen
 

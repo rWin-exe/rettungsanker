@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..core.gaps import Gap, clip, normalize, overlaps, total
+from ..language import tr
 from . import NotRepairable, Result, deflate
 
 OBJ = re.compile(rb"(?<![0-9])(\d{1,8})[ \r\n\t]+(\d{1,5})[ \r\n\t]+obj\b")
@@ -235,7 +236,7 @@ class Document:
                     from . import jpeg
                     r = jpeg.repair(self.stream(o), holes, "bild.jpg")
                     o.data = r.data
-                    self.notes.append(f"Bild: {r.notes[0]}")
+                    self.notes.append(tr("Bild: {}", r.notes[0]))
                 elif re.search(rb"/Subtype\s*/Image", head) and b"FlateDecode" in head:
                     self._image(o, holes)
                 elif re.search(rb"/(?:FontFile|Length1|Type1C|CIDFontType0C|OpenType)", head) or self._is_font(o.number):
@@ -248,7 +249,7 @@ class Document:
                         b[x:y] = b" " * (y - x)
                     o.data = bytes(b)
                 else:
-                    raise NotRepairable("Verfahren unbekannt")
+                    raise NotRepairable(tr("Verfahren unbekannt"))
                 fixed += 1
             except (NotRepairable, ValueError, IndexError, struct.error, zlib.error):
                 gone += 1
@@ -264,7 +265,7 @@ class Document:
         for x in self.objects.values():
             x.head = re.sub(rb"/FontFile[23]?\s+" + str(o.number).encode() + rb"\s+\d+\s+R", b"", x.head)
         o.data, o.head = b"", b"<< >>"
-        self.notes.append("beschädigte eingebettete Schrift durch eine Standardschrift ersetzt")
+        self.notes.append(tr("beschädigte eingebettete Schrift durch eine Standardschrift ersetzt"))
 
     def _content(self, o: Obj, holes: list[Gap]) -> None:
         """Seiteninhalt: Anweisungen vor und nach der Lücke behalten, Klammerung wieder ausgleichen."""
@@ -273,7 +274,7 @@ class Document:
             v = deflate.merge(g)
             texts.append((g[0].first, np.where(v < 0, 0x20, v).astype(np.uint8).tobytes()))
         if not texts:
-            raise NotRepairable("Seiteninhalt nicht lesbar")
+            raise NotRepairable(tr("Seiteninhalt nicht lesbar"))
         out = b""
         for first, t in texts:
             if first:
@@ -288,7 +289,7 @@ class Document:
         if len(re.findall(rb"\bBT\b", out)) > len(re.findall(rb"\bET\b", out)):
             out += b"\nET"
         self._replace(o, out + b"\nQ" * max(0, extra))
-        self.notes.append("Seiteninhalt teilweise ergänzt")
+        self.notes.append(tr("Seiteninhalt teilweise ergänzt"))
 
     def _replace(self, o: Obj, content: bytes, *, keep_parameters: bool = False) -> None:
         o.data = zlib.compress(content, 7)
@@ -308,11 +309,11 @@ class Document:
         if b"ICCBased" in space and (r := REF.search(space)) and int(r.group(1)) in self.objects:
             colors = self.number(self.objects[int(r.group(1))].head, b"N", colors)
         if not 0 < width < 1 << 16 or not 0 < height < 1 << 16:
-            raise NotRepairable("Bildgröße unbekannt")
+            raise NotRepairable(tr("Bildgröße unbekannt"))
         row, z = (width * colors * bits + 7) // 8, self.stream(o)
         parts = deflate.pieces(z, holes, max_values=height * (row + 1) + 1, strict=False)
         if not parts:
-            raise NotRepairable("Bild nicht lesbar")
+            raise NotRepairable(tr("Bild nicht lesbar"))
         predictor = self.number(parameters, b"Predictor", 1)
         if predictor >= 10:
             from .png import RowSolver
@@ -324,7 +325,7 @@ class Document:
             image, guessed = self._plain_rows(parts, deflate.reaches_end(parts, z), height, row, colors if bits == 8 else 1)
             lines = image
         self._replace(o, lines.tobytes(), keep_parameters=predictor >= 10)
-        self.notes.append(f"Bild: {guessed} von {height} Zeilen ergänzt")
+        self.notes.append(tr("Bild: {} von {} Zeilen ergänzt", guessed, height))
 
     @staticmethod
     def _plain_rows(parts: list[deflate.Piece], anchored: bool, height: int, row: int, step: int) -> tuple[np.ndarray, int]:
@@ -375,7 +376,7 @@ class Document:
         roots = [n for n, o in self.objects.items() if re.search(rb"/Type\s*/Catalog\b", o.head)]
         pages = [n for n, o in sorted(self.objects.items(), key=lambda x: (x[1].start, x[0])) if re.search(rb"/Type\s*/Page(?![a-zA-Z])", o.head)]
         if not pages:
-            raise NotRepairable("Es ist keine Seite mehr lesbar.")
+            raise NotRepairable(tr("Es ist keine Seite mehr lesbar."))
         seen: list[int] = []
 
         def walk(n: int, depth: int) -> bool:
@@ -421,7 +422,7 @@ class Document:
             self.objects[root] = Obj(root, 0, 0, b"<</Type/Catalog/Pages %d 0 R>>" % tree)
         else:
             self.objects[root].head = re.sub(rb"/Pages\s+\d+\s+\d+\s+R", b"/Pages %d 0 R" % tree, self.objects[root].head) if top else self.objects[root].head[:2] + b"/Pages %d 0 R" % tree + self.objects[root].head[2:]
-        self.notes.append("Seitenverzeichnis neu aufgebaut")
+        self.notes.append(tr("Seitenverzeichnis neu aufgebaut"))
         return root
 
     def _count(self, kids: list[int], pages: list[int]) -> int:
@@ -483,16 +484,16 @@ class Document:
 
 def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
     if re.search(rb"/Encrypt\s+\d+\s+\d+\s+R", data):
-        raise NotRepairable("Verschlüsselte PDF-Dateien lassen sich nicht reparieren.")
+        raise NotRepairable(tr("Verschlüsselte PDF-Dateien lassen sich nicht reparieren."))
     doc = Document(data, gaps)
     if not doc.objects:
-        raise NotRepairable("In der PDF-Datei ist kein Objekt mehr lesbar.")
+        raise NotRepairable(tr("In der PDF-Datei ist kein Objekt mehr lesbar."))
     doc.expand()
     fixed, gone = doc.repair_streams()
     root = doc.page_tree()
     out = doc.write(root)
-    notes = [f"{fixed} beschädigte Bestandteile repariert" + (f", {gone} verloren" if gone else "")]
+    notes = [tr("{} beschädigte Bestandteile repariert", fixed) + (tr(", {} verloren", gone) if gone else "")]
     if doc.lost:
-        notes.append(f"{len(set(doc.lost) - set(doc.objects))} Objekte fehlen")
+        notes.append(tr("{} Objekte fehlen", len(set(doc.lost) - set(doc.objects))))
     notes += [f"{n} (×{doc.notes.count(n)})" if doc.notes.count(n) > 1 else n for n in dict.fromkeys(doc.notes)][:8]
     return Result(out, "PDF", notes, total(gaps) / len(data))

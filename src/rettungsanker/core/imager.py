@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..errors import SafetyError, TargetError
+from ..language import tr
 from .blockmap import CHUNK_FAILED, FIRST_BAD, OK, UNTRIED
 from .reader import Reader
 from .source import BLOCK
@@ -43,21 +44,21 @@ class Imager:
 
     def run(self, retries: int = 1, min_yield: float = 0.03) -> None:
         self._open = sum(n for a, size in self.areas for _, n in self.reader.map.untried(a, size))
-        self._phase("Heile Bereiche zügig lesen")
+        self._phase(tr("Heile Bereiche zügig lesen"))
         for a, n in self.areas:
             for first, count in self.reader.map.untried(a, n):
                 self._sweep(first, count)
-        self._phase("Übersprungene Bereiche lesen")
+        self._phase(tr("Übersprungene Bereiche lesen"))
         for a, n in reversed(self.areas):
             for first, count in reversed(self.reader.map.untried(a, n)):
                 self._backward(first, count)
-        self._phase("Fehlerzonen Stück für Stück lesen")
+        self._phase(tr("Fehlerzonen Stück für Stück lesen"))
         self._singles(lambda s: s == CHUNK_FAILED)
         for r in range(retries):
             before = self.reader.map.bad
             if not before:
                 break
-            self._phase(f"Kaputte Stücke erneut lesen ({r + 1}. Wiederholung)")
+            self._phase(tr("Kaputte Stücke erneut lesen ({}. Wiederholung)", r + 1))
             self._singles(lambda s: (s >= FIRST_BAD) & (s < OK))
             if (before - self.reader.map.bad) / before < min_yield:
                 break
@@ -117,7 +118,7 @@ def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda
     """Rohes Abbild (mit Löchern) und ddrescue-Mapfile schreiben. -> Zahl fehlender Bytes"""
     for p in (target, target.with_suffix(".mapfile")):
         if p.exists():
-            raise SafetyError(f"{p} existiert bereits. Es wird nichts überschrieben.")
+            raise SafetyError(tr("{} existiert bereits. Es wird nichts überschrieben.", p))
     done = 0
     try:
         with open(target, "xb") as f:
@@ -140,7 +141,7 @@ def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda
         if not isinstance(e, FileExistsError):
             target.unlink(missing_ok=True)                 # ein halbes Abbild sähe aus wie ein ganzes
         if isinstance(e, OSError):
-            raise TargetError(f"Das Abbild lässt sich nicht schreiben: {e.strerror}") from e
+            raise TargetError(tr("Das Abbild lässt sich nicht schreiben: {}", e.strerror)) from e
         raise
     return sum(n for _, n in reader.map.runs(0, reader.map.blocks, lambda s: s != OK)) * BLOCK
 

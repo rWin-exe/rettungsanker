@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 import xml.parsers.expat
 
+from ..language import tr
+
 TAG = re.compile(r"<(?:!--.*?-->|!\[CDATA\[.*?\]\]>|\?.*?\?>|!DOCTYPE[^>]*>|(/?)([A-Za-z_][\w.\-]*(?::[\w.\-]+)?)((?:\s+[\w:.\-]+\s*=\s*(?:\"[^\"<]*\"|'[^'<]*'))*)\s*(/?)>)", re.S)
 # Wo darf ein Element stehen? Nach einer Lücke wird bis dorthin geschlossen.
 PARENTS = {
@@ -26,8 +28,9 @@ def well_formed(text: str | bytes) -> bool:
         return False
 
 
-def heal(pieces: list[str], mark: str = " [… fehlt …] ") -> str:
+def heal(pieces: list[str]) -> str:
     """Lesbare Stücke zu einem wohlgeformten Dokument verbinden. Unvollständige Tags an den Rändern entfallen."""
+    mark = tr(" [… fehlt …] ")
     out: list[str] = []
     stack: list[str] = []
     tags = [[(m.group(2), bool(m.group(1))) for m in TAG.finditer(p) if m.group(2) and not m.group(4)] for p in pieces]

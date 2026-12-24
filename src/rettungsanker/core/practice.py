@@ -6,15 +6,17 @@ import random
 import struct
 import zipfile
 import zlib
+from itertools import islice
 from pathlib import Path
 
+from ..language import tr
 from .source import BLOCK, FaultySource, ImageSource
 
 SECTOR, PER_CLUSTER = 512, 8
 
 
 def _texts(rng: random.Random, n: int) -> str:
-    words = "die das ein Haus Garten Urlaub Rechnung heute morgen schreiben fahren Kinder Fotos Sommer Winter Arbeit Projekt Reise wichtig bitte danke Termin Vertrag Schule Musik".split()
+    words = tr("die das ein Haus Garten Urlaub Rechnung heute morgen schreiben fahren Kinder Fotos Sommer Winter Arbeit Projekt Reise wichtig bitte danke Termin Vertrag Schule Musik").split()
     return "\n".join(" ".join(rng.choice(words) for _ in range(11)) + "." for _ in range(n))
 
 
@@ -41,10 +43,14 @@ def _letter(rng: random.Random) -> bytes:
     ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
     body = "".join(f"<w:p><w:r><w:t>{line}</w:t></w:r></w:p>" for line in _texts(rng, 2600).split("\n"))
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
-        z.writestr("_rels/.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
-        z.writestr("word/document.xml", f'<?xml version="1.0" encoding="UTF-8"?><w:document {ns}><w:body>{body}</w:body></w:document>')
+    files = {
+        "[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        "_rels/.rels": '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        "word/document.xml": f'<?xml version="1.0" encoding="UTF-8"?><w:document {ns}><w:body>{body}</w:body></w:document>',
+    }
+    with zipfile.ZipFile(out, "w") as z:
+        for name, text in files.items():
+            z.writestr(zipfile.ZipInfo(name), text, zipfile.ZIP_DEFLATED)   # ohne die aktuelle Uhrzeit, damit jede Übung gleich ist
     return out.getvalue()
 
 
@@ -59,10 +65,10 @@ def _sound() -> bytes:
 
 def contents(seed: int = 7) -> dict[str, bytes]:
     r = random.Random(seed)
-    files = {f"Bilder/Urlaub {i}.jpg": _picture(r, "JPEG", (1280 + 64 * i, 860)) for i in range(1, 6)}
-    files |= {"Bilder/Bildschirmfoto.png": _picture(r, "PNG", (900, 560)), "Dokumente/Bewerbung.docx": _letter(r), "Dokumente/Einkaufsliste.txt": _texts(r, 20).encode(),
-              "Dokumente/Tagebuch.txt": _texts(r, 900).encode(), "Musik/Tonleiter.wav": _sound(), "Notizen für morgen.txt": _texts(r, 5).encode()}
-    files["Sicherung/Urlaub 2 (Kopie).jpg"] = files["Bilder/Urlaub 2.jpg"]
+    files = {tr("Bilder/Urlaub {}.jpg", i): _picture(r, "JPEG", (1280 + 64 * i, 860)) for i in range(1, 6)}
+    files |= {tr("Bilder/Bildschirmfoto.png"): _picture(r, "PNG", (900, 560)), tr("Dokumente/Bewerbung.docx"): _letter(r), tr("Dokumente/Einkaufsliste.txt"): _texts(r, 20).encode(),
+              tr("Dokumente/Tagebuch.txt"): _texts(r, 900).encode(), tr("Musik/Tonleiter.wav"): _sound(), tr("Notizen für morgen.txt"): _texts(r, 5).encode()}
+    files[tr("Sicherung/Urlaub 2 (Kopie).jpg")] = files[tr("Bilder/Urlaub {}.jpg", 2)]
     return files
 
 
@@ -90,7 +96,7 @@ def _entries(name: str, i: int, folder: bool, cluster: int, size: int) -> bytes:
 def build(path: Path, files: dict[str, bytes] | None = None) -> dict[str, range]:
     """FAT32-Abbild schreiben. -> Lage der Dateien in 4-KB-Stücken"""
     files = files or contents()
-    size = SECTOR * PER_CLUSTER
+    size, name = SECTOR * PER_CLUSTER, tr("UEBUNG").encode().ljust(11)
     folders = sorted({"/".join(p.split("/")[:k]) for p in files for k in range(1, p.count("/") + 1)} | {""})
     data: dict[int, bytes] = {}
     spots: dict[str, range] = {}
@@ -107,7 +113,7 @@ def build(path: Path, files: dict[str, bytes] | None = None) -> dict[str, range]
     where: dict[str, int] = {}
     counter = 0
     listing: dict[str, bytes] = {f: b"" for f in folders}
-    listing[""] = b"UEBUNG     \x08" + bytes(20)                 # Name des Laufwerks
+    listing[""] = name + b"\x08" + bytes(20)                    # Name des Laufwerks
     for f in folders:                                          # Ordner zuerst: je ein Cluster reicht für die Beispiele
         where[f] = allocate(b"")
     for f in folders:
@@ -127,7 +133,7 @@ def build(path: Path, files: dict[str, bytes] | None = None) -> dict[str, range]
     reserved = 32 + (-(32 + 2 * fat_sectors) % PER_CLUSTER)    # Daten auf 4-KB-Grenzen ausrichten
     total = reserved + 2 * fat_sectors + clusters * PER_CLUSTER
     boot = bytearray(SECTOR)
-    boot[:90] = b"\xeb\x58\x90RETTUNG " + struct.pack("<HBHBHHBHHHII", SECTOR, PER_CLUSTER, reserved, 2, 0, 0, 0xF8, 0, 63, 255, 0, total) + struct.pack("<IHHIHH", fat_sectors, 0, 0, where[""], 1, 6) + bytes(12) + b"\x80\0\x29" + struct.pack("<I", 0x20230512) + b"UEBUNG     FAT32   "
+    boot[:90] = b"\xeb\x58\x90RETTUNG " + struct.pack("<HBHBHHBHHHII", SECTOR, PER_CLUSTER, reserved, 2, 0, 0, 0xF8, 0, 63, 255, 0, total) + struct.pack("<IHHIHH", fat_sectors, 0, 0, where[""], 1, 6) + bytes(12) + b"\x80\0\x29" + struct.pack("<I", 0x20230512) + name + b"FAT32   "
     boot[510:] = b"\x55\xaa"
     fat = struct.pack(f"<{len(chain)}I", *chain).ljust(fat_sectors * SECTOR, b"\0")
     base = (reserved + 2 * fat_sectors) * SECTOR
@@ -150,11 +156,11 @@ def damaged(path: Path, spots: dict[str, range], *, share: float = 0.05, seed: i
     """Übungsquelle: verstreute Schäden in den Dateien, dazu gemächliche Antworten wie bei einem echten kranken Laufwerk."""
     r = random.Random(seed)
     bad = {b for spot in spots.values() for b in spot if r.random() < share}
-    for name in ("Bilder/Urlaub 1.jpg", "Dokumente/Bewerbung.docx", "Bilder/Urlaub 2.jpg", "Bilder/Bildschirmfoto.png", "Musik/Tonleiter.wav"):
-        if name in spots:
-            bad.add(spots[name][len(spots[name]) // 3])         # damit es bei jeder Übung etwas zu reparieren gibt
-            bad.discard(spots[name][0])
+    for ext, count in ((".jpg", 2), (".png", 1), (".docx", 1), (".wav", 1)):   # nicht am Namen ausgesucht, denn der hängt von der Sprache ab
+        for spot in islice((s for p, s in spots.items() if p.endswith(ext)), count):
+            bad.add(spot[len(spot) // 3])                       # damit es bei jeder Übung etwas zu reparieren gibt
+            bad.discard(spot[0])
     source = FaultySource(ImageSource(path), bad, recover=0.12, seed=seed, delay=0.004 if slow else 0.0, fail_delay=0.15 if slow else 0.0)
-    source.name = "Übungslaufwerk"
+    source.name = tr("Übungslaufwerk")
     source.identity = f"uebung:{zlib.crc32(repr(sorted(bad)).encode()):08x}"
     return source

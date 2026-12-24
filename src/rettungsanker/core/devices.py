@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..errors import RettungError, SafetyError
+from ..language import tr
 from . import freebsd
 from .store import free_space
 
@@ -50,7 +51,7 @@ class Drive:
     @property
     def title(self) -> str:
         from .report import size
-        return f"{self.name} ({size(self.size)})"
+        return f"{tr(self.name)} ({size(self.size)})"             # übersetzt wird nur "Abbild", ein Modellname bleibt, wie er ist
 
 
 def _bridge(name: str) -> str:
@@ -103,10 +104,10 @@ def _listing() -> dict:
         return freebsd.listing()
     tool = shutil.which("lsblk")
     if not tool:
-        raise RettungError("Das Programm lsblk (Paket util-linux) fehlt.")
+        raise RettungError(tr("Das Programm lsblk (Paket util-linux) fehlt."))
     r = subprocess.run([tool, "-J", "-b", "-o", COLUMNS], capture_output=True, text=True, timeout=60, check=False)
     if r.returncode:
-        raise RettungError(f"Die Laufwerke lassen sich nicht auflisten: {r.stderr.strip()}")
+        raise RettungError(tr("Die Laufwerke lassen sich nicht auflisten: {}", r.stderr.strip()))
     return json.loads(r.stdout)
 
 
@@ -115,7 +116,7 @@ def drives(*, loops: bool = False) -> list[Drive]:
     try:
         found = _listing()
     except (OSError, ValueError, subprocess.SubprocessError) as e:
-        raise RettungError("Die Laufwerke lassen sich nicht auflisten. Antwortet eines davon nicht mehr?") from e
+        raise RettungError(tr("Die Laufwerke lassen sich nicht auflisten. Antwortet eines davon nicht mehr?")) from e
     found["blockdevices"] = [d for d in found.get("blockdevices", []) if loops or d.get("type") != "loop"]
     return sorted(parse(found), key=lambda d: (d.system, d.bus != "usb", d.node))
 
@@ -126,7 +127,7 @@ def find(text: str) -> Drive:
     for d in drives(loops=True):
         if real in (d.node, d.serial) or any(p.node == real for p in d.partitions):
             return d
-    raise RettungError(f"Das Laufwerk {text} ist nicht angeschlossen.")
+    raise RettungError(tr("Das Laufwerk {} ist nicht angeschlossen.", text))
 
 
 # -- Ziel
@@ -193,28 +194,28 @@ def check_target(folder: Path, source: Drive | None, need: int = 0, *, allow_sam
     while not at.exists():
         at = at.parent
     if not at.is_dir():
-        raise SafetyError(f"{at} ist kein Ordner.")
+        raise SafetyError(tr("{} ist kein Ordner.", at))
     disks = disks_below(at)
     if source and source.node in disks:
-        raise SafetyError("Das Ziel liegt auf dem defekten Laufwerk selbst. Dort würde das Speichern Daten überschreiben. Bitte ein anderes Laufwerk wählen.")
+        raise SafetyError(tr("Das Ziel liegt auf dem defekten Laufwerk selbst. Dort würde das Speichern Daten überschreiben. Bitte ein anderes Laufwerk wählen."))
     _, kind, options = mount_of(at)
     if "ro" in options.split(",") or not os.access(at, os.W_OK):
-        raise SafetyError(f"In {at} darf nicht geschrieben werden.")
+        raise SafetyError(tr("In {} darf nicht geschrieben werden.", at))
     out = TargetCheck(free_space(at))
     if need > out.free:
-        raise SafetyError(f"Auf dem Ziel sind nur {size(out.free)} frei, gebraucht werden etwa {size(need)}.")
+        raise SafetyError(tr("Auf dem Ziel sind nur {} frei, gebraucht werden etwa {}.", size(out.free), size(need)))
     if source and source.bridge:
         shared = [n for n in disks if _bridge(os.path.basename(n)) == source.bridge]
         if shared and not allow_same_bridge:
-            raise SafetyError("Quelle und Ziel stecken im selben USB-Dock. Hängt sich das defekte Laufwerk auf, fliegt sonst auch das Ziel mitten im Schreiben raus. Bitte an getrennten Anschlüssen betreiben.")
+            raise SafetyError(tr("Quelle und Ziel stecken im selben USB-Dock. Hängt sich das defekte Laufwerk auf, fliegt sonst auch das Ziel mitten im Schreiben raus. Bitte an getrennten Anschlüssen betreiben."))
         if shared:
-            out.warnings.append("Quelle und Ziel hängen am selben USB-Gerät.")
+            out.warnings.append(tr("Quelle und Ziel hängen am selben USB-Gerät."))
     if kind in MEMORY:
-        out.warnings.append("Dieser Ordner liegt im Arbeitsspeicher und ist nach einem Neustart weg.")
+        out.warnings.append(tr("Dieser Ordner liegt im Arbeitsspeicher und ist nach einem Neustart weg."))
     if kind in SMALL_FILES:
         if need > 4 << 30:
-            raise SafetyError("Das Ziel ist mit FAT32 formatiert und kann keine Dateien über 4 GB speichern. Bitte ein anderes Ziel wählen.")
-        out.warnings.append("Das Ziel ist mit FAT32 formatiert, dort endet die Rettung nach 4 GB. Besser ist ein Laufwerk mit exFAT, NTFS oder ext4.")
+            raise SafetyError(tr("Das Ziel ist mit FAT32 formatiert und kann keine Dateien über 4 GB speichern. Bitte ein anderes Ziel wählen."))
+        out.warnings.append(tr("Das Ziel ist mit FAT32 formatiert, dort endet die Rettung nach 4 GB. Besser ist ein Laufwerk mit exFAT, NTFS oder ext4."))
     if out.free < 2 << 30:
-        out.warnings.append(f"Auf dem Ziel sind nur noch {size(out.free)} frei.")
+        out.warnings.append(tr("Auf dem Ziel sind nur noch {} frei.", size(out.free)))
     return out

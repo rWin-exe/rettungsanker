@@ -16,6 +16,7 @@ import numpy as np
 
 from .. import native
 from ..core.gaps import Gap, clip, normalize, overlaps, total
+from ..language import tr
 from ..native import JpegChunk
 from . import NotRepairable, Result
 
@@ -56,7 +57,7 @@ class JpegFile:
                 best = j
             pos = data.find(b"\xff\xdb\x00", pos + 2)
         if best is None:
-            raise ValueError("JPEG-Kopf nicht gefunden")
+            raise ValueError(tr("JPEG-Kopf nicht gefunden"))
         return best._with_colours(gaps)
 
     def _is_preview(self) -> bool:
@@ -104,7 +105,7 @@ class JpegFile:
             elif kind in SOF:
                 j.progressive = kind == 0xC2
                 if body[0] != 8:
-                    raise ValueError("nur 8 Bit je Farbe werden unterstützt")
+                    raise ValueError(tr("nur 8 Bit je Farbe werden unterstützt"))
                 j.height, j.width, n = struct.unpack_from(">HHB", body, 1)
                 j.comps = [(body[6 + 3 * i], body[7 + 3 * i] >> 4, body[7 + 3 * i] & 15, body[8 + 3 * i]) for i in range(n)]
             elif kind == 0xC4:
@@ -226,7 +227,7 @@ class _Assembler:
     def assemble(self) -> None:
         zero = np.zeros(self.nc, np.float32)
         if not self.strips:
-            raise NotRepairable("Nach den Lücken ließ sich nichts mehr entziffern.")
+            raise NotRepairable(tr("Nach den Lücken ließ sich nichts mehr entziffern."))
         if self.j.interval:
             self._by_markers()
         elif self.strips[0].chunk.synced:
@@ -535,7 +536,7 @@ def _tolerant(data: bytes) -> bytes:
             im.save(out, "JPEG", quality=95, subsampling="keep" if im.format == "JPEG" else 0, icc_profile=im.info.get("icc_profile"))
             return out.getvalue()
     except (OSError, SyntaxError, ValueError) as e:
-        raise NotRepairable("Das progressive JPEG lässt sich nicht mehr öffnen.") from e
+        raise NotRepairable(tr("Das progressive JPEG lässt sich nicht mehr öffnen.")) from e
     finally:
         ImageFile.LOAD_TRUNCATED_IMAGES = old
 
@@ -587,20 +588,20 @@ def repair(data: bytes, gaps: list[Gap], name: str, donors: Callable[[], Sequenc
     except ValueError as e:
         found = _borrow(data, gaps, donors())
         if found is None:
-            raise NotRepairable("Der Dateikopf des Bildes fehlt, und keine ähnliche Datei hat einen passenden.") from e
+            raise NotRepairable(tr("Der Dateikopf des Bildes fehlt, und keine ähnliche Datei hat einen passenden.")) from e
         j, gaps, borrowed = found
         data = j.data
     inside = clip(gaps, j.scan, len(data))
     if j.progressive:
-        return Result(_tolerant(data), "Bild (JPEG, progressiv)", ["fehlertolerant geöffnet und neu gespeichert; Bildfehler sind möglich"], total(gaps) / len(data))
+        return Result(_tolerant(data), "Bild (JPEG, progressiv)", [tr("fehlertolerant geöffnet und neu gespeichert; Bildfehler sind möglich")], total(gaps) / len(data))
     if not inside:
         chunks = j.chunks([])
         if sum(len(c.coef) for c in chunks) == j.mcus * j.per_mcu and len(chunks) == 1:
-            return Result(j.write(chunks[0].coef.reshape(j.mcus, j.per_mcu, 64)), "Bild (JPEG)", ["Bild unversehrt, nur beschädigte Zusatzangaben entfernt"], 0.0)
+            return Result(j.write(chunks[0].coef.reshape(j.mcus, j.per_mcu, 64)), "Bild (JPEG)", [tr("Bild unversehrt, nur beschädigte Zusatzangaben entfernt")], 0.0)
     a = _Assembler(j, gaps)
     a.assemble()
     coef, lost = a.coefficients()
-    notes = [f"{len(inside)} Lücke(n), {lost:.1%} der Bildfläche überblendet"]
+    notes = [tr("{} Lücke(n), {} der Bildfläche überblendet", len(inside), f"{lost:.1%}")]
     if borrowed:
-        notes.append(f"Dateikopf von „{borrowed}“ übernommen; Bildhöhe und Farben bitte prüfen")
+        notes.append(tr("Dateikopf von „{}“ übernommen; Bildhöhe und Farben bitte prüfen", borrowed))
     return Result(j.write(coef), "Bild (JPEG)", notes, lost)
