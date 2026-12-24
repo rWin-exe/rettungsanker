@@ -2,7 +2,7 @@
 
 Rettet Dateien von defekten Festplatten, SSDs, USB-Sticks und Speicherkarten und repariert beschädigte Dateien. Für Linux, auf Deutsch, mit Assistent und Befehlszeile.
 
-**Das Programm verändert das alte Laufwerk nie** und überschreibt auf dem Ziel nichts. Sind die Daten unersetzlich, ist ein Datenrettungslabor trotzdem der sicherste Weg.
+**Das Programm verändert das alte Laufwerk nie** und überschreibt auf dem Ziel nichts.
 
 ## Herunterladen und starten
 
@@ -15,7 +15,7 @@ cd rettungsanker
 ./install.sh                # Menüeintrag und Befehl „rettungsanker“ einrichten (rückgängig: ./install.sh --entfernen)
 ```
 
-Benötigt werden Python ab 3.11 (getestet mit 3.14), numpy, Pillow, GTK 3 mit PyGObject, ein C-Compiler und für Laufwerke `lsblk` und `pkexec`. `smartctl` (smartmontools) ist empfohlen. Unter Manjaro und Arch:
+Benötigt werden Python ab 3.11 (getestet mit 3.14), numpy, Pillow, GTK 3 mit PyGObject, ein C-Compiler und für Laufwerke `lsblk` und `pkexec`. `smartctl` (smartmontools) ist empfohlen. Unter Arch:
 
 ```sh
 sudo pacman -S --needed python-numpy python-pillow python-gobject gtk3 gcc smartmontools
@@ -24,7 +24,7 @@ sudo pacman -S --needed python-numpy python-pillow python-gobject gtk3 gcc smart
 ## Was es kann
 
 - **Retten:** Dateien und Ordner auswählen, die kleinsten zuerst. Jederzeit anhalten und an derselben Stelle weitermachen. Findet ein Laufwerk nach einem Verbindungsabbruch wieder.
-- **Diagnose:** Eigenangaben des Laufwerks und eine Leseprobe, daraus eine Empfehlung – auch die, besser ein Labor zu fragen.
+- **Diagnose:** Eigenangaben des Laufwerks und eine Leseprobe, daraus eine Empfehlung.
 - **Dateisysteme:** NTFS, FAT12/16/32, exFAT, ext2/3/4, auch mit beschädigten Verzeichnissen und zerstörter Partitionstabelle. Gelöschte Dateien bei NTFS und FAT.
 - **Suchen ohne Verzeichnis:** 13 Dateiarten an ihrem Aufbau erkennen.
 - **Reparieren:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A und Text.
