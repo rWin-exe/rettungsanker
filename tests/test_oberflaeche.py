@@ -77,6 +77,40 @@ class Oberflaeche(unittest.TestCase):
         self.assertTrue((m.recovery.session.folder / "BERICHT.html").exists())
         self.assertEqual(m.recovery.session.db.execute("SELECT count(*) FROM dateien").fetchone()[0], 9)
 
+    def test_baum_mit_sehr_vielen_dateien(self):
+        """Ein Windows-Laufwerk hat leicht 300.000 Dateien. Zeilen entstehen deshalb erst beim Aufklappen."""
+        from rettungsanker.fs.base import Listing, Node
+        from rettungsanker.gui.tree import SelectionTree
+
+        class Many:
+            def root(self):
+                return Node(0, "", True)
+
+            def listdir(self, n):
+                if n.id == 0:
+                    return Listing([Node(1 + i, f"Ordner {i:02d}", True) for i in range(60)] + [Node(99, "Verweis", True, link="Verknüpfung")])
+                return Listing([Node(n.id * 10000 + i, f"datei {i:04d}.txt", False, 1000) for i in range(1000 if n.id > 1 else 0)], damaged=int(n.id == 2))
+        tree = SelectionTree(self.main.worker, lambda: None)
+        start = time.time()
+        tree.load(Many())
+        self.until(lambda: not tree.scanning, 20)
+        self.assertLess(time.time() - start, 10)
+        self.assertEqual((tree.root.files, tree.root.size, tree.root.damaged), (59000, 59000000, 1))
+        rows = [list(r) for r in tree.store]
+        self.assertEqual([r[3] for r in rows], [f"Ordner {i:02d}" for i in range(60)] + ["Verweis →"])
+        self.assertEqual((rows[1][5], rows[1][7]), ("1.000", "1 Listenteile unlesbar"))
+        self.assertFalse(tree.store.iter_has_child(tree.root.children[0].row), "ein leerer Ordner lässt sich nicht aufklappen")
+        self.assertIsNone(tree.root.children[2].children[0].row)
+        window = Gtk.OffscreenWindow()
+        window.add(tree)
+        window.show_all()
+        self.addCleanup(window.destroy)
+        tree.view.expand_row(Gtk.TreePath.new_from_string("2"), False)
+        folder = tree.store[Gtk.TreePath.new_from_string("2")]
+        self.assertEqual([r[3] for r in folder.iterchildren()], [f"datei {i:04d}.txt" for i in range(1000)])
+        tree.toggle(tree.root.children[2].children[5])
+        self.assertEqual((folder[0], folder[1], tree.selected()[0][0]), (False, True, "Ordner 02/datei 0005.txt"))
+
     def test_zwei_partitionen_nacheinander(self):
         from rettungsanker.core.recovery import Recovery
         m, disk = self.main, self.tmp / "platte.img"

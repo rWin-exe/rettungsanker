@@ -1,4 +1,7 @@
-"""Auswahlbaum: Ordner werden beim Aufklappen gelesen, Größen nebenbei im Hintergrund ermittelt."""
+"""Auswahlbaum: Ordner werden beim Aufklappen gelesen, Größen nebenbei im Hintergrund ermittelt.
+
+Zeilen entstehen erst beim Aufklappen. Ein Windows-Laufwerk hat leicht 300.000 Dateien, damit stünde das Fenster sonst minutenlang still.
+"""
 from __future__ import annotations
 
 import time
@@ -17,15 +20,17 @@ SYSTEM = {"windows", "program files", "program files (x86)", "programdata", "$re
 
 
 class Entry:
-    __slots__ = ("node", "path", "parent", "children", "state", "size", "files", "damaged", "ref", "scanned", "asked")
+    __slots__ = ("asked", "children", "damaged", "files", "node", "number", "parent", "path", "row", "scanned", "shown", "size", "state", "waiting")
 
-    def __init__(self, node: Node, path: str, parent: Entry | None):
-        self.node, self.path, self.parent = node, path, parent
-        self.children: list[Entry] | None = None if node.is_dir else []
+    def __init__(self, node: Node, path: str, parent: Entry | None, number: int = -1):
+        self.node, self.path, self.parent, self.number = node, path, parent, number   # number: Stelle in SelectionTree.entries
+        folder = node.is_dir and not node.link
+        self.children: list[Entry] | None = None if folder else []
         self.state = parent.state if parent and parent.state != MIXED else OFF
         self.size, self.files, self.damaged = (0, 0, 0) if node.is_dir else (node.size, 1, 0)
-        self.ref: Gtk.TreeRowReference | None = None
-        self.scanned, self.asked = not node.is_dir, False
+        self.row: Gtk.TreeIter | None = None               # erst vorhanden, wenn der Ordner darüber aufgeklappt wurde
+        self.scanned, self.asked, self.shown = not folder, False, False
+        self.waiting = 0                                   # Unterordner, deren Größe noch fehlt
 
 
 class SelectionTree(Gtk.Box):
@@ -84,7 +89,7 @@ class SelectionTree(Gtk.Box):
         name = n.name + (" →" if n.link == "Verknüpfung" else "")
         icon = "folder" if n.is_dir else "text-x-generic"
         when = time.strftime("%d.%m.%Y", time.localtime(n.mtime)) if n.mtime and 0 < n.mtime < 4e9 else ""
-        return [e.state == ON, e.state == MIXED, icon, name, self._size(e), self._count(e), when, self._hint(e), len(self.entries)]
+        return [e.state == ON, e.state == MIXED, icon, name, self._size(e), self._count(e), when, self._hint(e), e.number]
 
     @staticmethod
     def _hint(e: Entry) -> str:
@@ -101,22 +106,27 @@ class SelectionTree(Gtk.Box):
     def _fill(self, e: Entry, listing: Listing) -> None:
         if e.children is not None:
             return
-        order = sorted(listing.nodes, key=lambda n: (not n.is_dir, n.name.casefold()))
-        e.children = [Entry(n, f"{e.path}/{n.name}".lstrip("/"), e) for n in order]
-        at = self.store.get_iter(e.ref.get_path()) if e.ref else None
-        placeholder = self.store.iter_children(at) if at and self.store.iter_has_child(at) else None
-        for c in e.children:
-            it = self.store.append(at, self._row(c))
-            self.entries.append(c)
-            c.ref = Gtk.TreeRowReference.new(self.store, self.store.get_path(it))
-            if c.node.is_dir and not c.node.link:
-                self.store.append(it, [False, False, "", "wird gelesen …", "", "", "", "", 0])
-            else:
-                c.scanned = True
-        if placeholder:
-            self.store.remove(placeholder)
+        first = len(self.entries)
+        e.children = [Entry(n, f"{e.path}/{n.name}".lstrip("/"), e, first + i) for i, n in enumerate(sorted(listing.nodes, key=lambda n: (not n.is_dir, n.name.casefold())))]
+        self.entries += e.children
+        e.waiting = sum(not c.scanned for c in e.children)
+        if e.asked:
+            self._show(e)
+        elif e.row and not e.children:
+            self.store.remove(self.store.iter_children(e.row))   # leerer Ordner: nichts zum Aufklappen
         self._add(e, sum(c.size for c in e.children), sum(c.files for c in e.children), listing.damaged)
         self._settle(e)
+
+    def _show(self, e: Entry) -> None:
+        """Zeilen für den Inhalt eines Ordners anlegen, von hinten nach vorn: Anhängen wird bei großen Ordnern immer langsamer."""
+        waiting = self.store.iter_children(e.row) if e.row else None
+        for c in reversed(e.children or []):
+            c.row = self.store.prepend(e.row, self._row(c))
+            if c.children is None or c.children:
+                self.store.append(c.row, [False, False, "", "wird gelesen …", "", "", "", "", 0])
+        if waiting:
+            self.store.remove(waiting)
+        e.shown = True
 
     # -- Größen
     def _add(self, e: Entry | None, size: int, files: int, damaged: int) -> None:
@@ -126,16 +136,16 @@ class SelectionTree(Gtk.Box):
             e = e.parent
 
     def _settle(self, e: Entry | None) -> None:
-        while e and e.children is not None and all(c.scanned for c in e.children):
+        while e and e.children is not None and not e.waiting:
             e.scanned = True
             self._update(e)
             e = e.parent
+            if e:
+                e.waiting -= 1
 
     def _update(self, e: Entry) -> None:
-        if e.ref and (p := e.ref.get_path()):
-            row = self.store[p]
-            row[0], row[1], row[4], row[5] = e.state == ON, e.state == MIXED, self._size(e), self._count(e)
-            row[7] = self._hint(e)
+        if e.row:
+            self.store.set(e.row, [0, 1, 4, 5, 7], [e.state == ON, e.state == MIXED, self._size(e), self._count(e), self._hint(e)])
         self._changed = True
 
     def _scan_later(self) -> None:
@@ -185,6 +195,8 @@ class SelectionTree(Gtk.Box):
         if e.children is None and not e.asked:
             e.asked = True
             self._list(e)
+        elif e.children is not None and not e.shown:
+            self._show(e)
 
     def _activated(self, view: Gtk.TreeView, path: Gtk.TreePath, _: Gtk.TreeViewColumn) -> None:
         if not view.row_expanded(path):

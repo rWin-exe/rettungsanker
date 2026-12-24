@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import re
 import resource
 import shutil
 import signal
@@ -388,8 +389,9 @@ class Finisher:
         good = lambda d: (v := verify.verify(d, path)).strong and bool(v.good)
         if good(data):                                         # an den fehlenden Stellen standen wirklich nur Nullen
             return data, []
-        rows = self.db.execute("SELECT ausgabe, lage, zustand FROM dateien WHERE ausgabe IS NOT NULL AND groesse BETWEEN 4096 AND ?", (SEARCHABLE,)).fetchall()
         ext = Path(path).suffix.casefold()
+        rows = self.db.execute("SELECT ausgabe, lage, zustand FROM dateien WHERE ausgabe IS NOT NULL AND groesse BETWEEN 4096 AND ? AND pfad LIKE ? ESCAPE '|'",
+                               (SEARCHABLE, "%" + re.sub(r"([|%_])", r"|\1", ext))).fetchall()
 
         def sources() -> Iterable[tuple[str, bytes, list[gp.Gap]]]:
             budget = 512 << 20
