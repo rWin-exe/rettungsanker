@@ -4,17 +4,23 @@ from __future__ import annotations
 import struct
 import uuid
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from ..core.reader import Reader
-from ..errors import Unreadable
+from ..errors import RettungError, Unreadable
 
+GRID, OLD_START, REACH = 1 << 20, 63 * 512, 2 << 30       # Partitionen beginnen auf ganzen MB, bis Windows XP nach 63 Sektoren
 TYPES = {
     "c12a7328-f81f-11d2-ba4b-00a0c93ec93b": "EFI-Startpartition", "e3c9e316-0b5c-4db8-817d-f92df00215ae": "Microsoft-Reserviert",
     "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7": "Windows-Daten", "de94bba4-06d1-4d40-a16a-bfd50179d6ac": "Windows-Wiederherstellung",
     "0fc63daf-8483-4772-8e79-3d69d8477de4": "Linux-Daten", "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f": "Linux-Auslagerung",
+    "e6d6d379-f507-44c2-a23c-238f2a3df928": "Linux-LVM", "ca7d7ccb-63ed-4c53-861c-1742536059cc": "LUKS-verschlüsselt",
+    "516e7cb6-6ecf-11d6-8ff8-00022d09712b": "FreeBSD-UFS", "516e7cba-6ecf-11d6-8ff8-00022d09712b": "FreeBSD-ZFS",
+    "516e7cb5-6ecf-11d6-8ff8-00022d09712b": "FreeBSD-Auslagerung", "83bd6b9d-7f41-11dc-be0b-001560b84f0f": "FreeBSD-Start",
+    "48465300-0000-11aa-aa11-00306543ecac": "Apple HFS+", "7c3457ef-0000-11aa-aa11-00306543ecac": "Apple APFS",
 }
-MBR_TYPES = {0x01: "FAT12", 0x04: "FAT16", 0x06: "FAT16", 0x07: "NTFS/exFAT", 0x0B: "FAT32", 0x0C: "FAT32", 0x0E: "FAT16", 0x82: "Linux-Auslagerung", 0x83: "Linux", 0xEF: "EFI"}
+MBR_TYPES = {0x01: "FAT12", 0x04: "FAT16", 0x06: "FAT16", 0x07: "NTFS/exFAT", 0x0B: "FAT32", 0x0C: "FAT32", 0x0E: "FAT16", 0x82: "Linux-Auslagerung", 0x83: "Linux", 0x8E: "Linux-LVM", 0xA5: "FreeBSD", 0xAF: "Apple HFS+", 0xEF: "EFI"}
 
 
 @dataclass(slots=True)
@@ -89,7 +95,7 @@ def _mbr(reader: Reader, sector: int) -> list[Volume]:
     return out
 
 
-def find_volumes(reader: Reader) -> list[Volume]:
+def find_volumes(reader: Reader, tick: Callable[[], None] = lambda: None) -> list[Volume]:
     """Partitionen in der Reihenfolge ihrer Verlässlichkeit bestimmen."""
     from . import probe
     for sector in (512, 4096):
@@ -103,23 +109,49 @@ def find_volumes(reader: Reader) -> list[Volume]:
     found = _mbr(reader, 512)
     if found and any(v.start + v.size <= reader.size * 1.01 for v in found):
         return sorted(found, key=lambda v: v.start)
-    return search_volumes(reader)
+    return search_volumes(reader, tick)
 
 
-def search_volumes(reader: Reader) -> list[Volume]:
-    """Ohne lesbare Tabelle: Startsektoren an den üblichen Stellen suchen."""
+def search_volumes(reader: Reader, tick: Callable[[], None] = lambda: None) -> list[Volume]:
+    """Ohne lesbare Tabelle: Dateisysteme an den üblichen Stellen suchen, jeweils bis 2 GB hinter dem letzten Fund."""
     from . import open_fs, probe
-    out, end = [], 0
-    spots = [63 * 512, *range(1 << 20, min(reader.size, 2 << 30), 1 << 20)]
-    for at in spots:
-        if at < end:
-            continue
-        kind = probe(reader, at, reader.size - at)
-        if kind:
+
+    def scan(copies: bool) -> list[Volume]:
+        out: list[Volume] = []
+        end, grid, special = 0, 0, [OLD_START]
+        while True:
+            at = special.pop(0) if special else (grid := grid + GRID)
+            if at >= min(reader.size, end + REACH):
+                break
+            tick()
+            size, kind = 0, probe(reader, at, reader.size - at, copies=copies)
+            if not kind:
+                continue
             try:
                 size = open_fs(reader, at, reader.size - at).volume_size
-            except (Unreadable, ValueError):
-                size = reader.size - at
+            except RettungError:                           # beschädigt: trotzdem nennen und dahinter weitersuchen
+                if copies:
+                    continue
             out.append(Volume(at, size, kind, "", "Suche"))
-            end = at + size
-    return out
+            if size:
+                end = at + size
+                grid = max(grid, (end - 1) // GRID * GRID)
+                special = [end, end + OLD_START] if end % GRID else []
+        for v, stop in zip(out, [*(v.start for v in out[1:]), reader.size]):
+            v.size = v.size or stop - v.start
+        return out
+
+    found = scan(False) or scan(True)                      # Sicherungskopien nur, wenn sich sonst nichts findet: Das dauert deutlich länger
+    return found or _from_end(reader)
+
+
+def _from_end(reader: Reader) -> list[Volume]:
+    """NTFS hinterlegt am Partitionsende eine Kopie des Startsektors. Sie verrät den Anfang, auch wenn dort alles zerstört ist."""
+    from . import probe
+    for at in (reader.size - 512, reader.size - 4096):
+        b = _try(reader, at, 512)
+        if b and b[3:11] == b"NTFS    ":
+            start = at - struct.unpack_from("<Q", b, 40)[0] * struct.unpack_from("<H", b, 11)[0]
+            if start > 0 and probe(reader, start, reader.size - start) == "NTFS":
+                return [Volume(start, reader.size - start, "NTFS", "", "Suche")]
+    return []

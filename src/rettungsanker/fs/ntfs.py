@@ -133,18 +133,19 @@ class Ntfs(FileSystem):
 
     # -- Öffnen
     @staticmethod
-    def _boot(reader: Reader, start: int, size: int) -> bytes | None:
+    def _boot(reader: Reader, start: int, size: int, copies: bool = True) -> bytes | None:
         """Startsektor oder seine Sicherungskopie am Ende der Partition."""
         from . import try_meta
-        for at in (start, start + size - 512, start + size - 4096):
+        for at in (start, start + size - 512, start + size - 4096)[:3 if copies else 1]:
             b = try_meta(reader, at, 512)
-            if b and b[3:11] == b"NTFS    " and struct.unpack_from("<H", b, 11)[0] in (512, 1024, 2048, 4096):
-                return b
+            if b and b[3:11] == b"NTFS    " and (sector := struct.unpack_from("<H", b, 11)[0]) in (512, 1024, 2048, 4096):
+                if at == start or start + struct.unpack_from("<Q", b, 40)[0] * sector == at:   # sonst gehört die Kopie zu einer anderen Partition
+                    return b
         return None
 
     @classmethod
-    def detect(cls, reader: Reader, start: int, size: int) -> bool:
-        return cls._boot(reader, start, size) is not None
+    def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:
+        return cls._boot(reader, start, size, copies) is not None
 
     def __init__(self, reader: Reader, start: int, size: int):
         super().__init__(reader, start, size)
@@ -154,8 +155,8 @@ class Ntfs(FileSystem):
         sector, per = struct.unpack_from("<H", b, 11)[0], b[13]
         self.cluster = sector * (per if per <= 128 else 1 << (256 - per))
         sectors, mft, mirror = struct.unpack_from("<QQQ", b, 40)
-        self.volume_size = min(size, (sectors + 1) * sector) if sectors else size
-        self.clusters = self.volume_size // self.cluster
+        whole = (sectors + 1) * sector if sectors else size  # kann bei abgebrochenen Abbildern über das Ende hinausreichen
+        self.volume_size, self.clusters = min(size, whole), whole // self.cluster
         n = struct.unpack_from("<b", b, 64)[0]
         self.record_size = 1 << -n if n < 0 else n * self.cluster
         if self.record_size not in (1024, 2048, 4096):
@@ -335,7 +336,7 @@ class Ntfs(FileSystem):
         return self._packed(runs, size, valid, 1 << head.unit) if head.flags & 1 and head.unit else self._plain(runs, size, valid)
 
     def _check(self, lcn: int, count: int) -> None:
-        if lcn < 0 or (lcn + count) * self.cluster > self.volume_size + self.cluster:
+        if lcn < 0 or lcn + count > self.clusters + 1:
             raise RettungError("Die Datenzuordnung ist beschädigt.")
 
     def _plain(self, runs: list[Run], size: int, valid: int) -> Layout:

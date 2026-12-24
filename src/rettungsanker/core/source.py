@@ -11,6 +11,7 @@ import mmap
 import os
 import random
 import struct
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -19,6 +20,7 @@ from ..errors import MediumError, RettungError, SourceGone
 
 BLOCK = 4096
 MAX_READ = 1 << 20
+MEDIA_SIZE = 0x80081272 if sys.platform == "linux" else 0x40086481   # BLKGETSIZE64 und das Gegenstück DIOCGMEDIASIZE von FreeBSD
 _GONE = {errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.EBADF, errno.ESHUTDOWN}
 
 
@@ -88,6 +90,7 @@ class DeviceSource(Source):
     def __init__(self, link: str, opener: Callable[[str], int], *, name: str = "", identity: str = "",
                  revive: Callable[[str], None] | None = None):
         self.link, self._open, self._revive = link, opener, revive
+        self.on_return: Callable[[str], None] = lambda node: None   # das System hält ein wiedergekehrtes Laufwerk für neu: Schutz erneuern
         self.name, self.identity = name or link, identity or link
         self._buf = mmap.mmap(-1, MAX_READ)
         self._fd = -1
@@ -108,8 +111,7 @@ class DeviceSource(Source):
 
     def _device_size(self) -> int:
         try:
-            raw = fcntl.ioctl(self._fd, 0x80081272, bytes(8))          # BLKGETSIZE64
-            return struct.unpack("Q", raw)[0]
+            return struct.unpack("Q", fcntl.ioctl(self._fd, MEDIA_SIZE, bytes(8)))[0]
         except OSError:
             return os.lseek(self._fd, 0, os.SEEK_END)
 
@@ -175,10 +177,12 @@ class DeviceSource(Source):
                     self._revive(self.node)
                 try:
                     self._connect()
-                    if self._device_size() == self.size and self._alive():
-                        return True
-                except (OSError, RettungError):
-                    pass
+                    back = self._device_size() == self.size and self._alive()
+                except (OSError, RettungError, SourceGone):    # es ist da, läuft aber noch an
+                    back = False
+                if back:
+                    self.on_return(self.node)
+                    return True
                 self.close()
             time.sleep(2)
         return False

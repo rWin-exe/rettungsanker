@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import os
 import time
@@ -14,6 +15,8 @@ from ..fs.base import Extent, FileSystem, Layout, Node, Unit, read_file
 from . import gaps as gp
 from .reader import Reader
 from .session import COMPLETE, DAMAGED, Session
+from .source import BLOCK
+from .store import make_room
 
 SKIP = {"desktop.ini", "thumbs.db", "pagefile.sys", "hiberfil.sys", "swapfile.sys"}
 OPEN, DONE, PARTIAL, LOST, FAILED = "offen", "vollständig", "lücken", "nicht gefunden", "nicht rettbar"
@@ -75,6 +78,8 @@ class FileRescue:
         self.session, self.reader, self.fs, self.policy = session, reader, fs, policy or Policy()
         self.progress, self._notify, self._last = Progress(), on_progress, 0.0
         self.db = session.db
+        self._busy: list[gp.Gap] | None = None            # belegte Bereiche, für die Beurteilung gelöschter Dateien
+        self._began, self._planned = time.monotonic(), 0.0
 
     # -- Auswahl
     def select(self, items: Iterable[tuple[str, Node]]) -> None:
@@ -97,7 +102,7 @@ class FileRescue:
                 if folder.id in seen:
                     continue
                 seen.add(folder.id)
-                listing = self.fs.listdir(folder)
+                listing = self.fs.complete(folder, self.reader.tick)
                 self.db.execute("INSERT OR REPLACE INTO ordner VALUES (?, ?)", (at or "/", listing.damaged))
                 for n in listing.nodes:
                     p = f"{at}/{n.name}".lstrip("/")
@@ -114,17 +119,19 @@ class FileRescue:
                         (path, _node_json(node), node.size, node.mtime, OPEN))
 
     def add_finds(self, finds: Iterable[tuple[str, Node, Layout]]) -> int:
-        """Ohne Verzeichnis gefundene Dateien vormerken; ihre Lage ist schon bekannt."""
+        """Ohne Verzeichnis gefundene Dateien vormerken; ihre Lage ist schon bekannt. Jeder Fund zählt sofort, auch wenn die Suche angehalten wird."""
         before = self.db.execute("SELECT count(*) FROM dateien").fetchone()[0]
-        self.db.executemany("INSERT OR IGNORE INTO dateien (pfad, knoten, groesse, zustand, lage) VALUES (?, ?, ?, ?, ?)",
-                            [(p, _node_json(n), n.size, OPEN, _layout_json(x)) for p, n, x in finds])
+        for p, n, x in finds:
+            self.db.execute("INSERT OR IGNORE INTO dateien (pfad, knoten, groesse, zustand, lage) VALUES (?, ?, ?, ?, ?)", (p, _node_json(n), n.size, OPEN, _layout_json(x)))
         self.db.commit()
         return self.db.execute("SELECT count(*) FROM dateien").fetchone()[0] - before
 
     # -- Ablauf
     def run(self) -> None:
         self.plan()
+        self._check_room()
         self._phase("Dateien lesen", 1)
+        self._began, self._planned = time.monotonic(), 0.0
         self._round(retry=False)
         for r in range(2, self.policy.retries + 2):
             before = self._missing()
@@ -136,12 +143,21 @@ class FileRescue:
             won = before - self._missing()
             self.progress.recovered += max(0, won)
             share = won / before if before else 0.0
-            self.session.log(f"Durchgang {r}: {won // 4096} Stücke nachgeholt ({share:.1%})")
+            self.session.log(f"Durchgang {r}: {won // BLOCK} Stücke nachgeholt ({share:.1%})")
             if share < self.policy.min_yield:
                 self.session.log("Weitere Wiederholungen lohnen sich nicht: zu geringe Ausbeute.")
                 break
         self._phase("Fertig", self.progress.round)
         self.reader.checkpoint()
+
+    def _check_room(self) -> None:
+        """Alles Gelesene liegt im Zwischenspeicher und noch einmal als fertige Datei auf dem Ziel."""
+        from .report import size
+        total = self.db.execute("SELECT coalesce(sum(groesse), 0) FROM dateien WHERE zustand = ?", (OPEN,)).fetchone()[0]
+        need = total + min(total, self.reader.size - self.reader.map.ok * BLOCK)
+        info = os.statvfs(self.session.folder)
+        if need > (free := info.f_bavail * info.f_frsize):
+            self.session.log(f"Der Platz auf dem Ziel reicht wahrscheinlich nicht: Gebraucht werden etwa {size(need)}, frei sind {size(free)}. Gerettet wird von der kleinsten zur größten Datei, bis das Ziel voll ist.", "warnung")
 
     def focus(self, paths: Iterable[str], minutes: float) -> int:
         """Wenige besonders wichtige Dateien immer wieder lesen (einzelne Stücke kommen erst nach vielen Versuchen)."""
@@ -157,7 +173,7 @@ class FileRescue:
                     break
                 self._file(row, retry=True)
             won += before - self._missing()
-        return won // 4096
+        return won // BLOCK
 
     def _rows(self) -> list[tuple]:
         return self.db.execute("SELECT id, pfad, zustand, lage, ausgabe, knoten, groesse, fehlt FROM dateien ORDER BY groesse, pfad").fetchall()
@@ -186,14 +202,25 @@ class FileRescue:
             self.db.execute("UPDATE dateien SET lage = ?, groesse = ?, mtime = ? WHERE id = ?", (_layout_json(layout), layout.size, node.mtime, ident))
         else:
             layout = load_layout(layout_text)
+        if node.deleted:
+            layout.note = "; ".join(x for x in (layout.note, self._reused(layout)) if x)
         for a, n in layout.ranges():
             self.reader.fetch(a, n, retry=retry)
             self._refresh()
         self._write(ident, path, layout, node.mtime, Path(out) if out else None, state)
+        self._planned += self._effort(1, layout.size)
+
+    def _reused(self, layout: Layout) -> str:
+        """Hat das Dateisystem den Platz einer gelöschten Datei inzwischen neu vergeben? Dann ist ihr Inhalt dort überschrieben."""
+        if self._busy is None:
+            self._busy = gp.normalize((a, a + n) for a, n in self.fs.used() or ())
+        hit = sum(gp.total(gp.clip(self._busy, a, a + n)) for a, n in layout.ranges())
+        return f"{hit / layout.stored:.0%} des Speicherplatzes sind neu vergeben, dort ist der alte Inhalt wahrscheinlich überschrieben" if hit else ""
 
     def _write(self, ident: int, path: str, layout: Layout, mtime: float | None, out: Path | None, state: str) -> None:
         """Datei zusammensetzen. Lücken bleiben Nullen; später nachgeholte Stücke werden ergänzt."""
-        if out is None or not out.exists():
+        if fresh := out is None or not out.exists():
+            make_room(self.session.folder, layout.written)
             out = self.session.place(DAMAGED, path)
         missing: list[gp.Gap] = []
         try:
@@ -205,7 +232,15 @@ class FileRescue:
                 f.truncate(layout.size)
                 f.flush()
                 os.fdatasync(f.fileno())
-        except OSError as e:
+        except BaseException as e:
+            if fresh:
+                out.unlink(missing_ok=True)                # nichts Halbes liegen lassen
+            if not isinstance(e, OSError):
+                raise
+            if e.errno == errno.EFBIG:                     # betrifft nur diese Datei, die anderen passen
+                self._state(ident, FAILED, "zu groß für das Dateisystem des Ziels (FAT32 speichert höchstens 4 GB je Datei)")
+                self.session.log(f"{path}: zu groß für das Dateisystem des Ziels", "warnung")
+                return
             raise TargetError(f"Schreiben auf das Ziel ist fehlgeschlagen: {e.strerror}") from e
         missing = gp.normalize(missing)
         if not missing:
@@ -242,7 +277,14 @@ class FileRescue:
         p.files, p.bytes_total = sum(n for n, _ in rows.values()), sum(b for _, b in rows.values())
         p.complete, p.partial, p.lost, p.bytes_done = g(DONE)[0], g(PARTIAL)[0], g(LOST)[0] + g(FAILED)[0], g(DONE)[1] + g(PARTIAL)[1]
         p.blocks_bad = self.reader.map.bad
-        per_block = m.t_block + m.t_request / m.best(256) + m.fail_rate * m.t_fail
-        blocks = g(OPEN)[1] / 4096 if p.round <= 1 else 0
-        p.remaining = blocks * per_block if p.round <= 1 else self._missing() / 4096 * m.t_fail
+        if p.round <= 1:                                   # das Modell kennt weder Kopfbewegungen noch das Ziel: an der bisher gebrauchten Zeit eichen
+            spent = now - self._began
+            p.remaining = self._effort(*g(OPEN)) * (max(1.0, spent / self._planned) if spent > 5 and self._planned else 1.0)
+        else:
+            p.remaining = self._missing() / BLOCK * m.t_fail
         self._notify(p)
+
+    def _effort(self, files: int, size: int) -> float:
+        """Geschätzte Lesezeit in Sekunden"""
+        m = self.reader.model
+        return files * 1e-3 + size / BLOCK * (m.t_block + m.t_request / m.best(256) + m.fail_rate * m.t_fail)

@@ -18,7 +18,7 @@ from .. import native
 from . import gaps as gp
 from .gaps import Gap
 
-STEP = 4096
+STEP, SECTOR = 4096, 512
 
 
 @dataclass(slots=True)
@@ -26,6 +26,7 @@ class Item:
     path: Path
     size: int
     gaps: list[Gap]
+    foreign: bool = False                                 # ohne Lückenverzeichnis: Nullen können dort eine unbemerkte Lücke sein
 
 
 def informative(block: bytes) -> bool:
@@ -62,15 +63,20 @@ def fill_exact(damaged: list[Item], others: Iterable[Item], tick: Callable[[], N
             if o.path == d.path or gp.total(gp.subtract(d.gaps, gp.complement(o.gaps, o.size))) == gp.total(d.gaps) or not _same(d, o):
                 continue
             usable = [(max(a, x), min(b, y)) for a, b in d.gaps for x, y in gp.complement(o.gaps, o.size) if max(a, x) < min(b, y)]
+            filled = []
             with open(d.path, "r+b") as out, open(o.path, "rb") as src:
                 for a, b in usable:
                     src.seek(a)
-                    out.seek(a)
-                    out.write(src.read(b - a))
+                    data = src.read(b - a)
+                    for x, y in gp.complement(gp.find_zero_gaps(data, SECTOR), len(data)) if o.foreign else [(0, len(data))]:
+                        out.seek(a + x)
+                        out.write(data[x:y])
+                        filled.append((a + x, a + y))
                 out.flush()
                 os.fdatasync(out.fileno())
-            d.gaps = gp.subtract(d.gaps, usable)
-            done.setdefault(d.path, []).append((o.path, gp.total(usable)))
+            if filled:
+                d.gaps = gp.subtract(d.gaps, filled)
+                done.setdefault(d.path, []).append((o.path, gp.total(filled)))
     return done
 
 

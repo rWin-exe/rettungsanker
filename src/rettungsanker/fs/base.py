@@ -71,7 +71,13 @@ class Layout:
 
     @property
     def stored(self) -> int:
+        """Belegter Platz auf dem Laufwerk"""
         return sum(n for _, n in self.ranges())
+
+    @property
+    def written(self) -> int:
+        """So viele Bytes belegt die Datei auf dem Ziel; Löcher bleiben Löcher"""
+        return sum(e.length for e in self.extents if e.source != HOLE) + sum(u.size for u in self.units)
 
 
 class FileSystem:
@@ -82,6 +88,7 @@ class FileSystem:
 
     def __init__(self, reader: Reader, start: int, size: int):
         self.reader, self.start, self.volume_size = reader, start, size
+        self._scanned = False
 
     def root(self) -> Node:
         raise NotImplementedError
@@ -101,8 +108,36 @@ class FileSystem:
         return 0
 
     def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
-        """Gelöschte Dateien mit ihrem früheren Ordner."""
+        """Gelöschte Dateien: (früherer Ordner, Eintrag)."""
         return iter(())
+
+    def _buried(self, tick: Tick, scan: Callable[[Node, bool], Listing], place: Callable[[Node], object]) -> Iterator[tuple[str, Node]]:
+        """Gelöschte Dateien aus den Ordnerlisten, auch aus gelöschten Ordnern. place: Lage eines Ordners (schützt vor Kreisen)."""
+        live, gone, seen = [("", self.root())], [], set()
+        while live or gone:                                # Vorhandenes zuerst: Sein Platz kann einem gelöschten Ordner gehört haben
+            path, node = (live or gone).pop()
+            tick()
+            if place(node) in seen:
+                continue
+            seen.add(place(node))
+            here = scan(node, False).nodes
+            for n in scan(node, True).nodes + (here if node.deleted else []):
+                n.deleted = True
+                if n.is_dir:
+                    gone.append((f"{path}/{n.name}".lstrip("/"), n))
+                else:
+                    yield path, n
+            if not node.deleted:
+                live += [(f"{path}/{n.name}".lstrip("/"), n) for n in here if n.is_dir]
+
+    def complete(self, node: Node, tick: Tick = lambda: None) -> Listing:
+        """Ordnerliste. Ist ein Teil davon unlesbar, wird einmalig der ganze Datenträger nach den fehlenden Einträgen durchsucht."""
+        listing = self.listdir(node)
+        if listing.damaged and not self._scanned:
+            self._scanned = True
+            if self.deep_scan(tick):
+                listing = self.listdir(node)
+        return listing
 
     # -- Hilfen
     def meta(self, offset: int, length: int, what: str) -> bytes:
@@ -112,6 +147,11 @@ class FileSystem:
 
 def read_file(reader: Reader, layout: Layout, chunk: int = 1 << 20) -> Iterator[tuple[int, bytes, list[Gap]]]:
     """Dateiinhalt aus dem Speicher liefern: (Dateiposition, Daten, Lücken als Dateipositionen)."""
+    def get(source: int, n: int) -> tuple[bytes, list[Gap]]:
+        """Was hinter dem Ende der Quelle läge, fehlt (abgebrochenes Abbild) und zählt als Lücke."""
+        data, gaps = reader.get(source, n)
+        return (data, gaps) if len(data) == n else (data.ljust(n, b"\0"), [*gaps, (len(data), n)])
+
     if layout.inline is not None:
         yield 0, layout.inline[:layout.size], []
         return
@@ -121,24 +161,38 @@ def read_file(reader: Reader, layout: Layout, chunk: int = 1 << 20) -> Iterator[
         pos, end = 0, min(e.length, layout.size - e.file)
         while pos < end:
             n = min(chunk, end - pos)
-            data, gaps = reader.get(e.source + pos, n)
+            data, gaps = get(e.source + pos, n)
             at = e.file + pos
             yield at, data, [(a + at, b + at) for a, b in gaps]
             pos += n
     for u in layout.units:
         parts, bad = [], False
         for source, length in u.parts:
-            data, gaps = reader.get(source, length)
+            data, gaps = get(source, length)
             parts.append(data)
             bad |= bool(gaps)
-        n = min(u.size, layout.size - u.file)
+        n, content = min(u.size, layout.size - u.file), b""
         if n <= 0:
             continue
-        if bad:
-            yield u.file, bytes(n), [(u.file, u.file + n)]
-        else:
+        if not bad:
             assert layout.unpack is not None
-            yield u.file, layout.unpack(b"".join(parts), u.size)[:n].ljust(n, b"\0"), []
+            try:
+                content = layout.unpack(b"".join(parts), u.size)[:n].ljust(n, b"\0")
+            except ValueError:                             # gelesen, aber überschrieben oder verfälscht: nichts davon ist brauchbar
+                bad = True
+        yield u.file, bytes(n) if bad else content, [(u.file, u.file + n)] if bad else []
+
+
+def find_gaps(reader: Reader, layout: Layout) -> list[Gap]:
+    """Lücken einer Datei. Nur gepackte Dateien müssen dafür gelesen werden, sonst genügt die Blockkarte."""
+    if layout.units or layout.inline is not None:
+        return normalize(g for _, _, bad in read_file(reader, layout) for g in bad)
+    out: list[Gap] = []
+    for e in layout.extents:
+        n = min(e.length, layout.size - e.file)
+        if e.source != HOLE and n > 0:
+            out += [(a + e.file, b + e.file) for a, b in reader.gaps(e.source, n)]
+    return normalize(out)
 
 
 def load_file(reader: Reader, layout: Layout) -> tuple[bytes, list[Gap]]:

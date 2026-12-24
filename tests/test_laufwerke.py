@@ -12,7 +12,7 @@ from unittest import mock
 import hilfe  # noqa: F401 – richtet den Suchpfad ein
 
 from rettungsanker import helper
-from rettungsanker.core import devices, health
+from rettungsanker.core import devices, freebsd, health
 from rettungsanker.core.privileges import Access
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.session import Session
@@ -28,6 +28,20 @@ LSBLK = {"blockdevices": [
     {"name": "zram0", "path": "/dev/zram0", "type": "disk", "size": 4e9, "mountpoints": ["[SWAP]"]}, {"name": "sdb", "path": "/dev/sdb", "type": "disk", "size": 0, "mountpoints": [None]}]}
 
 
+def geom(**classes):
+    """GEOM-Baum wie von FreeBSD 15.2: Klasse -> [(Name, benutzt, Modus dieser Benutzung, Größe, Angaben)]"""
+    out = ""
+    for kind, geoms in classes.items():
+        out += f"<class id='{kind}'><name>{kind.replace('_', '::')}</name>"
+        for name, below, mode, size, config in geoms:
+            out += f"<geom id='g-{kind}-{name}'><class ref='{kind}'/><name>x</name>" + "".join(f"<consumer id='c'><geom ref='g'/><provider ref='{b}'/><mode>{mode}</mode></consumer>" for b in below)
+            if size:
+                out += f"<provider id='{name}'><geom ref='g'/><mode>{mode}</mode><name>{name}</name><mediasize>{size}</mediasize><config>" + "".join(f"<{k}>{v}</{k}>" for k, v in config.items()) + "</config></provider>"
+            out += "</geom>"
+        out += "</class>"
+    return freebsd.Geom(f"<mesh>{out}</mesh>")
+
+
 def attributes(**raw):
     return {"smart_status": {"passed": True}, "power_on_time": {"hours": 6314}, "ata_smart_attributes": {"table": [{"id": int(k[1:]), "value": 100, "raw": {"value": v}} for k, v in raw.items()]}}
 
@@ -38,6 +52,24 @@ class Laufwerke(unittest.TestCase):
         self.assertEqual([x.node for x in d], ["/dev/sda", "/dev/nvme0n1"])
         self.assertEqual((d[0].name, d[0].system, d[0].link), ("SPCC Solid State Disk", False, "/dev/disk/by-id/ata-SPCC_123"))
         self.assertTrue(d[1].system, "Systemlaufwerk auch hinter Verschlüsselung erkennen")
+
+    def test_freebsd(self):
+        tree = geom(DISK=[("ada0", [], "r3w3e7", 10**12, {"descr": "WD Blue", "ident": "WD-1", "rotationrate": "0"}), ("da0", [], "r0w0e0", 5 * 10**11, {"descr": "Alte Platte", "ident": "S-2", "rotationrate": "7200"}),
+                          ("da1", [], "r1w0e1", 32 * 10**9, {"descr": "Stick", "rotationrate": "unknown"}), ("cd0", [], "r0w0e0", 7 * 10**8, {"descr": "DVD"})],
+                    MD=[("md0", [], "r0w0e0", 10**6, {})],
+                    PART=[("ada0p1", ["ada0"], "r1w1e2", 10**8, {"type": "efi"}), ("ada0p2", ["ada0"], "r1w1e0", 10**9, {"type": "freebsd-swap"}), ("ada0p3", ["ada0"], "r1w1e1", 9 * 10**11, {"type": "freebsd-zfs"}),
+                          ("da0s1", ["da0"], "r0w0e0", 5 * 10**11, {"type": "ntfs"}), ("da1s1", ["da1"], "r1w0e1", 32 * 10**9, {"type": "fat32lba"})],
+                    LABEL=[("gpt/efiboot0", ["ada0p1"], "r1w1e1", 10**8, {}), ("msdosfs/FOTOS", ["da1s1"], "r1w0e0", 32 * 10**9, {})],
+                    SWAP=[("swap", ["ada0p2"], "r1w1e0", 0, {})], ZFS_VDEV=[("zfs", ["ada0p3"], "r1w1e1", 0, {})])
+        mounted = [("/", "zroot/ROOT/default", "zfs", "local"), ("/dev", "devfs", "devfs", ""), ("/boot/efi", "/dev/gpt/efiboot0", "msdosfs", ""), ("/media/FOTOS", "/dev/msdosfs/FOTOS", "msdosfs", "ro")]
+        listing = freebsd.listing(tree, mounted)
+        self.assertEqual([d["type"] for d in listing["blockdevices"]], ["disk", "disk", "disk", "loop"], "optische Laufwerke zählen nicht")
+        system, old, stick = devices.parse(listing, {})[:3]
+        self.assertEqual((system.system, system.mounted, system.ssd), (True, ["/boot/efi", "[SWAP]", "/"], True))
+        self.assertEqual((old.name, old.serial, old.system, old.mounted, old.ssd, old.bus), ("Alte Platte", "S-2", False, [], False, "usb"))
+        self.assertEqual(stick.mounted, ["/media/FOTOS"])
+        self.assertEqual(freebsd.disks_below("zroot/home", "zfs", tree), {"/dev/ada0"})
+        self.assertEqual(freebsd.disks_below("/dev/msdosfs/FOTOS", "msdosfs", tree), {"/dev/da1"})
 
     def test_echte_liste_dieses_rechners(self):
         found = devices.drives()
@@ -56,10 +88,8 @@ class Laufwerke(unittest.TestCase):
                 with self.assertRaisesRegex(SafetyError, "Dock"):
                     devices.check_target(folder, source)
                 self.assertTrue(devices.check_target(folder, source, allow_same_bridge=True).warnings)
-            os.chmod(folder, 0o500)
-            with self.assertRaisesRegex(SafetyError, "geschrieben"):
+            with mock.patch.object(os, "access", lambda *_: False), self.assertRaisesRegex(SafetyError, "geschrieben"):
                 devices.check_target(folder / "neu", source)
-            os.chmod(folder, 0o700)
 
     def test_urteil(self):
         self.assertEqual(health.judge(attributes(a5=0, a197=0)).level, health.GOOD)
@@ -106,6 +136,7 @@ class Hilfsprogramm(unittest.TestCase):
             t.start()
             a = Access()
             a._sock = ours
+            self.addCleanup(theirs.close)
             self.assertEqual(a.ask("hallo", "")[0]["uid"], os.geteuid())
             reply, fd = a.ask("oeffnen", "/dev/sdz")
             self.assertEqual((reply, os.read(fd, 99)), ({"ok": True}, b"Inhalt"))
@@ -121,6 +152,7 @@ class Hilfsprogramm(unittest.TestCase):
 
     def test_als_eigener_prozess(self):
         import sys
+
         from rettungsanker.core.privileges import HELPER
         a = Access([sys.executable, "-I", str(HELPER)])
         self.assertEqual(a.ask("hallo", "")[0]["version"], helper.VERSION)

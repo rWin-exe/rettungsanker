@@ -96,6 +96,29 @@ class Oberflaeche(unittest.TestCase):
         self.until(lambda: self.title == "Rettung abgeschlossen")
         self.assertEqual(self.messages, [])
 
+    def test_laufwerk_sichern(self):
+        m = self.main
+        self.practice()
+        source = m.recovery.source
+        source.delay = 0.02
+        m._image()
+        self.until(lambda: "von 269 MB" in m.remaining.get_text() and m.bar.get_fraction() > 0)
+        m._note("warnung", "Das Laufwerk antwortet nicht mehr.")
+        self.until(lambda: m.stack.get_visible_child().notes.get_children())
+        m._stop_now()
+        self.until(lambda: self.title == "Angehalten")
+        source.delay = 0
+        m._read_image()
+        self.until(lambda: self.title == "Das Laufwerk ist gesichert")
+        m.choose_folder = lambda *a: self.tmp
+        m._export()
+        self.until(lambda: self.messages)
+        self.assertEqual(self.messages[0][0], "Abbild gespeichert")
+        self.assertEqual((self.tmp / "laufwerk.img").stat().st_size, source.size)
+        m.selection_page()
+        m._deleted()
+        self.until(lambda: self.title == "0 gelöschte Dateien")
+
     def test_seiten_oeffnen(self):
         m = self.main
         for page, title in ((m.drive_page, "Von welchem Laufwerk?"), (m.resume_page, "Welche Rettung fortsetzen?"), (m.repair_page, "Beschädigte Dateien reparieren"), (m.start_page, "Was möchtest du tun?")):

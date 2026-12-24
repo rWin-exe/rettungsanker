@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib
+import struct
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -73,5 +75,5 @@ def repair(name: str, data: bytes, gaps: Sequence[Gap], donors: Donors = tuple) 
         return handler(data, holes, name, donors) if module == "jpeg" else handler(data, holes, name)
     except RettungError:
         raise
-    except (ValueError, IndexError, KeyError, ArithmeticError, MemoryError, StopIteration, AssertionError) as e:
+    except (ValueError, LookupError, ArithmeticError, MemoryError, StopIteration, AssertionError, TypeError, struct.error, zlib.error) as e:
         raise NotRepairable(f"Die Reparatur ist gescheitert ({type(e).__name__}: {e}).") from e

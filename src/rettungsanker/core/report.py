@@ -7,6 +7,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from .rescue import DONE, FAILED, LOST, OPEN, PARTIAL
 from .session import COMPLETE, DAMAGED, REPAIRED, Session
@@ -39,8 +40,8 @@ def meaning(session: Session, state: str) -> str:
 
 
 def size(n: float) -> str:
-    for unit in ("Bytes", "KB", "MB", "GB"):
-        if n < 1000 or unit == "GB":
+    for unit in ("Bytes", "KB", "MB", "GB", "TB"):
+        if n < 999.5 or unit == "TB":
             return f"{n:.0f} {unit}" if unit == "Bytes" or n >= 100 else f"{n:.1f} {unit}".replace(".", ",")
         n /= 1000
     return ""
@@ -118,13 +119,8 @@ def page(session: Session, items: list[Line] | None = None) -> str:
     head = "".join(f'<tr><td class="{s}"><b>{s}</b></td><td class="zahl">{n}</td><td class="zahl">{size(t)}</td><td class="leise">{meaning(session, s)}</td></tr>' for s, n, t in summary(items))
     rows = []
     for x in items:
-        link = ""
-        if x.file:
-            try:
-                link = str(Path(x.file).relative_to(session.folder))
-            except ValueError:
-                link = ""
-        from urllib.parse import quote
+        file = Path(x.file)
+        link = str(file.relative_to(session.folder)) if x.file and file.is_relative_to(session.folder) else ""
         name = f'<a href="{quote(link)}">{e(x.path)}</a>' if link else e(x.path)
         rows.append(f'<tr data-z="{x.state}"><td class="pfad">{name}{f"<br><span class=leise>{e(x.note)}</span>" if x.note else ""}</td><td class="zahl">{size(x.size)}</td><td class="{x.state}">{x.state}</td></tr>')
     options = "".join(f"<option>{s}</option>" for s, _, _ in summary(items))

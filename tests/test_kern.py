@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from rettungsanker.core.reader import Reader, SpeedModel  # noqa: E402
-from rettungsanker.core.source import BLOCK, FaultySource, ImageSource  # noqa: E402
-from rettungsanker.errors import Cancelled, Unreadable  # noqa: E402
+from rettungsanker.core.reader import Reader, SpeedModel
+from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
+from rettungsanker.errors import Cancelled, Unreadable
 
 
 class Kern(unittest.TestCase):

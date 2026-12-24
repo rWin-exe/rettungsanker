@@ -16,17 +16,17 @@ class ExFat(FileSystem):
     can_undelete = True
 
     @staticmethod
-    def _boot(reader: Reader, start: int, size: int) -> bytes | None:
+    def _boot(reader: Reader, start: int, size: int, copies: bool = True) -> bytes | None:
         from . import try_meta
-        for at in (start, start + 12 * 512, start + 12 * 4096):  # Sicherungskopie ab Sektor 12
+        for at in (start, start + 12 * 512, start + 12 * 4096)[:3 if copies else 1]:   # Sicherungskopie ab Sektor 12
             b = try_meta(reader, at, 512)
             if b and b[3:11] == b"EXFAT   " and 9 <= b[108] <= 12 and b[109] <= 25 - b[108]:
                 return b
         return None
 
     @classmethod
-    def detect(cls, reader: Reader, start: int, size: int) -> bool:
-        return cls._boot(reader, start, size) is not None
+    def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:
+        return cls._boot(reader, start, size, copies) is not None
 
     def __init__(self, reader: Reader, start: int, size: int):
         super().__init__(reader, start, size)
@@ -45,7 +45,7 @@ class ExFat(FileSystem):
 
     def _chain(self, first: int, count: int | None, contiguous: bool) -> list[int]:
         if contiguous and count is not None:
-            return [c for c in range(first, first + count) if 2 <= c < self.clusters + 2]
+            return list(range(max(first, 2), min(first + count, self.clusters + 2)))
         out, seen, c = [], set(), first
         while 2 <= c < self.clusters + 2 and c not in seen and (count is None or len(out) < count):
             out.append(c)
@@ -54,14 +54,24 @@ class ExFat(FileSystem):
                 c = struct.unpack("<I", self.meta(self.fat_at + c * 4, 4, "FAT"))[0]
         return out
 
+    def _clusters(self, node: Node, count: int | None) -> tuple[list[int], str]:
+        """Cluster eines Eintrags und ein Hinweis, falls ihre Lage nur vermutet ist"""
+        first, _, contiguous, _ = node.key                 # type: ignore[misc]
+        if contiguous or not node.deleted:
+            return self._chain(first, count, contiguous), ""
+        try:                                               # Löschen lässt die Kette stehen; sie stimmt, bis jemand den Platz neu vergibt
+            chain = self._chain(first, count, False)
+        except Unreadable:
+            chain = []
+        return (chain, "") if len(chain) == count else (self._chain(first, count, True), "Lage nach dem Löschen geschätzt")
+
     def root(self) -> Node:
         return Node(0, "", True, key=(self.root_cluster, None, False, 0))
 
     def _entries(self, node: Node) -> Iterator[tuple[int, bytes] | None]:
         """32-Byte-Einträge mit ihrer Position; None steht für einen unlesbaren Teil."""
-        first, size, contiguous, _ = node.key              # type: ignore[misc]
-        count = None if size is None else -(-size // self.cluster)
-        for c in self._chain(first, count, contiguous):
+        size = node.key[1]                                 # type: ignore[index]
+        for c in self._clusters(node, None if size is None else -(-size // self.cluster))[0]:
             try:
                 raw = self.meta(self._at(c), self.cluster, "Ordner")
             except Unreadable:
@@ -92,12 +102,21 @@ class ExFat(FileSystem):
                 else:
                     group = []
                 if group and len(group) == group[0][1][1] + 1:
-                    n = self._node(group, deleted)
+                    n = self._node(group, deleted) if not node.deleted or self._sound(group) else None
                     out += [n] if n else []
                     group = []
         except Unreadable:
             damaged += 1
         return Listing(out, damaged)
+
+    @staticmethod
+    def _sound(group: list[tuple[int, bytes]]) -> bool:
+        """Prüfsumme eines Eintrags; Löschen ändert nur das oberste Bit jeder Zeile. In gelöschten Ordnern steht oft schon etwas anderes."""
+        total = 0
+        for i, b in enumerate(b"".join(bytes([e[0] | 0x80]) + e[1:] for _, e in group)):
+            if i not in (2, 3):
+                total = ((total << 15 | total >> 1) & 0xFFFF) + b & 0xFFFF
+        return total == struct.unpack_from("<H", group[0][1], 2)[0]
 
     def _node(self, group: list[tuple[int, bytes]], gone: bool) -> Node | None:
         if len(group) < 3 or group[1][1][0] & 0x7F != 0x40:
@@ -122,14 +141,14 @@ class ExFat(FileSystem):
         return r
 
     def layout(self, node: Node) -> Layout:
-        first, size, contiguous, valid = node.key          # type: ignore[misc]
+        _, size, _, valid = node.key                       # type: ignore[misc]
         if not size:
             return Layout(0, inline=b"")
         need = -(-size // self.cluster)
-        chain = self._chain(first, need, contiguous or node.deleted)
+        chain, note = self._clusters(node, need)
         if len(chain) < need:
             raise Unreadable("Die Clusterkette der Datei ist unvollständig")
-        out, pos = Layout(size, note="Lage nach dem Löschen geschätzt" if node.deleted and not contiguous else ""), 0
+        out, pos = Layout(size, note=note), 0
         for a, n in runs(chain):
             length = min(n * self.cluster, size - pos)
             real = max(0, min(length, valid - pos))        # hinter der gültigen Länge stehen Nullen
@@ -153,14 +172,4 @@ class ExFat(FileSystem):
         return [(self.start, self.heap)] + [(self.start + self._at(a), n * self.cluster) for a, n in runs(busy.tolist())]
 
     def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
-        stack, seen = [("", self.root())], set()
-        while stack:
-            path, node = stack.pop()
-            tick()
-            if node.id in seen:
-                continue
-            seen.add(node.id)
-            for n in self._scan(node, True).nodes:
-                if not n.is_dir:
-                    yield path, n
-            stack += [(f"{path}/{n.name}".lstrip("/"), n) for n in self._scan(node, False).nodes if n.is_dir]
+        return self._buried(tick, self._scan, lambda n: n.key[0])   # type: ignore[index]

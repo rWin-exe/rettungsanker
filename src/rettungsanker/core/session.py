@@ -1,13 +1,16 @@
 """Sitzung: ein Ordner auf dem Ziel mit Stand, Blockspeicher, Protokoll und Ergebnissen. Jederzeit fortsetzbar."""
 from __future__ import annotations
 
+import errno
 import fcntl
 import json
 import os
 import re
+import shutil
 import sqlite3
 import time
 import unicodedata
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -16,6 +19,7 @@ from ..errors import RettungError, SafetyError, TargetError
 
 DB_NAME = "sitzung.sqlite"
 COMPLETE, REPAIRED, DAMAGED = "1_Vollständig", "2_Repariert", "3_Beschädigt"
+WORK = ".arbeit"                                          # unfertige Reparaturen; wird bei jedem Öffnen geleert
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS karte (id INTEGER PRIMARY KEY, daten BLOB);
@@ -43,8 +47,14 @@ def safe_name(name: str, strict: bool = False) -> str:
     return name if name not in ("", ".", "..") else "_unbenannt"
 
 
+def free_name(target: Path, name: str) -> Path:
+    """Noch unbenutzter Ordnername: zwei Rettungen in derselben Minute dürfen sich nicht in die Quere kommen."""
+    return next(p for k in range(1, 10000) if not os.path.lexists(p := target / (name if k == 1 else f"{name} ({k})")))
+
+
 class Session:
     def __init__(self, folder: Path, *, create: bool = False, observer: Callable[[str, str], None] | None = None):
+        folder = folder.absolute()                         # ein relativer Pfad gälte nur bis zum nächsten Aufruf aus einem anderen Ordner
         self.folder, self._observer = folder, observer
         if create:
             try:
@@ -61,13 +71,21 @@ class Session:
         except OSError as e:
             self._lock.close()
             raise SafetyError("Diese Sitzung ist bereits in einem anderen Fenster geöffnet.") from e
-        self.db = sqlite3.connect(folder / DB_NAME, check_same_thread=False, timeout=30)
-        self.db.executescript(SCHEMA)
+        try:
+            self.db = sqlite3.connect(folder / DB_NAME, check_same_thread=False, timeout=30)
+            self.db.executescript(SCHEMA)
+        except sqlite3.Error as e:
+            self._lock.close()
+            raise RettungError(f"{DB_NAME} lässt sich nicht öffnen ({e}). Ohne diese Datei kann die Rettung nicht fortgesetzt werden; die bisherigen Ergebnisse sind davon nicht betroffen.") from e
         self._log = open(folder / "protokoll.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
         if create:
             self.set("version", __version__)
             self.set("erstellt", time.strftime("%d.%m.%Y %H:%M"))
+        elif self.get("ordner") != str(folder):
+            self._relocate()
+        self.set("ordner", str(folder))
         self.strict = self._target_is_strict()
+        shutil.rmtree(folder / WORK, ignore_errors=True)
 
     # -- Einstellungen und Protokoll
     def set(self, key: str, value: object) -> None:
@@ -82,6 +100,16 @@ class Session:
         self._log.write(f"{time.strftime('%d.%m.%Y %H:%M:%S')}  {level.upper():7s} {text}\n")
         if self._observer:
             self._observer(level, text)
+
+    def _relocate(self) -> None:
+        """Der Rettungsordner wurde verschoben oder das Ziel woanders eingehängt: gespeicherte Dateipfade anpassen."""
+        def here(text: str | None) -> str | None:
+            parts = Path(text or "").parts
+            spots = [Path(*parts[i:]) for i, p in enumerate(parts) if p in (COMPLETE, REPAIRED, DAMAGED)]
+            inside = next((p for p in spots if (self.folder / p).exists()), spots[0] if spots else None)
+            return str(self.folder / inside) if inside else text
+        rows = self.db.execute("SELECT ausgabe, repariert, id FROM dateien WHERE ausgabe IS NOT NULL OR repariert IS NOT NULL").fetchall()
+        self.db.executemany("UPDATE dateien SET ausgabe = ?, repariert = ? WHERE id = ?", [(here(a), here(b), i) for a, b, i in rows])
 
     # -- Ausgabe
     def _target_is_strict(self) -> bool:
@@ -98,21 +126,29 @@ class Session:
         """Freien Dateinamen in einem Ergebnisbereich bestimmen und die Datei leer anlegen (nie überschreiben)."""
         parts = [safe_name(p, self.strict) for p in path.split("/") if p]
         base = self.folder / area
-        folder = base.joinpath(*parts[:-1])
         try:
-            folder.mkdir(parents=True, exist_ok=True)
-            if not folder.resolve().is_relative_to(self.folder.resolve()):
-                raise SafetyError("Der Zielpfad verlässt den Rettungsordner.")
-            stem, ext = os.path.splitext(parts[-1])
-            for k in range(1, 1000):
-                target = folder / (parts[-1] if k == 1 else f"{stem} ({k}){ext}")
-                try:
-                    os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
-                    return target
-                except FileExistsError:
-                    continue
+            return self._place(base, parts, path)
+        except OSError as e:
+            if e.errno != errno.ENAMETOOLONG:
+                raise TargetError(f"Datei lässt sich nicht anlegen: {path} ({e.strerror})") from e
+        try:                                               # Windows erlaubt viel längere Pfade als Linux: kürzen statt aufgeben
+            return self._place(base, ["Zu lange Pfade", f"{zlib.crc32(path.encode('utf-8', 'replace')):08x}", parts[-1]], path)
         except OSError as e:
             raise TargetError(f"Datei lässt sich nicht anlegen: {path} ({e.strerror})") from e
+
+    def _place(self, base: Path, parts: list[str], path: str) -> Path:
+        folder = base.joinpath(*parts[:-1])
+        folder.mkdir(parents=True, exist_ok=True)
+        if not folder.resolve().is_relative_to(self.folder.resolve()):
+            raise SafetyError("Der Zielpfad verlässt den Rettungsordner.")
+        stem, ext = os.path.splitext(parts[-1])
+        for k in range(1, 1000):
+            target = folder / (parts[-1] if k == 1 else f"{stem} ({k}){ext}")
+            try:
+                os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
+                return target
+            except FileExistsError:
+                continue
         raise TargetError(f"Zu viele gleichnamige Dateien: {path}")
 
     def move(self, current: Path, area: str, path: str) -> Path:

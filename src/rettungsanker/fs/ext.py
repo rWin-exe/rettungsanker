@@ -14,21 +14,23 @@ class Ext(FileSystem):
     kind = "ext"
 
     @staticmethod
-    def _super(reader: Reader, start: int, size: int) -> tuple[bytes, int] | None:
+    def _super(reader: Reader, start: int, size: int, copies: bool = True) -> tuple[bytes, int] | None:
         """Superblock und Nummer der Blockgruppe, aus der er stammt."""
         from . import try_meta
-        spots = [1024] + [g * per * bs + (0 if bs > 1024 else 1024) for bs, per in ((4096, 32768), (1024, 8192), (2048, 16384)) for g in (1, 3, 5, 7, 9, 25, 27)]
-        for at in spots:
+        spots = [(0, 1024)] + [(g, g * per * bs + (0 if bs > 1024 else 1024)) for bs, per in ((4096, 32768), (1024, 8192), (2048, 16384)) for g in (1, 3, 5, 7, 9, 25, 27) if copies]
+        for g, at in spots:
             if at + 1024 > size:
                 continue
             s = try_meta(reader, start + at, 1024)
-            if s and s[56:58] == b"\x53\xef" and struct.unpack_from("<I", s, 24)[0] <= 6 and struct.unpack_from("<I", s, 40)[0]:
-                return s, struct.unpack_from("<H", s, 90)[0]
+            if s and s[56:58] == b"\x53\xef" and struct.unpack_from("<I", s, 24)[0] <= 6 and struct.unpack_from("<I", s, 32)[0] and struct.unpack_from("<I", s, 40)[0]:
+                group = struct.unpack_from("<H", s, 90)[0]
+                if group == g:                             # sonst gehört die Kopie zu einem Dateisystem, das woanders beginnt
+                    return s, group
         return None
 
     @classmethod
-    def detect(cls, reader: Reader, start: int, size: int) -> bool:
-        return cls._super(reader, start, size) is not None
+    def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:
+        return cls._super(reader, start, size, copies) is not None
 
     def __init__(self, reader: Reader, start: int, size: int):
         super().__init__(reader, start, size)
