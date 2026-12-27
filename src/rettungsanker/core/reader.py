@@ -69,7 +69,8 @@ class Reader:
             self._singles(a, n)
         if retry:
             for a, n in list(self.map.runs(first, count, lambda s: (s >= FIRST_BAD) & (s < OK))):
-                self._singles(a, n)
+                if self.source.retryable(a * BLOCK, min(n * BLOCK, self.size - a * BLOCK)):
+                    self._singles(a, n)
 
     def attempt(self, first: int, count: int) -> bool:
         """Genau ein Leseversuch; ein gescheiterter größerer Bereich wird nur vorgemerkt (für den Abbild-Modus)."""

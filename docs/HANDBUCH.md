@@ -40,6 +40,7 @@ Am Ende liegen im Rettungsordner:
 - **Verlorene Dateien suchen:** Durchsucht wird alles, was zu keiner vorhandenen Datei gehört, auch gelöschte und unlesbare Partitionen. Auf der Befehlszeile nimmt `--ueberall` die vorhandenen Dateien dazu, `--partition` beschränkt die Suche.
 - **Kaputte Stellen weiter versuchen:** Bei SSDs, die lange ohne Strom lagen, kommen manche Stellen erst nach mehreren Versuchen zurück.
 - **Mit einer alten Sicherung vergleichen:** Findet Kopien derselben Dateien auch unter anderem Namen und füllt damit Lücken. Stellen, an denen die Kopie nur Nullen enthält, gelten nicht als Beleg: Sie könnten dort ebenfalls fehlen. Was einmal ergänzt ist, bleibt erhalten, auch wenn die Sicherung später nicht mehr angeschlossen ist.
+- **Vorhandenes ddrescue-Abbild weiterverwenden:** Ein Abbild von `ddrescue` lässt sich mit seinem Mapfile öffnen (`--karte /pfad/abbild.mapfile`). Nur Bereiche, die im Mapfile mit `+` abgeschlossen sind, gelten als gelesen; Lücken werden nie als Nullen gewertet, auch nicht beim späteren Fortsetzen. Liegt das Mapfile neben dem Abbild, weist das Programm darauf hin. Umgekehrt legt `abbild --datei` neben der Abbilddatei ein Mapfile ab, das auch ddrescue lesen kann.
 - **Dateien einzeln reparieren:** auf der Startseite. Das Original bleibt unverändert, die reparierte Fassung liegt daneben.
 
 ## Was „repariert“ bedeutet
@@ -71,6 +72,7 @@ rettungsanker retten   "…/Rettung …" --pfad "Users/*/Documents" --pfad "**/*
 rettungsanker weiter   "…/Rettung …"
 rettungsanker nachlesen "…/Rettung …" --pfad "Users/ich/Documents/brief.docx" --minuten 60
 rettungsanker abbild   /dev/sdc --ziel /run/media/ich/Platte --datei /run/media/ich/Platte/laufwerk.img
+rettungsanker retten   /run/media/ich/Platte/laufwerk.img --ziel /run/media/ich/Ziel --karte /run/media/ich/Platte/laufwerk.mapfile
 rettungsanker suchen   /dev/sdc --ziel /run/media/ich/Platte --typ jpg,png,pdf
 rettungsanker geloescht "…/Rettung …" --pfad "*.docx"
 rettungsanker nachbereiten "…/Rettung …" --kopien /run/media/ich/AlteSicherung
@@ -78,7 +80,7 @@ rettungsanker reparieren foto.jpg brief.docx --nach repariert
 rettungsanker pruefen *.png *.zip
 ```
 
-`Strg+C` hält an und sichert den Stand; `weiter` setzt auch eine Suche oder ein Abbild fort. `**` steht für beliebig viele Ordner. `rettungsanker BEFEHL --help` erklärt alle Angaben.
+`Strg+C` hält an und sichert den Stand; `weiter` setzt auch eine Suche oder ein Abbild fort. `--karte` gilt bei einer Abbilddatei und übernimmt die Zustände aus einem ddrescue-Mapfile. `**` steht für beliebig viele Ordner. `rettungsanker BEFEHL --help` erklärt alle Angaben.
 
 ## Sprache
 
@@ -89,9 +91,10 @@ Befehle und Angaben haben in beiden Sprachen einen Namen, etwa `retten --ziel` u
 ## Grenzen
 
 - **Elektronisch oder mechanisch tote Laufwerke** kann kein Programm lesen.
-- **Verschlüsselte Partitionen** (BitLocker, LUKS) werden erkannt, aber nicht entsperrt.
+- **Verschlüsselte Partitionen** (BitLocker, LUKS) werden erkannt, aber nicht entsperrt. Sichere das ganze Laufwerk als Abbild und entsperre das Abbild außerhalb schreibgeschützt mit `cryptsetup` oder `dislocker`.
+- **Teilschäden unter 4 KB:** Gelesen wird in 4-KB-Stücken. Ist nur ein 512-Byte-Sektor darin unlesbar, gilt das ganze Stück als Lücke. `ddrescue` kann Sektor für Sektor retten; sein Mapfile lässt sich mit `--karte` übernehmen.
 - **Dateien, die es nur online gibt** (OneDrive, iCloud, Dropbox): Auf dem Laufwerk liegen dafür bloß Platzhalter. Der Bericht nennt sie „nur online“, ihren Inhalt bekommst du beim Anbieter. Was Windows heruntergeladen hatte, wird normal gerettet.
-- **Noch nicht unterstützt:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, RAID, von Windows gepackte Systemdateien (CompactOS), Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. Progressive JPEGs werden nur einfach repariert.
+- **Noch nicht unterstützt:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, LVM, RAID, Windows-Speicherplätze, von Windows gepackte Systemdateien (CompactOS), Schattenkopien, Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. SQLite- und HEIC-Dateien lassen sich nicht reparieren, progressive JPEGs nur einfach.
 - **Unter FreeBSD** gibt es keinen zusätzlichen Schreibschutz auf Geräteebene (bitte das Laufwerk während der Rettung nicht einhängen) und keine Warnung vor einem gemeinsamen USB-Dock.
 - **Die Suche ohne Verzeichnis** findet nur zusammenhängend gespeicherte Dateien, ohne Namen und Ordner.
 - **Gelöschte Dateien auf SSDs** sind meist schon nach Minuten endgültig weg (TRIM).

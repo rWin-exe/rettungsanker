@@ -95,6 +95,7 @@ def _parser() -> argparse.ArgumentParser:
         if source:
             q.add_argument("quelle", metavar=tr("QUELLE"), help=tr("Laufwerk, Abbilddatei oder Rettungsordner"))
             option(q, "--ziel", type=Path, metavar=tr("ORDNER"), help=tr("hier wird der Rettungsordner angelegt (nur bei neuer Rettung nötig)"))
+            option(q, "--karte", type=Path, metavar="MAPFILE", help=tr("ddrescue-Mapfile zu einer Abbilddatei; Bereiche ohne + gelten als Lücken"))
             q.add_argument("--partition", type=int, metavar=tr("NR"), help=tr("Nummer der Partition (siehe 'dateien'); sonst alle") if name == "suchen" else tr("Nummer der Partition (siehe 'dateien'); sonst die größte mit Dateien"))
             dock(q)
         return q
@@ -147,10 +148,12 @@ def _parser() -> argparse.ArgumentParser:
 def _open(a: argparse.Namespace, screen: Screen):
     from .core.recovery import Recovery, is_session
     if a.befehl == "weiter" or is_session(Path(a.quelle)):
+        if getattr(a, "karte", None):
+            raise RettungError(tr("Ein Mapfile lässt sich nur beim Öffnen einer Abbilddatei angeben."))
         return Recovery.resume(Path(a.quelle), allow_same_bridge=a.gleiches_dock, on_log=screen.log)
     if not getattr(a, "ziel", None):
         raise RettungError(tr("Für eine neue Rettung fehlt das Ziel: --ziel ORDNER (auf einem anderen Laufwerk)."))
-    r = Recovery.start(a.quelle, a.ziel, allow_same_bridge=a.gleiches_dock, on_log=screen.log)
+    r = Recovery.start(a.quelle, a.ziel, allow_same_bridge=a.gleiches_dock, on_log=screen.log, mapfile=getattr(a, "karte", None))
     screen.line(tr("Rettungsordner: {}", r.session.folder))
     return r
 
@@ -349,15 +352,9 @@ def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
             failed += 1
             continue
         if a.karte:
-            from .core.blockmap import BlockMap
-            try:
-                text = a.karte.read_text(encoding="utf-8")
-            except OSError as e:
-                raise RettungError(tr("Mapfile {} lässt sich nicht lesen: {}", a.karte, os_error(e))) from e
-            except UnicodeDecodeError as e:
-                raise RettungError(tr("Mapfile {} ist keine Textdatei.", a.karte)) from e
+            from .core.blockmap import BlockMap, load_mapfile
             m = BlockMap(-(-len(data) // 4096))
-            m.from_ddrescue(text, 4096)
+            m.from_ddrescue(load_mapfile(a.karte), 4096)
             holes = gp.normalize((x * 4096, min((x + n) * 4096, len(data))) for x, n in m.missing(0, m.blocks))
         else:
             holes = gp.find_zero_gaps(data)

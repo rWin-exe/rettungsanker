@@ -4,11 +4,12 @@ from __future__ import annotations
 import sqlite3
 import zlib
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import numpy as np
 
 from ..errors import RettungError
-from ..language import tr
+from ..language import os_error, tr
 
 UNTRIED = 0          # noch nie versucht
 CHUNK_FAILED = 1     # ein größerer Lesevorgang ist gescheitert, dieses Stück selbst ist noch nicht einzeln geprüft
@@ -181,6 +182,23 @@ class BlockMap:
             t = self._tally(a)
             self.ok, self.bad, self.pending = self.ok + t[0], self.bad + t[1], self.pending + t[2]
 
+    def seed_gaps(self, other: BlockMap) -> None:
+        """Lücken einer anderen Karte übernehmen (nur in eine leere Karte).
+
+        Was in other als gelesen gilt, bleibt hier offen: Diese Stücke müssen erst aus der Quelle in den
+        Blockspeicher geholt werden. Nur Lücken werden sofort als kaputt vorgemerkt, damit Abbild-Löcher
+        nie versehentlich als gelesene Nullen gelten.
+        """
+        if self.ok or self.bad or self.pending or self._chunks or self._full:
+            raise ValueError("block map is not empty")
+        for c, arr in other._chunks.items():
+            a = np.where(arr == OK, UNTRIED, np.maximum(arr, FIRST_BAD)).astype(np.uint8)
+            self._chunks[c] = a
+            self._dirty.add(c)
+            t = self._tally(a)
+            self.bad += t[1]
+            self.pending += t[2]
+
     # -- Austausch mit GNU ddrescue
     def to_ddrescue(self, block: int, size: int) -> str:
         """Als ddrescue-Mapfile ('+' gelesen, '-' kaputt, '*' offen nach Fehler, '?' unversucht)."""
@@ -227,3 +245,13 @@ class BlockMap:
                 self.mark_chunk_failed(a // block, min(-(-end // block), self.blocks) - a // block)
             elif status == "-":
                 self.mark_bad_range(a // block, min(-(-end // block), self.blocks) - a // block)
+
+
+def load_mapfile(path: Path) -> str:
+    """Inhalt eines ddrescue-Mapfiles lesen; Fehler ergeben eine verständliche Meldung."""
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError as e:
+        raise RettungError(tr("Mapfile {} lässt sich nicht lesen: {}", path, os_error(e))) from e
+    except UnicodeDecodeError as e:
+        raise RettungError(tr("Mapfile {} ist keine Textdatei.", path)) from e

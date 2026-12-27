@@ -17,13 +17,14 @@ from ..fs.partition import Volume, find_volumes
 from ..language import tr
 from . import devices, health, report
 from . import gaps as gp
+from .blockmap import BlockMap, load_mapfile
 from .finish import Finisher
 from .imager import Imager, Reading, export_image
 from .privileges import Access, Awake
 from .reader import Reader
 from .rescue import FileRescue, Policy, Progress
 from .session import Session, free_name, numbered, safe_name
-from .source import BLOCK, DeviceSource, ImageSource, Source
+from .source import BLOCK, DeviceSource, ImageSource, MapfileSource, Source
 
 WATCH = 600                                               # so oft (Sekunden) wird das Ziellaufwerk überprüft
 
@@ -51,10 +52,19 @@ class Recovery:
     # -- Beginn
     @classmethod
     def start(cls, origin: str, target: Path, *, access: Access | None = None, allow_same_bridge: bool = False, allow_system: bool = False,
-              on_log: Callable[[str, str], None] = lambda level, text: None) -> Recovery:
-        """Neues Vorhaben: origin ist ein Laufwerk (/dev/...) oder eine Abbilddatei, target ein Ordner, in dem die Sitzung angelegt wird."""
+              on_log: Callable[[str, str], None] = lambda level, text: None, mapfile: Path | None = None) -> Recovery:
+        """Neues Vorhaben: origin ist ein Laufwerk (/dev/...) oder eine Abbilddatei, target ein Ordner, in dem die Sitzung angelegt wird.
+
+        mapfile: ddrescue-Mapfile zu einer Abbilddatei. Bereiche ohne '+' gelten dann als Lücken, nie als Nullen.
+        """
         source, access, drive = cls._open(origin, access)
+        seed = None
         try:
+            if mapfile:
+                if drive:
+                    raise RettungError(tr("Ein Mapfile lässt sich nur beim Öffnen einer Abbilddatei angeben."))
+                seed = BlockMap(-(-source.size // BLOCK))
+                seed.from_ddrescue(load_mapfile(Path(mapfile)), BLOCK)
             check = devices.check_target(target, drive, allow_same_bridge=allow_same_bridge)
             cls._check_unused(drive, allow_system)
             if not drive and target.resolve() == Path(origin).resolve():
@@ -64,14 +74,33 @@ class Recovery:
         except BaseException:
             source.close()
             raise
-        session.set("quelle", drive.title if drive else source.name)
-        session.set("herkunft", drive.link if drive else str(Path(origin).resolve()))
-        session.set("kennung", source.identity)
-        session.set("groesse", source.size)
-        session.set("gleiches_dock", allow_same_bridge)
-        for w in check.warnings:
-            session.log(w, "warnung")
-        return cls(session, source, access=access, drive=drive, on_log=on_log)
+        try:
+            session.set("quelle", drive.title if drive else source.name)
+            session.set("herkunft", drive.link if drive else str(Path(origin).resolve()))
+            session.set("kennung", source.identity)
+            session.set("groesse", source.size)
+            session.set("gleiches_dock", allow_same_bridge)
+            for w in check.warnings:
+                session.log(w, "warnung")
+            if seed is None and not drive:
+                hints = [p for p in (Path(f"{origin}.mapfile"), Path(origin).with_suffix(".mapfile")) if p.is_file()]
+                if hints:
+                    session.log(tr("Zu diesem Abbild gibt es ein Mapfile ({}). Ohne --karte gelten seine Lücken als Nullen; mit --karte wird es berücksichtigt.", hints[0]), "warnung")
+            r = cls(session, source, access=access, drive=drive, on_log=on_log)
+        except BaseException:
+            source.close()
+            session.close()
+            raise
+        if seed is not None:
+            try:
+                r.reader.map.seed_gaps(seed)
+                r.source = r.reader.source = MapfileSource(source, seed)
+                r.session.set("karte", True)
+                r.reader.checkpoint()
+            except BaseException:
+                r.close()
+                raise
+        return r
 
     @staticmethod
     def _check_unused(drive: devices.Drive | None, allow_system: bool = False) -> None:
@@ -117,6 +146,8 @@ class Recovery:
             session.close()
             raise
         try:
+            if not offline and r.drive is None and r.source is not None and session.get("karte"):
+                r.source = r.reader.source = MapfileSource(r.source, r.reader.map)
             r._check_content()
         except BaseException:
             r.close()

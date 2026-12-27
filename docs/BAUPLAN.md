@@ -1,6 +1,6 @@
 # Bauplan und Stand
 
-Stand: 24.12.2026, Version 1.2.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
+Stand: 27.12.2026, Version 1.3.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Aufbau
 
@@ -22,7 +22,8 @@ Stand: 24.12.2026, Version 1.2.0. Alle geplanten Teile sind fertig und getestet.
 ## Woran es erprobt ist
 
 - Automatische Tests für jeden Teil, die Dateisysteme mit Abbildern echter Werkzeuge (mkntfs, mkfs, mke2fs) und künstlichen Schäden.
-  GitHub führt sie bei jeder Änderung unter Linux (Python 3.11 und 3.14) und FreeBSD aus.
+  GitHub führt sie bei jeder Änderung unter Linux (Python 3.11 bis 3.14, zusätzlich unter deutscher Systemsprache mit Coverage-Schwelle)
+  und FreeBSD aus, dazu den Rechenkern unter AddressSanitizer und UndefinedBehaviorSanitizer sowie den Paketbau in einem frischen venv.
 - Echte Blockgeräte mit Lesefehlern, die der Kernel meldet (`tests/test_geraet.py`): Loop-Gerät unter Linux, md unter FreeBSD 15.2. Geprüft sind
   der ganze Ablauf, das Hilfsprogramm, der Schreibschutz und die Ablehnung eingehängter Laufwerke.
 - Größenordnung: Auswahl mit 320.000 Dateien, Bericht mit 300.000, Verwaltung eines Abbilds mit 64 GB (rund 0,1 GB Arbeitsspeicher je TB).
@@ -65,10 +66,38 @@ Stand: 24.12.2026, Version 1.2.0. Alle geplanten Teile sind fertig und getestet.
   Belege nur aus gesicherter Umgebung und aus mehreren Zeilen werten.
 - Ein Löser, der verlorenen Text aus Nachbarzeichen errät, lag zu oft falsch und wurde verworfen.
 
+## Rettungswege: Was abgedeckt ist und was nicht
+
+Die Übersicht ordnet die üblichen Schadensbilder einer Festplatte (und sinngemäß einer SSD, eines USB-Sticks oder einer Speicherkarte)
+danach ein, was das Programm selbst leistet und wo andere Werkzeuge oder ein Labor gefragt sind.
+
+| Schadensbild | Was Rettungsanker leistet | Grenze und Ergänzung |
+|---|---|---|
+| Gelöschte Dateien, formatierte Partition, zerstörte Ordner | Gelöschtes mit Namen und Ordner bei NTFS, FAT und exFAT; Suche ohne Verzeichnis in 13 Dateiarten, auch in gelöschten oder unlesbaren Partitionen; Hinweis, wenn der Platz neu vergeben ist | Bei ext2/3/4 keine Wiederherstellung über Journal oder Inode-Tabelle, nur Suche. Die Suche findet nur zusammenhängend gespeicherte Dateien |
+| Beschädigte Partitionstabelle oder Startsektoren | GPT primär und Sicherungskopie (512 und 4096 Byte je Sektor), MBR mit erweiterten Partitionen, Suche nach Dateisystemen im freien Raum, NTFS-Sicherungskopie am Partitionsende; Sicherungskopien der Superblöcke bei ext, FAT, exFAT und NTFS | Dynamische Datenträger (LDM), Windows-Speicherplätze und 4-Kn-MBR werden nicht ausgewertet |
+| Oberflächenfehler, schwebende und unlesbare Sektoren | Anpassende Lesegröße, großzügiges Überspringen von Fehlerzonen, Rückwärtslauf, Einzelstückprüfung, Wiederholungsrunden mit Ausbeutegrenze; Pause und Fortsetzen; Wiedereinlesen wichtiger Dateien; Warten auf Rückkehr des Laufwerks; Ziellaufwerk wird auf neue SMART-Fehler überwacht | Gelesen wird in 4-KB-Stücken. Ist darin nur ein 512-Byte-Sektor unlesbar, gilt das ganze Stück als Lücke. ddrescue kann Sektor für Sektor retten; sein Mapfile lässt sich mit `--karte` übernehmen |
+| Bestehendes ddrescue-Abbild | `--karte MAPFILE` übernimmt die Zustände: Nur Bereiche mit `+` gelten als gelesen; Lücken werden nie als Nullen gewertet, auch nicht beim Fortsetzen. `abbild --datei` schreibt ein ddrescue-kompatibles Mapfile. Liegt neben einem Abbild ein Mapfile, warnt das Programm | Mapfile und Abbild werden auf 4-KB-Stücke gerundet. Ein `?` im Mapfile gilt bei einem Abbild als Lücke. Für ein physisches Laufwerk wird weiterhin direkt gelesen |
+| Laufwerk fällt aus oder trennt sich | Öffnen nur lesend mit `O_EXCL` und Schreibschutz, Neuerkennen über die dauerhafte Gerätekennung, Schutz wird nach der Rückkehr erneuert, Warten bis 15 Minuten, Prüfung anhand des Inhalts statt nur der Seriennummer | Trennt sich das Laufwerk dauerhaft oder blockiert es, hilft nur ein Labor oder ein spezialisierter Imager |
+| Mechanik, Elektronik, Firmware (Klackern, Schleifen, Kopf, Platine, Service Area, HPA/DCO, ATA-Passwort) | Die Diagnose rät bei Klackern und Schleifen ausdrücklich zum Abschalten und zum Labor; keine unnötigen Lesezugriffe | Diese Schäden kann kein reines Software-Werkzeug beheben. Dafür gibt es Head-Map-Imager und Datenrettungslabore mit Firmware- und Bauteiltausch |
+| Zustandsdaten des Laufwerks | SMART-Attribute 5, 10, 184, 187, 188, 196, 197, 198, 199; NVMe-Medienfehler, kritische Warnung, Abnutzung; Temperatur ab 55 °C auffällig, ab 65 °C schlecht; Leseprobe und klare Empfehlung | Viele USB-Adapter liefern keine Werte. SMART erkennt keine Logikschäden und ersetzt kein Abbild |
+| Verschlüsselte Partitionen (LUKS, BitLocker) | Werden erkannt und erklärt; das ganze Laufwerk lässt sich sichern | Kein Entsperren im Programm. Workaround: `abbild --datei` sichern, das Abbild außerhalb schreibgeschützt mit `cryptsetup` oder `dislocker` entsperren und die entsperrte Fassung als weitere Abbilddatei sichern |
+| LVM, RAID, Speicherplätze | Werden in der Laufwerksliste und als fremde Dateisysteme erkannt | Werden nicht selbst zusammengesetzt. Workaround: Mitglieder einzeln sichern, außerhalb schreibgeschützt zusammensetzen und das Ergebnis als Abbilddatei öffnen |
+| Dateisysteme | NTFS, FAT12/16/32, exFAT, ext2/3/4; fremde werden benannt (Btrfs, XFS, APFS, HFS+, ReFS, LVM, UFS, ZFS, BitLocker, LUKS) | Btrfs, XFS, APFS, HFS+, ReFS, UFS und ZFS werden nicht gelesen; dort hilft nur die Suche nach Dateianfängen |
+| Beschädigte Dateien | Reparatur für JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A und Text; Kopien und alte Sicherungen werden nur mit Beweis übernommen | SQLite, HEIC/HEIF, zeilenversetzte PNGs, verschlüsselte PDFs und Archive fehlen; progressive JPEGs werden nur fehlertolerant neu gespeichert; Videos werden nur im Ton und Aufbau behandelt |
+| Sicherungen und Kopien | Lücken werden nur aus identischen Kopien oder bei stimmender Prüfsumme gefüllt; frühere eigene Fassungen bleiben, bis eine gleich gute neue fertig ist | Kopien mit denselben Lücken beweisen nichts und werden nicht verwendet |
+
+**Der übliche Rettungsplan für eine kranke Festplatte:** Klackert oder schleift sie, sofort abschalten und ein Labor fragen. Sonst das Laufwerk
+nicht einhängen, die Diagnose abwarten und bei Auffälligkeiten zuerst ein Abbild sichern (`abbild`, bei schwachem Laufwerk mit
+`--datei` samt Mapfile). Erst danach wird vom Abbild gelesen; die wichtigsten Dateien zuerst, danach der Rest. Am Ende Bericht prüfen
+und die Ergebnisse auf ein zweites Laufwerk kopieren.
+
 ## Ideen für später
 
-- Btrfs, XFS, HFS+/APFS; BitLocker und LUKS mit Schlüssel öffnen
-- progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
+- Btrfs, XFS, HFS+/APFS, UFS/ZFS; LVM und RAID schreibgeschützt zusammensetzen; BitLocker und LUKS mit Schlüssel öffnen
+- Feiner lesen als 4 KB: ein unlesbarer Sektor soll nur 512 Byte statt eines ganzen Stücks zur Lücke machen
+- SQLite und HEIC/HEIF reparieren; progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
+- Schattenkopien (Volume Shadow Copies) auswerten
+- Mapfile-Auswahl auch in der Oberfläche; maschinenlesbarer Bericht (JSON/CSV) mit Prüfsummen
 - weitere Sprachen neben Deutsch und Englisch; dafür genügt eine Tabelle wie `english.py`
 - fertige Pakete: [Installwerk](https://github.com/rWin-exe/installwerk) baut `.deb` und `.rpm` aus einer kleinen Projektdatei. Erprobt ist das `.deb` unter
   Ubuntu 24.04. Für Arch, Solus, Void Linux und FreeBSD bleibt `install.sh`, denn dorthin baut Installwerk nicht

@@ -96,6 +96,15 @@ class Laufwerke(unittest.TestCase):
         worn = health.judge(attributes(a5=0, a197=24, a198=24))
         self.assertEqual((worn.level, worn.hours), (health.WARN, 6314))
         self.assertEqual(health.judge(attributes(a187=44221)).level, health.BAD)
+        self.assertEqual(health.judge(attributes(a10=1)).level, health.WARN)
+        self.assertEqual(health.judge(attributes(a10=9)).level, health.BAD)
+        self.assertEqual(health.judge(attributes(a188=3)).level, health.WARN)
+        warm = attributes(a5=0)
+        warm["temperature"] = {"current": 61}
+        self.assertEqual(health.judge(warm).level, health.WARN)
+        warm["temperature"] = {"current": 70}
+        self.assertEqual(health.judge(warm).level, health.BAD)
+        self.assertEqual(health.judge(attributes(a5=0)).level, health.GOOD)
         self.assertEqual(health.judge({}).level, health.UNKNOWN)
         self.assertEqual(health.judge({"nvme_smart_health_information_log": {"media_errors": 3, "percentage_used": 4}}).level, health.WARN)
         self.assertEqual(health.judge(attributes(a197=30)).worse_than(worn), ["schwebende (unlesbare) Sektoren: 24 → 30"])

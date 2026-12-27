@@ -1,5 +1,27 @@
 # Änderungen
 
+## 1.3.0 – 27. Dezember 2026
+
+### Rettungswege
+
+- Ein Abbild von `ddrescue` lässt sich mit seinem Mapfile öffnen: `--karte` (englisch `--map`) übernimmt die Zustände. Nur Bereiche mit `+` gelten als gelesen; Lücken werden nie als Nullen gewertet, auch nicht beim Fortsetzen. Liegt ein Mapfile neben dem Abbild, weist das Programm darauf hin.
+- Die Diagnose wertet zusätzlich Anlaufwiederholungen (10), Ende-zu-Ende-Fehler (184), Befehlszeitüberschreitungen (188) und die Temperatur aus.
+- `docs/BAUPLAN.md` ordnet alle üblichen Rettungswege für Festplatten danach ein, was abgedeckt ist und was nicht.
+
+### Behoben
+
+- Systemmeldungen des Betriebssystems erschienen in der Systemsprache statt in der eingestellten: Auf einem deutschen System stand in der englischen Ausgabe etwa „Datei oder Verzeichnis nicht gefunden“. Häufige Fehlernummern werden jetzt selbst übersetzt.
+- Ein kaputtes ddrescue-Mapfile führte bei `reparieren --karte` zu einem Traceback. Zahlen, Bereiche und Zustände werden zeilenweise geprüft.
+- Beschädigte Sitzungsdaten (Meta-Einträge, Blockkarte, Dateiangaben, frühere Bewertungen) führten zu Tracebacks. Sie ergeben jetzt eine klare Meldung oder werden bei der Nachbereitung übergangen; die Sitzungssperre wird dabei frei.
+- `reparieren` und `pruefen` laden keine Dateien über 1 GB mehr in den Arbeitsspeicher; Vorlagendateien für Reparaturen haben ein gemeinsames Speicherbudget.
+- Die Statuszeile verträgt ein geschlossenes Terminal, kaputte Pipelines ergeben keinen Traceback.
+- Der Zwischenspeicher für den Rechenkern muss dem Benutzer gehören und darf für andere nicht beschreibbar sein.
+
+### Tests und Einrichtung
+
+- GitHub prüft zusätzlich Python 3.12 und 3.13, eine deutsche Systemsprache mit Coverage-Schwelle, den Rechenkern unter AddressSanitizer und UndefinedBehaviorSanitizer sowie den Paketbau in einem frischen venv.
+- `rettung.c` wird mit `-Wall -Wextra` ohne Warnungen übersetzt.
+
 ## 1.2.0 – 24. Dezember 2026
 
 ### Rettungsanker spricht Englisch

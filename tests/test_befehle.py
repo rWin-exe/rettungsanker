@@ -105,6 +105,54 @@ class Befehle(unittest.TestCase):
         self.assertIn("nicht angeschlossen", call("diagnose", "/dev/sdzz", "--ziel", self.tmp)[1])
         self.assertIn("keine Rettungssitzung", call("weiter", self.tmp)[1])
 
+    def test_mapfile_laesst_abbild_luecken(self):
+        image = self.shared / "gut.img"
+        probe = self.tmp / "probe"
+        probe.mkdir()
+        with Recovery.start(str(image), probe) as r:
+            fs = r.open_volume(r.volumes()[0])
+            node = match(fs, "Dokumente/Einkaufsliste.txt")[0][1]
+            bad = fs.layout(node).ranges()[0][0] // 4096
+            blocks = r.reader.map.blocks
+        m = BlockMap(blocks)
+        m.mark_bad(bad)
+        m.mark_ok(0, bad)
+        m.mark_ok(bad + 1, blocks - bad - 1)
+        mapfile = self.tmp / "gut.mapfile"
+        mapfile.write_text(m.to_ddrescue(4096, image.stat().st_size))
+        out = self.tmp / "out"
+        out.mkdir()
+        code, text = call("retten", image, "--ziel", out, "--pfad", "Dokumente/Einkaufsliste.txt", "--karte", mapfile, "--ohne-reparatur", "--wiederholungen", "0")
+        self.assertEqual(code, 0, text)
+        folder = next(out.glob("Rettung *"))
+        self.assertTrue((folder / "3_Beschädigt" / "Dokumente" / "Einkaufsliste.txt").exists())
+        self.assertFalse((folder / "1_Vollständig" / "Dokumente" / "Einkaufsliste.txt").exists())
+        # Auch beim Fortsetzen bleibt die Lücke eine Lücke: Die Nullen im Abbild sind keine Daten.
+        with Recovery.resume(folder) as r:
+            self.assertEqual(r.reader.get(bad * 4096, 4096), (bytes(4096), [(0, 4096)]))
+            state = int(r.reader.map.view(bad, 1)[0])
+            r.reader.fetch(bad * 4096, 4096, retry=True)
+            self.assertEqual(r.reader.get(bad * 4096, 4096), (bytes(4096), [(0, 4096)]))
+            self.assertEqual(int(r.reader.map.view(bad, 1)[0]), state, "Abbild-Lücken werden nicht endlos erneut versucht")
+        code, text = call("dateien", folder, "--karte", mapfile, "--ziel", out)
+        self.assertEqual(code, 1)
+        self.assertIn("nur beim Öffnen einer Abbilddatei", text)
+        # Ohne Mapfile gilt dieselbe Datei als vollständig (Kontrolle)
+        ohne = self.tmp / "ohne"
+        ohne.mkdir()
+        code, text = call("retten", image, "--ziel", ohne, "--pfad", "Dokumente/Einkaufsliste.txt", "--ohne-reparatur")
+        self.assertEqual(code, 0, text)
+        folder2 = next(ohne.glob("Rettung *"))
+        self.assertTrue((folder2 / "1_Vollständig" / "Dokumente" / "Einkaufsliste.txt").exists())
+        # Liegt neben einem Abbild ein Mapfile, wird darauf hingewiesen.
+        shutil.copyfile(image, self.tmp / "kopie.img")
+        shutil.copyfile(mapfile, self.tmp / "kopie.mapfile")
+        hinweis = self.tmp / "hinweis"
+        hinweis.mkdir()
+        code, text = call("dateien", self.tmp / "kopie.img", "--ziel", hinweis)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Mapfile", text)
+
     def test_zu_grosse_datei_ergibt_klare_meldung(self):
         from rettungsanker.core.finish import LIMIT
         big = self.tmp / "riesig.bin"

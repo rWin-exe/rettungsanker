@@ -49,6 +49,10 @@ class Source:
         """Nach SourceGone: auf die Rückkehr der Quelle warten."""
         return False
 
+    def retryable(self, offset: int, length: int) -> bool:
+        """Lohnt ein weiterer Leseversuch? Bei Abbild-Lücken aus einem Mapfile nicht."""
+        return True
+
     def close(self) -> None:
         pass
 
@@ -84,6 +88,33 @@ class ImageSource(Source):
         if self._fd >= 0:
             os.close(self._fd)
             self._fd = -1
+
+
+class MapfileSource(Source):
+    """Abbilddatei mit bekanntem ddrescue-Mapfile: Nur als gerettet markierte Stücke sind lesbar.
+
+    In einer Abbilddatei sind Lücken Nullen. Ohne diese Schranke würden sie als gelesene Daten gelten und
+    Dateien fälschlich als vollständig erscheinen. states ist die Blockkarte mit den Zuständen der Quelle.
+    """
+
+    def __init__(self, inner: Source, states):
+        self.inner, self.states = inner, states
+        self.name, self.identity, self.size, self.max_read = inner.name, inner.identity, inner.size, inner.max_read
+
+    def _readable(self, offset: int, length: int) -> bool:
+        first, last = offset // BLOCK, -(-(offset + length) // BLOCK)
+        return first >= 0 and last <= self.states.blocks and bool(self.states.is_ok(first, last - first))
+
+    def read(self, offset: int, length: int) -> bytes:
+        if not self._readable(offset, length):
+            raise MediumError(offset, length, 0.0)
+        return self.inner.read(offset, length)
+
+    def retryable(self, offset: int, length: int) -> bool:
+        return self._readable(offset, length)
+
+    def close(self) -> None:
+        self.inner.close()
 
 
 class DeviceSource(Source):

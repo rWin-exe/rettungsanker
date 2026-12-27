@@ -13,8 +13,11 @@ from .reader import Reader
 from .source import BLOCK
 
 GOOD, WARN, BAD, UNKNOWN = "gut", "auffällig", "schlecht", "unbekannt"
-WATCHED = {5: "ersetzte Sektoren", 187: "nicht korrigierbare Lesefehler", 196: "Ersetzungsvorgänge", 197: "schwebende (unlesbare) Sektoren", 198: "nicht korrigierbare Sektoren", 199: "Übertragungsfehler (Kabel)"}
+WATCHED = {5: "ersetzte Sektoren", 10: "Anlaufwiederholungen", 184: "Ende-zu-Ende-Fehler", 187: "nicht korrigierbare Lesefehler", 188: "Befehlszeitüberschreitungen",
+           196: "Ersetzungsvorgänge", 197: "schwebende (unlesbare) Sektoren", 198: "nicht korrigierbare Sektoren", 199: "Übertragungsfehler (Kabel)"}
 WEAR = {169, 177, 202, 231, 233}
+# Diese Zähler sind schon bei wenigen Ereignissen ernst; die Zahl ist die Grenze, ab der es als schlecht gilt.
+SERIOUS = {10: 5, 184: 10, 188: 100}
 
 
 @dataclass(slots=True)
@@ -40,17 +43,24 @@ def judge(smart: dict) -> Health:
     table = (smart.get("ata_smart_attributes") or {}).get("table") or []
     for a in table:
         value = int((a.get("raw") or {}).get("value") or 0)
-        if a["id"] in (5, 187, 196, 197, 198, 199):
+        if a["id"] in WATCHED:
             value &= 0xFFFFFFFF
             h.counters[WATCHED[a["id"]]] = value
             if value and a["id"] == 199:
                 h.notes.append(tr("{} Übertragungsfehler – oft liegt das am Kabel oder Adapter.", value))
+            elif value and a["id"] in SERIOUS:
+                level(BAD if value > SERIOUS[a["id"]] else WARN)
+                h.notes.append(f"{value} {tr(WATCHED[a['id']])}")
             elif value and a["id"] != 196:
                 level(BAD if value > (200 if a["id"] == 5 else 50) else WARN)
                 h.notes.append(f"{value} {tr(WATCHED[a['id']])}")
         if a["id"] in WEAR and 0 < int(a.get("value") or 100) <= 10:
             level(WARN)
             h.notes.append(tr("Die Speicherzellen sind stark abgenutzt (Restwert {} %).", a["value"]))
+    temperature = (smart.get("temperature") or {}).get("current")
+    if isinstance(temperature, (int, float)) and temperature >= 55:
+        level(BAD if temperature >= 65 else WARN)
+        h.notes.append(tr("Das Laufwerk wird mit {} °C recht warm.", int(temperature)))
     n = smart.get("nvme_smart_health_information_log") or {}
     if n:
         h.counters["Medienfehler"] = int(n.get("media_errors") or 0)
