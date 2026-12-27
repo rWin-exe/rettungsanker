@@ -105,6 +105,22 @@ class Befehle(unittest.TestCase):
         self.assertIn("nicht angeschlossen", call("diagnose", "/dev/sdzz", "--ziel", self.tmp)[1])
         self.assertIn("keine Rettungssitzung", call("weiter", self.tmp)[1])
 
+    def test_kaputtes_mapfile_ergibt_klare_meldung(self):
+        data, _ = hilfe.punch(encode(desktop(), "PNG"), [5])
+        (self.tmp / "a.png").write_bytes(data)
+        for text, needle in (("0xZZ 0x10 +\n", "Zeile 1"), ("0x0 0x2000 +\n0x2000 0x10 X\n", "Zeile 2"), ("-1 0x10 -\n", "Zeile 1"), ("0x0\n", "Zeile 1")):
+            (self.tmp / "bad.mapfile").write_text(text)
+            code, out = call("reparieren", self.tmp / "a.png", "--karte", self.tmp / "bad.mapfile", "--nach", self.tmp / "neu")
+            self.assertEqual(code, 1, text)
+            self.assertIn("Mapfile", out)
+            self.assertIn(needle, out)
+            self.assertNotIn("Traceback", out)
+        (self.tmp / "bad.mapfile").write_bytes(b"\xff\xfe\x00")
+        code, out = call("reparieren", self.tmp / "a.png", "--karte", self.tmp / "bad.mapfile")
+        self.assertEqual((code, "keine Textdatei" in out), (1, True))
+        code, out = call("reparieren", self.tmp / "a.png", "--karte", self.tmp / "fehlt.mapfile")
+        self.assertEqual((code, "lässt sich nicht lesen" in out), (1, True))
+
     def test_muster(self):
         with Recovery.start(str(self.shared / "gut.img"), self.tmp) as r:
             fs = r.open_volume(r.volumes()[0])

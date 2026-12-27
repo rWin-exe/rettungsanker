@@ -8,9 +8,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from rettungsanker.core.blockmap import BlockMap
 from rettungsanker.core.reader import Reader, SpeedModel
 from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
-from rettungsanker.errors import Cancelled, Unreadable
+from rettungsanker.errors import Cancelled, RettungError, Unreadable
 
 
 class Kern(unittest.TestCase):
@@ -141,6 +142,23 @@ class Kern(unittest.TestCase):
         self.assertGreaterEqual(m.best(256), 64)
         m.fail_rate, m.t_fail = 0.09, 2.5                  # gemessen an der SSD aus der ersten Rettung
         self.assertEqual(m.best(256), 1)
+
+    def test_mapfile_pruefen_und_lesen(self):
+        m = BlockMap(64)
+        m.from_ddrescue("# Kopf\n# current_pos status pass\n0x0 ? 1\n# pos size status\n0x0 0x20000 +\n0x20000 0x2000 -\n0x22000 0x1000 /\n0x23000 0x3000 *\n0x26000 0x2000 ?\n", 4096)
+        self.assertEqual((m.ok, m.bad, m.pending), (32, 2, 4))
+        self.assertEqual(list(m.missing(0, 64)), [(32, 32)])
+        # Ein riesiger Bereich wird begrenzt und in einem Zug gezählt, nicht Stück für Stück.
+        m = BlockMap(16)
+        m.from_ddrescue("0 0xFFFFFFFFFFFF -\n", 4096)
+        self.assertEqual((m.ok, m.bad), (0, 16))
+        for text in ("0xZZ 0x10 +\n", "0x0 0x10 X\n", "-1 0x10 -\n", "0x0\n", "0x0 -5 +\n"):
+            with self.assertRaisesRegex(RettungError, "Mapfile, Zeile 1"):
+                BlockMap(16).from_ddrescue(text, 4096)
+        # Bereits gelesene Stücke bleiben von einem kaputten Bereich unberührt.
+        m = BlockMap(4)
+        m.from_ddrescue("0 0x3000 +\n0x1000 0x2000 -\n", 4096)
+        self.assertEqual((m.ok, m.bad, m.pending), (3, 0, 0))
 
 
 if __name__ == "__main__":

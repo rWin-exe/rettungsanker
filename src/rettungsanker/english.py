@@ -766,6 +766,14 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Ton: {} von {} Rahmen fehlen (zusammen {} s, dort Stille)": "Audio: {} of {} frames missing ({} s in total, silent there)",
     "Bild: an den fehlenden Stellen sind kurze Störungen möglich": "Video: brief glitches are possible where parts are missing",
 
+    # ---- Mapfile
+    "Mapfile, Zeile {}: unlesbare Angabe.": "Mapfile, line {}: unreadable entry.",
+    "Mapfile, Zeile {}: Zahl lässt sich nicht lesen.": "Mapfile, line {}: cannot read number.",
+    "Mapfile, Zeile {}: unbekannter Zustand „{}“.": "Mapfile, line {}: unknown status “{}”.",
+    "Mapfile, Zeile {}: Bereich ist ungültig.": "Mapfile, line {}: invalid range.",
+    "Mapfile {} lässt sich nicht lesen: {}": "Cannot read mapfile {}: {}",
+    "Mapfile {} ist keine Textdatei.": "Mapfile {} is not a text file.",
+
     # ---- Fehlermeldungen des Betriebssystems
     "Datei oder Verzeichnis nicht gefunden": "No such file or directory",
     "Keine Berechtigung": "Permission denied",

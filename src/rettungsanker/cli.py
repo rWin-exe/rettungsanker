@@ -339,8 +339,14 @@ def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
             continue
         if a.karte:
             from .core.blockmap import BlockMap
+            try:
+                text = a.karte.read_text(encoding="utf-8")
+            except OSError as e:
+                raise RettungError(tr("Mapfile {} lässt sich nicht lesen: {}", a.karte, os_error(e))) from e
+            except UnicodeDecodeError as e:
+                raise RettungError(tr("Mapfile {} ist keine Textdatei.", a.karte)) from e
             m = BlockMap(-(-len(data) // 4096))
-            m.from_ddrescue(a.karte.read_text(), 4096)
+            m.from_ddrescue(text, 4096)
             holes = gp.normalize((x * 4096, min((x + n) * 4096, len(data))) for x, n in m.missing(0, m.blocks))
         else:
             holes = gp.find_zero_gaps(data)

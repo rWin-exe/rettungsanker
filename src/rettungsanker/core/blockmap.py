@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 
 import numpy as np
 
+from ..errors import RettungError
 from ..language import tr
 
 UNTRIED = 0          # noch nie versucht
@@ -85,10 +86,14 @@ class BlockMap:
         self._update(first, count, change)
 
     def mark_bad(self, block: int) -> None:
+        self.mark_bad_range(block, 1)
+
+    def mark_bad_range(self, first: int, count: int) -> None:
+        """Einzelne Fehlversuche für einen ganzen Bereich zählen (schnell, auch bei großen Bereichen)."""
         def change(a: np.ndarray) -> None:
-            if a[0] != OK:
-                a[0] = min(max(int(a[0]), FIRST_BAD - 1) + 1, OK - 1)
-        self._update(block, 1, change)
+            bad = a != OK
+            a[bad] = np.minimum(np.maximum(a[bad], FIRST_BAD - 1).astype(np.uint16) + 1, OK - 1).astype(np.uint8)
+        self._update(first, count, change)
 
     # -- Abfragen
     def runs(self, first: int, count: int, test: Callable[[np.ndarray], np.ndarray]) -> Iterator[Run]:
@@ -178,23 +183,37 @@ class BlockMap:
         return "\n".join(lines) + "\n"
 
     def from_ddrescue(self, text: str, block: int) -> None:
-        """Mapfile einer bestehenden ddrescue-Rettung übernehmen."""
-        seen_position = False
-        for line in text.splitlines():
-            part = line.split("#")[0].split()
-            if len(part) < 3:
+        """Mapfile einer bestehenden ddrescue-Rettung übernehmen. Ungültige Angaben ergeben RettungError."""
+        if block <= 0:
+            raise ValueError("block must be positive")
+        seen_position, limit = False, self.blocks * block
+        for lineno, line in enumerate(text.splitlines(), 1):
+            part = line.split("#", 1)[0].split()
+            if not part:
                 continue
             if not seen_position:
                 seen_position = True                    # erste Zeile: aktuelle Position, kein Bereich
-                if part[1] in "?*/-FG+":
+                if len(part) == 3 and len(part[1]) == 1 and part[1] in "?*%/-FG+":
                     continue
-            a, n, status = int(part[0], 0), int(part[1], 0), part[2]
-            first, last = -(-a // block), (a + n) // block
-            if status == "+" and last > first:
-                self.mark_ok(first, last - first)
+            if len(part) < 3:
+                raise RettungError(tr("Mapfile, Zeile {}: unlesbare Angabe.", lineno))
+            try:
+                a, n = int(part[0], 0), int(part[1], 0)
+            except ValueError as e:
+                raise RettungError(tr("Mapfile, Zeile {}: Zahl lässt sich nicht lesen.", lineno)) from e
+            status = part[2]
+            if status not in "+-*/?":
+                raise RettungError(tr("Mapfile, Zeile {}: unbekannter Zustand „{}“.", lineno, status))
+            if a < 0 or n < 0:
+                raise RettungError(tr("Mapfile, Zeile {}: Bereich ist ungültig.", lineno))
+            if n == 0 or a >= limit:                    # hinter dem Ende der Datei ist nichts zu retten
+                continue
+            end = min(a + n, limit)
+            first, whole_end = -(-a // block), end // block
+            if status == "+":
+                if whole_end > first:
+                    self.mark_ok(first, min(whole_end, self.blocks) - first)
             elif status in "*/":
-                self.mark_chunk_failed(a // block, -(-(a + n) // block) - a // block)
+                self.mark_chunk_failed(a // block, min(-(-end // block), self.blocks) - a // block)
             elif status == "-":
-                for b in range(a // block, -(-(a + n) // block)):
-                    if self.view(b, 1)[0] != OK:
-                        self.mark_bad(b)
+                self.mark_bad_range(a // block, min(-(-end // block), self.blocks) - a // block)
