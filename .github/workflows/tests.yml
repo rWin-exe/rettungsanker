@@ -12,13 +12,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Älteste und neueste unterstützte Python-Version
+  # Alle unterstützten Python-Versionen
   python:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        version: ["3.11", "3.14"]
+        version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -28,6 +28,54 @@ jobs:
       - run: pip install "numpy>=1.26" "Pillow>=10" ruff
       - run: ruff check src tests
       - run: python -m unittest discover -s tests
+
+  # Deutsche Systemsprache bei englischer Ausgabe: kein Systemtext darf durchschlagen
+  locale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dosfstools ffmpeg p7zip-full qpdf locales
+      - run: sudo locale-gen de_DE.UTF-8
+      - run: pip install "numpy>=1.26" "Pillow>=10" coverage
+      - run: LC_ALL=de_DE.UTF-8 LANG=de_DE.UTF-8 python -m coverage run --branch --source=src/rettungsanker -m unittest discover -s tests
+      - run: python -m coverage report --fail-under=65
+
+  # Rechenkern mit AddressSanitizer und UndefinedBehaviorSanitizer
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: pip install "numpy>=1.26" "Pillow>=10"
+      - run: |
+          gcc -O1 -g -shared -fPIC -fvisibility=hidden -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Wall -Wextra -o src/rettungsanker/native/_rettung.so src/rettungsanker/native/rettung.c
+          LD_PRELOAD="$(gcc -print-file-name=libasan.so)" ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 \
+            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 python -m unittest discover -s tests -p "test_native.py" -v
+
+  # Gebautes Paket in frischem venv: Einstiegspunkt, Rechenkern, Daten
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: pip install build
+      - run: |
+          python -m build --wheel
+          python -m venv /tmp/venv
+          /tmp/venv/bin/pip install dist/*.whl
+          /tmp/venv/bin/rettungsanker --version
+          test -f /tmp/venv/share/applications/de.rettungsanker.Rettungsanker.desktop
+          test -f /tmp/venv/share/icons/hicolor/scalable/apps/de.rettungsanker.Rettungsanker.svg
+          mkdir -p /tmp/uebung
+          cd /tmp && /tmp/venv/bin/rettungsanker ueben --ziel /tmp/uebung
 
   # Mit den Paketen von Ubuntu: Oberfläche, Einrichtung und echte Blockgeräte
   system:

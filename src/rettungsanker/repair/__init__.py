@@ -62,16 +62,17 @@ def siblings(path: Path, limit: int = 8, budget: int = 256 << 20) -> Donors:
         near = [p for p in path.parent.iterdir() if p != path and p.suffix.casefold() in kinds and not any(f"({x}" in p.name for x in own) and p.is_file()]
         near.sort(key=lambda p: abs(p.stat().st_size - path.stat().st_size))
         out: list[tuple[str, bytes, list[Gap]]] = []
+        remaining = budget
         for p in near[:limit]:
             try:
-                if p.stat().st_size > budget:
+                if p.stat().st_size > remaining:
                     continue
                 d = p.read_bytes()
             except OSError:
                 continue
-            budget -= len(d)
+            remaining -= len(d)
             out.append((p.name, d, find_zero_gaps(d)))
-            if budget <= 0:
+            if remaining <= 0:
                 break
         return out
     return load
