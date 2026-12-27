@@ -23,11 +23,11 @@ from fixtures.gpt import several
 from test_nachbereitung import Speicher, image
 
 from rettungsanker import cli
-from rettungsanker.core import devices, finish, health, merge, practice, report, store
+from rettungsanker.core import devices, finish, health, merge, practice, report, rescue, store
 from rettungsanker.core.finish import Finisher, _Workshop
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery, match
-from rettungsanker.core.rescue import FileRescue, Policy
+from rettungsanker.core.rescue import FileRescue, Policy, load_layout
 from rettungsanker.core.session import DAMAGED, REPAIRED, WORK, Session
 from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
 from rettungsanker.errors import Cancelled, RettungError, SafetyError, TargetError, Unreadable
@@ -942,6 +942,58 @@ class Ablauf(Haertefall):
                 return Listing([Node(node.id * 10 + i, name, name == "ordner") for i, name in enumerate(("ordner", "ordner.txt", "a.jpg"), 1)] if node.id < 1000 else [])
         r = self.reader(bytes(1 << 20))
         self.assertEqual([p for p, _ in match(Tree(r, {}), "**/ordner*")], ["ordner", "ordner.txt"])
+
+
+class BeschaedigteSitzung(Haertefall):
+    """Zerschossene Verwaltungsdaten ergeben eine klare Meldung statt eines Tracebacks, und die Sperre wird frei."""
+
+    def test_kaputte_metadaten(self):
+        folder = self.tmp / "s"
+        with Session(folder, create=True) as s:
+            s.set("sprache", "de")
+            s.set("ordner", str(folder))
+            s.set("herkunft", "irgendwo.img")
+        with sqlite3.connect(folder / "sitzung.sqlite") as db:
+            db.execute("UPDATE meta SET v = '{kaputt' WHERE k = 'sprache'")
+        code, text = call("bericht", folder)
+        self.assertEqual(code, 1)
+        self.assertIn("beschädigt", text)
+        self.assertNotIn("Traceback", text)
+        with sqlite3.connect(folder / "sitzung.sqlite") as db:
+            db.execute("UPDATE meta SET v = '\"de\"' WHERE k = 'sprache'")
+            db.execute("UPDATE meta SET v = '{kaputt' WHERE k = 'herkunft'")
+        code, text = call("weiter", folder)
+        self.assertEqual(code, 1)
+        self.assertIn("beschädigt", text)
+        self.assertNotIn("Traceback", text)
+        with Session(folder) as s:
+            self.assertEqual(s.get("sprache"), "de")
+
+    def test_kaputte_blockkarte(self):
+        folder = self.tmp / "k"
+        with Session(folder, create=True) as s:
+            s.set("groesse", 4 * BLOCK)
+        with sqlite3.connect(folder / "sitzung.sqlite") as db:
+            db.execute("INSERT OR REPLACE INTO karte (id, daten) VALUES (0, X'00')")
+        code, text = call("nachbereiten", folder)
+        self.assertEqual(code, 1)
+        self.assertIn("Blockkarte", text)
+        self.assertNotIn("Traceback", text)
+        with Session(folder) as s:
+            self.assertEqual(s.get("groesse"), 4 * BLOCK)
+
+    def test_kaputte_dateiangaben_halten_den_rest_nicht_auf(self):
+        s, r = self.rescued({"a.txt": b"hallo welt"}, {})
+        s.db.execute("UPDATE dateien SET bewertung = '{kaputt', repariert = '/gibt/es/nicht' WHERE pfad = 'a.txt'")
+        s.db.commit()
+        self.assertEqual([line.state for line in report.lines(s)], ["vollständig"])
+        Finisher(s, r).run()                               # darf nicht abbrechen
+        s._log.flush()
+        self.assertIn("Frühere Bewertung", (s.folder / "protokoll.log").read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(RettungError, "beschädigt"):
+            rescue._node("{kaputt")
+        with self.assertRaisesRegex(RettungError, "beschädigt"):
+            load_layout("{kaputt")
 
 
 if __name__ == "__main__":

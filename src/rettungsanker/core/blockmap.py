@@ -159,11 +159,21 @@ class BlockMap:
         self._dirty.clear()
 
     def load(self, db: sqlite3.Connection) -> None:
+        chunks = -(-self.blocks // CHUNK)
         for c, blob in db.execute("SELECT id, daten FROM karte"):
-            if blob:
-                self._chunks[c] = np.frombuffer(bytearray(zlib.decompress(blob)), np.uint8)
-            else:
-                self._full.add(c)
+            if isinstance(c, int) and 0 <= c < chunks:
+                if blob:
+                    try:
+                        raw = zlib.decompress(blob)
+                    except zlib.error as e:
+                        raise RettungError(tr("Die Blockkarte der Sitzung ist beschädigt.")) from e
+                    if len(raw) == CHUNK:
+                        self._chunks[c] = np.frombuffer(bytearray(raw), np.uint8)
+                        continue
+                elif not blob:
+                    self._full.add(c)
+                    continue
+            raise RettungError(tr("Die Blockkarte der Sitzung ist beschädigt."))
         last, rest = divmod(self.blocks, CHUNK)
         self.ok = sum(rest if c == last and rest else CHUNK for c in self._full)
         self.bad = self.pending = 0

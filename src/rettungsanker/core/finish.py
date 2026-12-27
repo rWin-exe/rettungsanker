@@ -57,6 +57,15 @@ class Outcome:
 Fixed = tuple[str, list[str], float, bool | None, bool, str]
 
 
+def _rating(text: str) -> dict | None:
+    """Gespeicherte Bewertung lesen; None, wenn sie beschädigt ist."""
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def _begin(code: str) -> None:
     """Start eines Hilfsprozesses. Von der eingestellten Sprache weiß er nichts, und Strg+C behandelt das Hauptprogramm."""
     language.use(code)
@@ -202,7 +211,8 @@ class Finisher:
         p = Path(old)
         if not old or not p.is_file() or not p.resolve().is_relative_to((self.session.folder / self.session.tr(REPAIRED)).resolve()):
             return
-        size, time = json.loads(rating).get("stempel") or (-1, 0)
+        stamp = (_rating(rating) or {}).get("stempel")
+        size, time = stamp if isinstance(stamp, list) and len(stamp) == 2 else (-1, 0)
         if p.stat().st_size == size and abs(p.stat().st_mtime_ns - time) < 2_100_000_000:   # beim Kopieren auf ein anderes Laufwerk wird die Zeit gerundet
             p.unlink()
         else:
@@ -210,8 +220,9 @@ class Finisher:
 
     def _rest(self, ident: int) -> int:
         """So viele Bytes fehlten der früheren Fassung noch. Version 1.0.0 merkte sich das nur bei vollständigen."""
-        r = json.loads(self.old[ident][1])
-        return r.get("rest", 0 if r["verfahren"] == "Kopie" and r["gut"] else gp.total(self.items[ident].gaps))
+        r = _rating(self.old[ident][1]) or {}
+        rest = r.get("rest")
+        return rest if isinstance(rest, int) else (0 if r.get("verfahren") == "Kopie" and r.get("gut") else gp.total(self.items[ident].gaps))
 
     def _agrees(self, ident: int) -> bool:
         """Passt eine frühere, vollständig ergänzte Fassung zu allem, was inzwischen gelesen wurde?"""
@@ -224,7 +235,12 @@ class Finisher:
         damaged = self._damaged()
         self.items = {i: Item(o, o.stat().st_size, self.gaps(lay)) for i, _, o, _, lay in damaged}
         for ident, old, rating, state in self.db.execute("SELECT id, repariert, bewertung, zustand FROM dateien WHERE bewertung IS NOT NULL").fetchall():
-            self.known += map(Path, json.loads(rating).get("kopien", ()))
+            values = _rating(rating)
+            if values is None:
+                self.session.log(tr("Frühere Bewertung ist beschädigt und wird übergangen."), "warnung")
+                continue
+            if isinstance(copies := values.get("kopien"), list):
+                self.known += map(Path, copies)
             if not old or not Path(old).is_file():
                 continue
             self.old[ident] = old, rating

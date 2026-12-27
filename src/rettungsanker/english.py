@@ -766,6 +766,13 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Ton: {} von {} Rahmen fehlen (zusammen {} s, dort Stille)": "Audio: {} of {} frames missing ({} s in total, silent there)",
     "Bild: an den fehlenden Stellen sind kurze Störungen möglich": "Video: brief glitches are possible where parts are missing",
 
+    # ---- Beschädigte Sitzung
+    "Die Sitzung ist beschädigt: Eintrag „{}“ lässt sich nicht lesen.": "The session is damaged: entry “{}” cannot be read.",
+    "Die Blockkarte der Sitzung ist beschädigt.": "The block map of the session is damaged.",
+    "Der Eintrag einer Datei in der Sitzung ist beschädigt.": "The entry for a file in the session is damaged.",
+    "Die Lagebeschreibung einer Datei in der Sitzung ist beschädigt.": "The layout of a file in the session is damaged.",
+    "Frühere Bewertung ist beschädigt und wird übergangen.": "An earlier assessment is damaged and is skipped.",
+
     # ---- Mapfile
     "Mapfile, Zeile {}: unlesbare Angabe.": "Mapfile, line {}: unreadable entry.",
     "Mapfile, Zeile {}: Zahl lässt sich nicht lesen.": "Mapfile, line {}: cannot read number.",

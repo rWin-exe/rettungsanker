@@ -92,18 +92,26 @@ class Session:
         except sqlite3.Error as e:
             self._lock.close()
             raise RettungError(tr("{} lässt sich nicht öffnen ({}). Ohne diese Datei kann die Rettung nicht fortgesetzt werden; die bisherigen Ergebnisse sind davon nicht betroffen.", DB_NAME, e)) from e
-        if create:
-            self.set("version", __version__)
-            self.set("erstellt", time.strftime("%d.%m.%Y %H:%M"))
-            self.set("sprache", language.current)
-        self.language = self.get("sprache", "de")          # bis Version 1.1.0 gab es nur Deutsch
-        self._log = open(folder / self.tr("protokoll.log"), "a", encoding="utf-8", buffering=1)  # noqa: SIM115
-        if not create and self.get("ordner") != str(folder):
-            self._relocate()
-        self.set("ordner", str(folder))
-        self._ready: set[Path] = set()                     # schon angelegte und geprüfte Ergebnisordner
-        self.strict = self._target_is_strict()
-        shutil.rmtree(folder / WORK, ignore_errors=True)
+        self._log = None
+        try:
+            if create:
+                self.set("version", __version__)
+                self.set("erstellt", time.strftime("%d.%m.%Y %H:%M"))
+                self.set("sprache", language.current)
+            self.language = self.get("sprache", "de")      # bis Version 1.1.0 gab es nur Deutsch
+            self._log = open(folder / self.tr("protokoll.log"), "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+            if not create and self.get("ordner") != str(folder):
+                self._relocate()
+            self.set("ordner", str(folder))
+            self._ready: set[Path] = set()                 # schon angelegte und geprüfte Ergebnisordner
+            self.strict = self._target_is_strict()
+            shutil.rmtree(folder / WORK, ignore_errors=True)
+        except BaseException:
+            if self._log:
+                self._log.close()
+            self.db.close()
+            self._lock.close()
+            raise
 
     def tr(self, name: str) -> str:
         """Name eines Ordners oder Berichts in der Sprache, in der die Sitzung angelegt wurde. Nach einem Wechsel läge Gleiches sonst doppelt da."""
@@ -116,7 +124,12 @@ class Session:
 
     def get(self, key: str, default: object = None):
         row = self.db.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
-        return json.loads(row[0]) if row else default
+        if not row:
+            return default
+        try:
+            return json.loads(row[0])
+        except (TypeError, ValueError) as e:
+            raise RettungError(tr("Die Sitzung ist beschädigt: Eintrag „{}“ lässt sich nicht lesen.", key)) from e
 
     def log(self, text: str, level: str = "info") -> None:
         self._log.write(f"{time.strftime(tr('%d.%m.%Y %H:%M:%S'))}  {tr(level).upper():7s} {text}\n")

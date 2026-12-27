@@ -64,7 +64,12 @@ def percent(x: float) -> str:
 def lines(session: Session) -> list[Line]:
     out = []
     for path, state, n, missing, note, raw, fixed, rating in session.db.execute("SELECT pfad, zustand, groesse, fehlt, hinweis, ausgabe, repariert, bewertung FROM dateien ORDER BY pfad"):
-        r = json.loads(rating) if rating else {}
+        try:
+            r = json.loads(rating) if rating else {}
+            if not isinstance(r, dict):
+                r = {}
+        except (TypeError, ValueError):
+            r = {}
         notes = [note] if note else []
         file = raw or ""
         if state == DONE:

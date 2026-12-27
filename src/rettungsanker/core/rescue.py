@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import contextlib
 import errno
 import json
+import struct
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
@@ -60,10 +62,13 @@ def _node_json(n: Node, part: int = 0) -> str:
 
 def _node(text: str) -> tuple[Node, int]:
     """-> (Eintrag, Nummer seiner Partition in dieser Sitzung)"""
-    d = json.loads(text)
-    part = d.pop("partition", 0)
-    d["key"] = tuple(d["key"]) if isinstance(d["key"], list) else d["key"]
-    return Node(**d), part
+    try:
+        d = json.loads(text)
+        part = d.pop("partition", 0)
+        d["key"] = tuple(d["key"]) if isinstance(d["key"], list) else d["key"]
+        return Node(**d), part
+    except (TypeError, ValueError, KeyError, AttributeError) as e:
+        raise RettungError(tr("Der Eintrag einer Datei in der Sitzung ist beschädigt.")) from e
 
 
 def _layout_json(x: Layout) -> str:
@@ -73,9 +78,12 @@ def _layout_json(x: Layout) -> str:
 
 def load_layout(text: str) -> Layout:
     from ..fs.ntfs import lznt1
-    d = json.loads(text)
-    return Layout(d["size"], [Extent(*e) for e in d["extents"]], base64.b64decode(d["inline"]) if d["inline"] is not None else None,
-                  [Unit(f, s, [tuple(p) for p in parts]) for f, s, parts in d["units"]], lznt1 if d["units"] else None, d["note"])
+    try:
+        d = json.loads(text)
+        return Layout(d["size"], [Extent(*e) for e in d["extents"]], base64.b64decode(d["inline"]) if d["inline"] is not None else None,
+                      [Unit(f, s, [tuple(p) for p in parts]) for f, s, parts in d["units"]], lznt1 if d["units"] else None, d["note"])
+    except (TypeError, ValueError, KeyError, binascii.Error, struct.error) as e:
+        raise RettungError(tr("Die Lagebeschreibung einer Datei in der Sitzung ist beschädigt.")) from e
 
 
 class FileRescue:
@@ -126,16 +134,24 @@ class FileRescue:
             row = self.db.execute(f"SELECT {column} FROM {table} WHERE pfad = ?", (p,)).fetchone()
             if row is None:
                 return p
-            known = json.loads(row[0])
-            if (known["id"], known.get("partition", 0)) == (node.id, part):
-                break
+            try:
+                known = json.loads(row[0])
+                if (known["id"], known.get("partition", 0)) == (node.id, part):
+                    break
+            except (TypeError, ValueError, KeyError, AttributeError):
+                continue                                   # kaputter Eintrag: nicht als derselbe ansehen
         return None
 
     def plan(self) -> None:
         """Ausgewählte Ordner auflösen; bei jedem Durchgang erneut, weil Listenteile später lesbar werden können."""
         self._phase(tr("Dateiliste"))
         for path, entry in self.db.execute("SELECT pfad, eintrag FROM auswahl ORDER BY id").fetchall():
-            (node, part), stack, seen = _node(entry), [], set()
+            try:
+                node, part = _node(entry)
+            except RettungError as e:
+                self.session.log(f"{path or '/'}: {e}", "warnung")
+                continue
+            stack, seen = [], set()
             if not node.is_dir:
                 self._add(path, node, part)
                 continue
@@ -240,7 +256,12 @@ class FileRescue:
         self.progress.current = path
         self.reader.tick()
         self._refresh()
-        node, part = _node(node_text)
+        try:
+            node, part = _node(node_text)
+        except RettungError as e:
+            self._state(ident, FAILED, str(e))
+            self.session.log(f"{path}: {e}", "warnung")
+            return
         if layout_text is None:
             try:
                 layout = self._system(part).layout(node)

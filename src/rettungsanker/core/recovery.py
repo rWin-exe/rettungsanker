@@ -87,11 +87,14 @@ class Recovery:
         session = Session(folder, observer=on_log)
         source = drive = None
         if not offline:
-            origin = session.get("herkunft", "")
             try:
+                origin = session.get("herkunft", "")
                 if origin == "übung":
                     from . import practice
-                    source = practice.damaged(folder / session.tr("uebungslaufwerk.img"), {p: range(*r) for p, r in session.get("stellen").items()})
+                    spots = session.get("stellen")
+                    if not isinstance(spots, dict):
+                        raise RettungError(tr("Die Sitzung ist beschädigt: Eintrag „{}“ lässt sich nicht lesen.", "stellen"))
+                    source = practice.damaged(folder / session.tr("uebungslaufwerk.img"), {p: range(*r) for p, r in spots.items()})
                 else:
                     source, access, drive = cls._open(origin, access)
                 if source.identity != session.get("kennung") or source.size != session.get("groesse"):
@@ -99,12 +102,20 @@ class Recovery:
                 if drive:                                  # beim Wiederanstecken hängen viele Systeme ein Laufwerk von selbst ein
                     cls._check_unused(drive)
                     devices.check_target(folder, drive, allow_same_bridge=allow_same_bridge or bool(session.get("gleiches_dock")))
-            except (RettungError, SourceGone) as e:
-                session.close()
+            except BaseException as e:
                 if source:
                     source.close()
-                raise RettungError(str(e) if isinstance(e, RettungError) else tr("Das Laufwerk antwortet nicht.")) from e
-        r = cls(session, source, access=access, drive=drive, on_log=on_log)
+                session.close()
+                if isinstance(e, (RettungError, SourceGone)):
+                    raise RettungError(str(e) if isinstance(e, RettungError) else tr("Das Laufwerk antwortet nicht.")) from e
+                raise
+        try:
+            r = cls(session, source, access=access, drive=drive, on_log=on_log)
+        except BaseException:
+            if source:
+                source.close()
+            session.close()
+            raise
         try:
             r._check_content()
         except BaseException:
