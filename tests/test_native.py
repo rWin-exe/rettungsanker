@@ -1,14 +1,19 @@
 """Rechenkern: jede Funktion gegen unabhängig erzeugte Daten."""
 import io
+import os
 import random
+import tempfile
 import unittest
 import zlib
+from pathlib import Path
+from unittest import mock
 
 import hilfe
 import numpy as np
 from PIL import Image
 
 from rettungsanker import native
+from rettungsanker.errors import RettungError
 
 
 class Deflate(unittest.TestCase):
@@ -103,6 +108,24 @@ class Sonstiges(unittest.TestCase):
         spots = [0, 17, 99999, 200000 - 16]
         hits = native.find_patterns(data, [data[s:s + 16] for s in spots] + [b"nicht vorhanden!"])
         self.assertEqual(sorted(hits), [(i, s) for i, s in enumerate(spots)])
+
+    def test_zwischenspeicher_muss_dem_benutzer_gehoeren(self):
+        """Ein gemeinsamer oder von anderen beschreibbarer Cache darf nicht zum Laden einer fremden Bibliothek führen."""
+        with tempfile.TemporaryDirectory() as name:
+            base, tmp = Path(name) / "cache", Path(name) / "tmp"
+            shared = base / "rettungsanker"
+            shared.mkdir(parents=True)
+            shared.chmod(0o777)
+            own_tmp = tmp / f"rettungsanker-{os.getuid()}"
+            own_tmp.mkdir(parents=True)
+            own_tmp.chmod(0o777)
+            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(base)}), mock.patch.object(tempfile, "gettempdir", return_value=str(tmp)):
+                self.assertFalse(native._private_dir(shared))
+                with self.assertRaises(RettungError):
+                    native._cache()
+                own_tmp.chmod(0o700)
+                self.assertTrue(native._private_dir(own_tmp))
+                self.assertEqual(native._cache(), own_tmp)
 
 
 if __name__ == "__main__":

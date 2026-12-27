@@ -64,8 +64,10 @@ def protect(path: str, on: bool) -> dict:
     checked(path)
     if not LINUX:
         raise ValueError("Diesen Schreibschutz gibt es nur unter Linux")
-    fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
     try:
+        if not is_drive(os.fstat(fd).st_mode):
+            raise ValueError("Kein Laufwerk")
         fcntl.ioctl(fd, BLKROSET, int(bool(on)).to_bytes(4, sys.byteorder))
     finally:
         os.close(fd)

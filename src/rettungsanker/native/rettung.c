@@ -326,10 +326,10 @@ done:
 API void rk_free_jchunks(rk_jchunk *c, int n) { for (int i = 0; i < n; i++) free(c[i].coef); free(c); }
 
 /*
- * huff: 8 Tabellen zu 16 + 256 Bytes (DC0..3, AC0..3; Codeanzahl je Länge, dann Symbole).
+ * tables: 8 Tabellen zu 16 + 256 Bytes (DC0..3, AC0..3; Codeanzahl je Länge, dann Symbole).
  * comp/td/ta: Komponente je Block einer MCU und Tabellen je Komponente. gaps relativ zu data.
  */
-API int rk_jpeg_decode(const uint8_t *data, int64_t bytes, const uint8_t *huff, const int32_t *comp, int per_mcu,
+API int rk_jpeg_decode(const uint8_t *data, int64_t bytes, const uint8_t *tables, const int32_t *comp, int per_mcu,
                        const int32_t *td, const int32_t *ta, const int64_t *gaps, int ngaps, int64_t max_blocks, rk_jchunk **out) {
     if (per_mcu < 1 || per_mcu > 24) return -2;
     jdec *j = calloc(1, sizeof *j); rk_jchunk *list = 0; int n = 0, cap = 0; if (!j) return -1;
@@ -337,7 +337,7 @@ API int rk_jpeg_decode(const uint8_t *data, int64_t bytes, const uint8_t *huff, 
     j->per_mcu = per_mcu; for (int i = 0; i < per_mcu; i++) j->comp[i] = comp[i] & 3;
     for (int i = 0; i < 4; i++) { j->td[i] = td[i] & 3; j->ta[i] = ta[i] & 3; }
     for (int t = 0; t < 8; t++) {
-        jhuff *h = t < 4 ? &j->dc[t] : &j->ac[t - 4]; const uint8_t *s = huff + t * 272; int code = 0, k = 16;
+        jhuff *h = t < 4 ? &j->dc[t] : &j->ac[t - 4]; const uint8_t *s = tables + t * 272; int code = 0, k = 16;
         for (int l = 1; l < 17; l++) {
             for (int i = 0; i < s[l - 1] && k < 272; i++, code++, k++) for (int x = 0; x < 1 << (16 - l); x++) { int v = (code << (16 - l)) + x; if (v < 65536) { h->len[v] = (uint8_t)l; h->sym[v] = s[k]; } }
             code <<= 1;

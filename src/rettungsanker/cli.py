@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import shutil
 import signal
 import sqlite3
 import sys
@@ -41,9 +42,14 @@ class Screen:
         if not self.live or (text and now - self._last < 0.1):   # häufiger liest es niemand
             return
         self._last = now
-        text = text[:max(20, os.get_terminal_size(2).columns - 1)] if text else ""
-        sys.stderr.write("\r" + text.ljust(self._width) + ("\r" if not text else ""))
-        sys.stderr.flush()
+        columns = shutil.get_terminal_size((80, 24)).columns
+        text = text[:max(20, columns - 1)] if text else ""
+        try:
+            sys.stderr.write("\r" + text.ljust(self._width) + ("\r" if not text else ""))
+            sys.stderr.flush()
+        except OSError:                                    # Terminal inzwischen geschlossen
+            self.live = False
+            return
         self._width = len(text)
 
     def log(self, level: str, text: str) -> None:
@@ -203,10 +209,10 @@ def _search(r, screen: Screen, **options) -> None:
     _finish(r, screen)
 
 
-def _finish(r, screen: Screen, extra: list[Path] = [], *, repair: bool = True) -> None:   # noqa: B006 – wird nur gelesen
+def _finish(r, screen: Screen, extra: list[Path] | None = None, *, repair: bool = True) -> None:
     from .core import report
     if repair:
-        page = r.finish(extra, lambda what, i, n: screen.status(tr("{}: {} von {}", what, i, n)))
+        page = r.finish(extra or [], lambda what, i, n: screen.status(tr("{}: {} von {}", what, i, n)))
     else:
         page = report.write(r.session)
     screen.line()
@@ -324,6 +330,7 @@ def _kinds(text: str) -> set[str] | None:
 
 def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
     from .core import gaps as gp
+    from .core.finish import LIMIT
     from .repair import NotRepairable, repair, siblings, verify
     if a.karte and len(a.dateien) > 1:
         raise RettungError(tr("Ein Mapfile gehört immer zu genau einer Datei."))
@@ -332,6 +339,10 @@ def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
         a.nach.mkdir(parents=True, exist_ok=True)
     for path in a.dateien:
         try:
+            if path.stat().st_size > LIMIT:
+                screen.line(f"{path.name}: {tr('Datei ist für die Reparatur zu groß.')}")
+                failed += 1
+                continue
             data = path.read_bytes()
         except OSError as e:
             screen.line(f"{path.name}: {os_error(e)}")
@@ -401,10 +412,15 @@ def main(argv: list[str] | None = None) -> int:
         if a.befehl == "reparieren":
             return _repair_files(a, screen)
         if a.befehl == "pruefen":
+            from .core.finish import LIMIT
             from .repair.verify import verify
             bad = 0
             for path in a.dateien:
                 try:
+                    if path.stat().st_size > LIMIT:
+                        bad += 1
+                        screen.line(f"{tr('nicht geprüft')}  {path}  ({tr('Datei ist für die Prüfung zu groß.')})")
+                        continue
                     v = verify(path.read_bytes(), path.name)
                 except OSError as e:
                     bad += 1
@@ -437,6 +453,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except sqlite3.Error as e:
         screen.line("\n" + tr("Der Stand der Rettung lässt sich nicht speichern ({}). Ist das Ziel voll oder schreibgeschützt?", e))
+        return 1
+    except BrokenPipeError:
         return 1
     except (RettungError, OSError) as e:
         screen.line("\n" + (str(e) if isinstance(e, RettungError) else f"{os_error(e)}: {e.filename or ''}"))

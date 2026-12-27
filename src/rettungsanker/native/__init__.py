@@ -9,6 +9,7 @@ import ctypes as C
 import hashlib
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -23,7 +24,7 @@ from ..language import tr
 
 HERE = Path(__file__).resolve().parent
 VERSION = 27
-FLAGS = ["-O3", "-shared", "-fPIC", "-fvisibility=hidden"]
+FLAGS = ["-O3", "-shared", "-fPIC", "-fvisibility=hidden", "-Wall", "-Wextra"]
 
 
 class _Segment(C.Structure):
@@ -54,13 +55,34 @@ def build(target: Path) -> Path:
     return target
 
 
+def _private_dir(path: Path) -> bool:
+    """Gehört der Ordner dem Benutzer und ist für andere weder schreibbar noch austauschbar?"""
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
+
+
+def _cache() -> Path:
+    """Eigener Zwischenspeicher für die übersetzte Bibliothek; ein gemeinsamer wäre eine Sicherheitslücke."""
+    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    for folder in (base / "rettungsanker", Path(tempfile.gettempdir()) / f"rettungsanker-{os.getuid()}"):
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            continue
+        if _private_dir(folder):
+            return folder
+    raise RettungError(tr("Der Zwischenspeicher für den Rechenkern ist nicht sicher ({}). Bitte XDG_CACHE_HOME prüfen.", base))
+
+
 def _locate() -> Path:
     shipped = HERE / "_rettung.so"
     if shipped.exists():
         return shipped
     digest = hashlib.sha256((HERE / "rettung.c").read_bytes()).hexdigest()[:16]
-    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "rettungsanker"
-    path = cache / f"rettung-{digest}.so"
+    path = _cache() / f"rettung-{digest}.so"
     return path if path.exists() else build(path)
 
 

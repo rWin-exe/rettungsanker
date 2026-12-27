@@ -105,6 +105,17 @@ class Befehle(unittest.TestCase):
         self.assertIn("nicht angeschlossen", call("diagnose", "/dev/sdzz", "--ziel", self.tmp)[1])
         self.assertIn("keine Rettungssitzung", call("weiter", self.tmp)[1])
 
+    def test_zu_grosse_datei_ergibt_klare_meldung(self):
+        from rettungsanker.core.finish import LIMIT
+        big = self.tmp / "riesig.bin"
+        with open(big, "wb") as f:
+            f.truncate(LIMIT + 1)
+        for command in ("pruefen", "reparieren"):
+            code, out = call(command, big)
+            self.assertEqual(code, 1)
+            self.assertIn("zu groß", out)
+            self.assertNotIn("Traceback", out)
+
     def test_kaputtes_mapfile_ergibt_klare_meldung(self):
         data, _ = hilfe.punch(encode(desktop(), "PNG"), [5])
         (self.tmp / "a.png").write_bytes(data)

@@ -51,14 +51,29 @@ def handler_for(name: str, data: bytes) -> str | None:
 Donors = Callable[[], Sequence[tuple[str, bytes, list[Gap]]]]
 
 
-def siblings(path: Path, limit: int = 8) -> Donors:
-    """Ähnliche Dateien aus demselben Ordner (nächstliegende Größe zuerst); gelesen werden sie erst bei Bedarf."""
+def siblings(path: Path, limit: int = 8, budget: int = 256 << 20) -> Donors:
+    """Ähnliche Dateien aus demselben Ordner (nächstliegende Größe zuerst); gelesen werden sie erst bei Bedarf.
+
+    budget begrenzt, wie viele Bytes insgesamt als Vorlage in den Arbeitsspeicher geladen werden.
+    """
     def load() -> list[tuple[str, bytes, list[Gap]]]:
         own = every("repariert")                           # Reparaturen aus früheren Läufen sind keine Vorlage
         kinds = {".jpg", ".jpeg"} if path.suffix.casefold() in (".jpg", ".jpeg") else {path.suffix.casefold()}
         near = [p for p in path.parent.iterdir() if p != path and p.suffix.casefold() in kinds and not any(f"({x}" in p.name for x in own) and p.is_file()]
         near.sort(key=lambda p: abs(p.stat().st_size - path.stat().st_size))
-        return [(p.name, d := p.read_bytes(), find_zero_gaps(d)) for p in near[:limit]]
+        out: list[tuple[str, bytes, list[Gap]]] = []
+        for p in near[:limit]:
+            try:
+                if p.stat().st_size > budget:
+                    continue
+                d = p.read_bytes()
+            except OSError:
+                continue
+            budget -= len(d)
+            out.append((p.name, d, find_zero_gaps(d)))
+            if budget <= 0:
+                break
+        return out
     return load
 
 
