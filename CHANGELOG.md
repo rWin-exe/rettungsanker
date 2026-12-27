@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.6.0 – 27. Dezember 2026
+
+### LVM-Volumes aus Abbildern auslesen
+
+- Neuer Befehl `lvm`: Ein Abbild eines LVM2-Physical-Volumes wird gelesen, die Logical Volumes werden aufgelistet; mit `--lv NAME --ziel DATEI` wird ein lineares oder gestreiftes Volume read-only als gewöhnliche Abbilddatei herausgeschrieben und kann danach normal geöffnet werden. Vorhandene Zieldateien werden nie überschrieben.
+- Gespiegelte, dünn besetzte, zwischengespeicherte und über mehrere Physical Volumes verteilte Volumes werden erkannt und mit Begründung übergangen.
+- Handbuch, Manual und Bauplan beschreiben den neuen Weg und seine Grenzen.
+
 ## 1.5.0 – 27. Dezember 2026
 
 ### Neu

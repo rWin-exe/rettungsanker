@@ -178,8 +178,8 @@ class Einstellung(Englisch):
 
 
 class Befehle(Englisch):
-    NAMES = {"oberflaeche": "gui", "laufwerke": "drives", "diagnose": "diagnose", "dateien": "files", "retten": "recover", "weiter": "resume", "nachlesen": "reread", "abbild": "image", "suchen": "search", "geloescht": "deleted",
-             "nachbereiten": "finish", "bericht": "report", "reparieren": "repair", "pruefen": "check", "ueben": "practice"}
+    NAMES = {"oberflaeche": "gui", "laufwerke": "drives", "diagnose": "diagnose", "dateien": "files", "retten": "recover", "weiter": "resume", "nachlesen": "reread", "abbild": "image",
+             "lvm": "lvm", "suchen": "search", "geloescht": "deleted", "nachbereiten": "finish", "bericht": "report", "reparieren": "repair", "pruefen": "check", "ueben": "practice"}
 
     def test_hilfe_nennt_nur_die_eingestellten_namen(self):
         for name, other in self.NAMES.items():

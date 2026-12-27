@@ -1,6 +1,6 @@
 # Bauplan und Stand
 
-Stand: 27.12.2026, Version 1.5.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
+Stand: 27.12.2026, Version 1.6.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Aufbau
 
@@ -83,7 +83,7 @@ danach ein, was das Programm selbst leistet und wo andere Werkzeuge oder ein Lab
 | Mechanik, Elektronik, Firmware (Klackern, Schleifen, Kopf, Platine, Service Area, HPA/DCO, ATA-Passwort) | Die Diagnose rät bei Klackern und Schleifen ausdrücklich zum Abschalten und zum Labor; keine unnötigen Lesezugriffe | Diese Schäden kann kein reines Software-Werkzeug beheben. Dafür gibt es Head-Map-Imager und Datenrettungslabore mit Firmware- und Bauteiltausch |
 | Zustandsdaten des Laufwerks | SMART-Attribute 5, 10, 184, 187, 188, 196, 197, 198, 199; NVMe-Medienfehler, kritische Warnung, Abnutzung; Temperatur ab 55 °C auffällig, ab 65 °C schlecht; Leseprobe und klare Empfehlung | Viele USB-Adapter liefern keine Werte. SMART erkennt keine Logikschäden und ersetzt kein Abbild |
 | Verschlüsselte Partitionen (LUKS, BitLocker) | Werden erkannt und erklärt; das ganze Laufwerk lässt sich sichern | Kein Entsperren im Programm. Workaround: `abbild --datei` sichern, das Abbild außerhalb schreibgeschützt mit `cryptsetup` oder `dislocker` entsperren und die entsperrte Fassung als weitere Abbilddatei sichern |
-| LVM, RAID, Speicherplätze | Werden in der Laufwerksliste und als fremde Dateisysteme erkannt | Werden nicht selbst zusammengesetzt. Workaround: Mitglieder einzeln sichern, außerhalb schreibgeschützt zusammensetzen und das Ergebnis als Abbilddatei öffnen |
+| LVM, RAID, Speicherplätze | LVM: Aus einem Abbild eines Physical Volumes werden lineare und gestreifte Logical Volumes mit `lvm` aufgelistet und als Abbilddatei ausgelesen (nur lesend, nie überschreibend). RAID und Speicherplätze werden erkannt | Mehrere Physical Volumes, gespiegelte, dünn besetzte und zwischengespeicherte LVM-Volumes sowie RAID werden nicht zusammengesetzt. Workaround: Mitglieder einzeln sichern, außerhalb schreibgeschützt zusammensetzen und das Ergebnis als Abbilddatei öffnen |
 | Dateisysteme | NTFS, FAT12/16/32, exFAT, ext2/3/4; fremde werden benannt (Btrfs, XFS, APFS, HFS+, ReFS, LVM, UFS, ZFS, BitLocker, LUKS) | Btrfs, XFS, APFS, HFS+, ReFS, UFS und ZFS werden nicht gelesen; dort hilft nur die Suche nach Dateianfängen |
 | Beschädigte Dateien | Reparatur für JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A, Text und SQLite; Kopien und alte Sicherungen werden nur mit Beweis übernommen | HEIC/HEIF, zeilenversetzte PNGs, verschlüsselte PDFs und Archive fehlen; progressive JPEGs werden nur fehlertolerant neu gespeichert; Videos werden nur im Ton und Aufbau behandelt; SQLite-Tabellen ohne Zeilen-IDs werden nicht wiederhergestellt |
 | Sicherungen und Kopien | Lücken werden nur aus identischen Kopien oder bei stimmender Prüfsumme gefüllt; frühere eigene Fassungen bleiben, bis eine gleich gute neue fertig ist | Kopien mit denselben Lücken beweisen nichts und werden nicht verwendet |
@@ -95,7 +95,7 @@ und die Ergebnisse auf ein zweites Laufwerk kopieren.
 
 ## Ideen für später
 
-- Btrfs, XFS, HFS+/APFS, UFS/ZFS; LVM und RAID schreibgeschützt zusammensetzen; BitLocker und LUKS mit Schlüssel öffnen
+- Btrfs, XFS, HFS+/APFS, UFS/ZFS; RAID schreibgeschützt zusammensetzen; LVM über mehrere Physical Volumes sowie gespiegelte und dünn besetzte Volumes; BitLocker und LUKS mit Schlüssel öffnen
 - Teilgelesene Stücke auch ins Abbild und sein Mapfile übernehmen (512-Byte-Raster)
 - HEIC/HEIF reparieren; progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
 - Schattenkopien (Volume Shadow Copies) auswerten
