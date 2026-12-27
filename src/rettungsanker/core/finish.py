@@ -23,7 +23,7 @@ from pathlib import Path
 from .. import language
 from ..errors import TargetError
 from ..fs.base import find_gaps
-from ..language import tr
+from ..language import os_error, tr
 from . import gaps as gp
 from .merge import Item, evidence, fill_exact, fill_proven
 from .reader import Reader
@@ -82,7 +82,7 @@ def _work(path: str, source: str, gaps: list[gp.Gap], target: str, memory: int, 
     except MemoryError:
         return tr("Für die Reparatur reicht der Arbeitsspeicher nicht.")
     except OSError as e:
-        return tr("Schreiben fehlgeschlagen: {}", e.strerror)
+        return tr("Schreiben fehlgeschlagen: {}", os_error(e))
 
 
 @dataclass(slots=True)
@@ -281,7 +281,7 @@ class Finisher:
             try:
                 shutil.copyfile(raw, copy)
             except OSError as e:
-                raise TargetError(tr("Kopieren fehlgeschlagen: {}", e.strerror)) from e
+                raise TargetError(tr("Kopieren fehlgeschlagen: {}", os_error(e))) from e
             item = Item(copy, items[i].size, list(items[i].gaps))
             found = [p for p, _ in fill_exact([item], others, self.tick).get(copy, ())]
             if not found:

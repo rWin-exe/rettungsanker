@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..errors import MediumError, RettungError, SourceGone
-from ..language import tr
+from ..language import os_error, tr
 
 BLOCK = 4096
 MAX_READ = 1 << 20
@@ -61,7 +61,7 @@ class ImageSource(Source):
         try:
             self._fd = os.open(self.path, os.O_RDONLY | os.O_CLOEXEC)
         except OSError as e:
-            raise RettungError(tr("Abbild lässt sich nicht öffnen: {} ({})", self.path, e.strerror)) from e
+            raise RettungError(tr("Abbild lässt sich nicht öffnen: {} ({})", self.path, os_error(e))) from e
         self.size = os.lseek(self._fd, 0, os.SEEK_END)
         self.name = readable(self.path.name)
         self.identity = f"abbild:{self.path.resolve()}:{self.size}"

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .. import __version__, language
 from ..errors import InUse, RettungError, SafetyError, TargetError
-from ..language import tr
+from ..language import os_error, tr
 from . import devices
 
 DB_NAME = "sitzung.sqlite"
@@ -76,7 +76,7 @@ class Session:
             except FileExistsError as e:
                 raise SafetyError(tr("Der Ordner {} existiert bereits. Es wird nichts überschrieben.", folder)) from e
             except OSError as e:
-                raise TargetError(tr("Der Rettungsordner lässt sich nicht anlegen: {}", e.strerror)) from e
+                raise TargetError(tr("Der Rettungsordner lässt sich nicht anlegen: {}", os_error(e))) from e
         elif not (folder / DB_NAME).is_file():
             raise RettungError(tr("In {} liegt keine Rettungssitzung.", folder))
         self._lock = open(folder / ".sperre", "w")         # noqa: SIM115 – bleibt für die ganze Sitzung offen
@@ -156,11 +156,11 @@ class Session:
             return self._place(base, parts, path)
         except OSError as e:
             if e.errno != errno.ENAMETOOLONG:
-                raise TargetError(tr("Datei lässt sich nicht anlegen: {} ({})", path, e.strerror)) from e
+                raise TargetError(tr("Datei lässt sich nicht anlegen: {} ({})", path, os_error(e))) from e
         try:                                               # Windows erlaubt viel längere Pfade als Linux: kürzen statt aufgeben
             return self._place(base, [self.tr("Zu lange Pfade"), f"{zlib.crc32(path.encode('utf-8', 'replace')):08x}", parts[-1]], path)
         except OSError as e:
-            raise TargetError(tr("Datei lässt sich nicht anlegen: {} ({})", path, e.strerror)) from e
+            raise TargetError(tr("Datei lässt sich nicht anlegen: {} ({})", path, os_error(e))) from e
 
     def _place(self, base: Path, parts: list[str], path: str) -> Path:
         folder = base.joinpath(*parts[:-1])

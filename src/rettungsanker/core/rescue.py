@@ -14,7 +14,7 @@ from typing import BinaryIO
 from ..errors import NotStored, RettungError, TargetError, Unreadable
 from ..fs import open_fs
 from ..fs.base import ONLINE, Extent, FileSystem, Layout, Node, Unit, find_gaps, read_file
-from ..language import tr
+from ..language import os_error, tr
 from . import gaps as gp
 from .reader import Reader
 from .session import COMPLETE, DAMAGED, Session, numbered
@@ -302,7 +302,7 @@ class FileRescue:
                 self._state(ident, FAILED, tr("zu groß für das Dateisystem des Ziels (FAT32 speichert höchstens 4 GB je Datei)"))
                 self.session.log(tr("{}: zu groß für das Dateisystem des Ziels", path), "warnung")
                 return
-            raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}", e.strerror)) from e
+            raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}", os_error(e))) from e
         missing = gp.normalize(missing)
         if area != (wanted := DAMAGED if missing else COMPLETE):
             out = self.session.move(out, wanted, path)
@@ -330,7 +330,7 @@ class FileRescue:
                 for step in (f.close, path.unlink):
                     with contextlib.suppress(OSError):
                         step()
-            raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}. Ist das Ziellaufwerk selbst defekt?", e.strerror)) from e
+            raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}. Ist das Ziellaufwerk selbst defekt?", os_error(e))) from e
         self.db.commit()
 
     def _state(self, ident: int, state: str, note: str) -> None:

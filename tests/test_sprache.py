@@ -1,6 +1,7 @@
 """Zwei Sprachen: Die Übersetzung ist vollständig, Befehle gelten in beiden, und ein Wechsel mitten in einer Rettung schadet nicht."""
 import ast
 import contextlib
+import errno
 import io
 import json
 import os
@@ -73,6 +74,15 @@ class Uebersetzung(unittest.TestCase):
             for n in ast.walk(tree):
                 if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in done and GERMAN.search(n.value) and not CODE.search(n.value):
                     self.assertTrue(n.value in TEXTS or n.value in INTERNAL, f"{path.name}:{n.lineno}: {n.value!r} geht nicht durch tr()")
+
+    def test_systemfehler_gehen_durch_os_error(self):
+        """strerror liefert die Systemsprache; sichtbar werden darf nur die Übersetzung aus language.ERRNO_TEXTS."""
+        for path in SOURCE:
+            if path.name == "language.py":
+                continue
+            for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(n, ast.Attribute) and n.attr == "strerror":
+                    self.fail(f"{path.name}:{n.lineno}: strerror statt os_error()")
 
     def test_nichts_ist_ueberfluessig(self):
         used = {x for path in SOURCE for x in literals(ast.parse(path.read_text(encoding="utf-8")))} | {"Antwort zu gross"}   # steht im Hilfsprogramm als Bytes
@@ -295,6 +305,25 @@ class Wechsel(Englisch):
         """Das Fenster erkennt diesen Fall am Typ der Ausnahme, nicht am Wortlaut."""
         with Session(self.tmp / "s", create=True) as s, self.assertRaisesRegex(InUse, "already open"):
             Session(s.folder)
+
+
+class Betriebssystemfehler(Englisch):
+    def test_fehlertexte_haengen_nicht_an_der_systemsprache(self):
+        """Auch wenn strerror etwas Deutsches liefert, erscheint in der englischen Ausgabe nur Englisch."""
+        for code in language.ERRNO_TEXTS:
+            text = language.os_error(OSError(code, "Systemsprache"))
+            self.assertNotIn("Systemsprache", text)
+            self.assertEnglish(text)
+        self.assertEqual(language.os_error(OSError(123456, "unbekannt")), "unbekannt")
+
+    def test_befehlszeile_zeigt_keinen_systemtext(self):
+        """Was das System auf Deutsch meldet, darf in der englischen Befehlszeile nicht auftauchen."""
+        german = OSError(errno.ENOENT, "Datei oder Verzeichnis nicht gefunden")
+        with mock.patch.object(Path, "read_bytes", side_effect=german):
+            code, text = call("--sprache", "en", "check", self.tmp / "missing")
+        self.assertEqual(code, 1)
+        self.assertEnglish(text)
+        self.assertIn("No such file or directory", text)
 
 
 if __name__ == "__main__":

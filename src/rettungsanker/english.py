@@ -766,6 +766,27 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Ton: {} von {} Rahmen fehlen (zusammen {} s, dort Stille)": "Audio: {} of {} frames missing ({} s in total, silent there)",
     "Bild: an den fehlenden Stellen sind kurze Störungen möglich": "Video: brief glitches are possible where parts are missing",
 
+    # ---- Fehlermeldungen des Betriebssystems
+    "Datei oder Verzeichnis nicht gefunden": "No such file or directory",
+    "Keine Berechtigung": "Permission denied",
+    "Vorgang nicht erlaubt": "Operation not permitted",
+    "Ist ein Verzeichnis": "Is a directory",
+    "Kein Verzeichnis": "Not a directory",
+    "Kein Speicherplatz mehr auf dem Gerät": "No space left on device",
+    "Das Dateisystem ist schreibgeschützt": "Read-only file system",
+    "Eingabe-/Ausgabefehler": "Input/output error",
+    "Gerät existiert nicht": "No such device",
+    "Gerät oder Adresse nicht vorhanden": "No such device or address",
+    "Gerät oder Ressource belegt": "Device or resource busy",
+    "Ungültiges Argument": "Invalid argument",
+    "Nicht genügend Speicher": "Cannot allocate memory",
+    "Dateiname zu lang": "File name too long",
+    "Datei existiert bereits": "File exists",
+    "Datei zu groß": "File too large",
+    "Zu viele offene Dateien": "Too many open files",
+    "Zeitüberschreitung": "Connection timed out",
+    "Verbindung unterbrochen": "Broken pipe or connection reset",
+
     # ---- Rechenkern
     "Zum ersten Start wird ein C-Compiler benötigt (Manjaro/Arch: sudo pacman -S gcc).": "The first start needs a C compiler (Manjaro/Arch: sudo pacman -S gcc).",
     "Der Rechenkern ließ sich nicht übersetzen:\n{}": "The native library could not be compiled:\n{}",

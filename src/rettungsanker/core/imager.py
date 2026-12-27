@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..errors import SafetyError, TargetError
-from ..language import tr
+from ..language import os_error, tr
 from .blockmap import CHUNK_FAILED, FIRST_BAD, OK, UNTRIED
 from .reader import Reader
 from .source import BLOCK
@@ -141,7 +141,7 @@ def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda
         if not isinstance(e, FileExistsError):
             target.unlink(missing_ok=True)                 # ein halbes Abbild sähe aus wie ein ganzes
         if isinstance(e, OSError):
-            raise TargetError(tr("Das Abbild lässt sich nicht schreiben: {}", e.strerror)) from e
+            raise TargetError(tr("Das Abbild lässt sich nicht schreiben: {}", os_error(e))) from e
         raise
     return sum(n for _, n in reader.map.runs(0, reader.map.blocks, lambda s: s != OK)) * BLOCK
 

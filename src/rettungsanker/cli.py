@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import APP_NAME, __version__, language
 from .errors import Cancelled, RettungError, SourceGone
-from .language import every, number, tr
+from .language import every, number, os_error, tr
 
 BRIEF = """Beispiele:
   rettungsanker laufwerke
@@ -334,7 +334,7 @@ def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
         try:
             data = path.read_bytes()
         except OSError as e:
-            screen.line(f"{path.name}: {e.strerror}")
+            screen.line(f"{path.name}: {os_error(e)}")
             failed += 1
             continue
         if a.karte:
@@ -402,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
                     v = verify(path.read_bytes(), path.name)
                 except OSError as e:
                     bad += 1
-                    screen.line(f"{tr('nicht lesbar')}  {path}  ({e.strerror})")
+                    screen.line(f"{tr('nicht lesbar')}  {path}  ({os_error(e)})")
                     continue
                 bad += v.good is False
                 screen.line(f"{'?' if v.good is None else tr('in Ordnung') if v.good else tr('BESCHÄDIGT'):10s}  {path}  ({v.text})")
@@ -433,5 +433,5 @@ def main(argv: list[str] | None = None) -> int:
         screen.line("\n" + tr("Der Stand der Rettung lässt sich nicht speichern ({}). Ist das Ziel voll oder schreibgeschützt?", e))
         return 1
     except (RettungError, OSError) as e:
-        screen.line("\n" + (str(e) if isinstance(e, RettungError) else f"{e.strerror}: {e.filename or ''}"))
+        screen.line("\n" + (str(e) if isinstance(e, RettungError) else f"{os_error(e)}: {e.filename or ''}"))
         return 1

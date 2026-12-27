@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from ..errors import TargetError
-from ..language import tr
+from ..language import os_error, tr
 from .blockmap import CHUNK
 from .source import BLOCK
 
@@ -100,7 +100,7 @@ class BlockStore:
         try:
             self._fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
         except OSError as e:
-            raise TargetError(tr("Blockspeicher lässt sich nicht anlegen: {}", e.strerror)) from e
+            raise TargetError(tr("Blockspeicher lässt sich nicht anlegen: {}", os_error(e))) from e
 
     def _add(self, first: int, slot: int, count: int) -> None:
         while count:
@@ -143,7 +143,7 @@ class BlockStore:
         except OSError as e:
             if e.errno == errno.EFBIG:
                 raise TargetError(tr("Das Ziel ist mit FAT32 formatiert und fasst höchstens 4 GB je Datei. Bitte den Rettungsordner auf ein Laufwerk mit exFAT, NTFS oder ext4 kopieren und dort fortsetzen.")) from e
-            raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}", e.strerror)) from e
+            raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}", os_error(e))) from e
         self._add(first, self._next, count)
         self._new.add(first, self._next, count)
         self._next += count
@@ -157,7 +157,7 @@ class BlockStore:
             try:
                 data = bytes(n * BLOCK) if slot == EMPTY else os.pread(self._fd, n * BLOCK, slot * BLOCK)
             except OSError as e:
-                raise TargetError(tr("{} lässt sich nicht lesen: {}. Ist das Ziellaufwerk selbst defekt?", self.path.name, e.strerror)) from e
+                raise TargetError(tr("{} lässt sich nicht lesen: {}. Ist das Ziellaufwerk selbst defekt?", self.path.name, os_error(e))) from e
             if len(data) < n * BLOCK:
                 raise TargetError(tr("{} ist unvollständig. Wurde der Rettungsordner nur teilweise kopiert?", self.path.name))
             parts.append(data)
@@ -169,7 +169,7 @@ class BlockStore:
         try:
             sync(self._fd)
         except OSError as e:
-            raise TargetError(tr("Sichern auf dem Ziel ist fehlgeschlagen: {}", e.strerror)) from e
+            raise TargetError(tr("Sichern auf dem Ziel ist fehlgeschlagen: {}", os_error(e))) from e
         self.db.executemany("INSERT OR REPLACE INTO plaetze (stueck, platz, anzahl) VALUES (?, ?, ?)", zip(self._new.first, self._new.slot, self._new.count))
         self._new = Runs()
 

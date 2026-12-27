@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .. import helper
 from ..errors import RettungError, SourceGone
-from ..language import tr
+from ..language import errno_text, os_error, tr
 
 HELPER = Path(helper.__file__).resolve()
 
@@ -50,7 +50,7 @@ class Access:
             self._process = subprocess.Popen(command, stdin=theirs, stdout=subprocess.DEVNULL)
         except OSError as e:
             ours.close()
-            raise RettungError(tr("Das Hilfsprogramm lässt sich nicht starten: {}", e.strerror)) from e
+            raise RettungError(tr("Das Hilfsprogramm lässt sich nicht starten: {}", os_error(e))) from e
         finally:
             theirs.close()
         self._sock = ours
@@ -89,7 +89,7 @@ class Access:
         except PermissionError:
             pass
         except OSError as e:
-            raise self._translated(e.errno, e.strerror) from e
+            raise self._translated(e.errno, os_error(e)) from e
         reply, fd = self.ask("oeffnen", node)
         if fd < 0:
             raise self._translated(reply.get("errno"), tr(reply.get("fehler", "unbekannter Fehler")))   # das Hilfsprogramm kennt die Sprache nicht
@@ -99,7 +99,7 @@ class Access:
     def _translated(code: int | None, text: str) -> Exception:
         if code in (errno.ENOMEDIUM, errno.ENXIO, errno.ENODEV, errno.ENOENT):
             return SourceGone(text)
-        return RettungError(tr("Das Laufwerk lässt sich nicht öffnen: {}", text))
+        return RettungError(tr("Das Laufwerk lässt sich nicht öffnen: {}", errno_text(code, text)))
 
     def smart(self, node: str) -> dict:
         reply, _ = self.ask("smart", node)

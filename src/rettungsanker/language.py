@@ -6,6 +6,7 @@ Für eine weitere Sprache genügen eine Tabelle wie in english.py und die Eintr�
 """
 from __future__ import annotations
 
+import errno
 import os
 import re
 from pathlib import Path
@@ -16,6 +17,31 @@ NAMES = {"de": "Deutsch", "en": "English"}
 TABLES: dict[str, dict[str, str]] = {"de": {}, "en": TEXTS}
 _COMMA = str.maketrans(",.", ".,")
 current = "de"
+
+# Fehlermeldungen des Betriebssystems kommen in der Systemsprache und tauchen sonst unübersetzt in der Ausgabe auf.
+# Deshalb werden die häufigen Fehlernummern selbst übersetzt; nur Unbekanntes fällt auf strerror zurück.
+ERRNO_TEXTS: dict[int, str] = {
+    errno.ENOENT: "Datei oder Verzeichnis nicht gefunden",
+    errno.EACCES: "Keine Berechtigung",
+    errno.EPERM: "Vorgang nicht erlaubt",
+    errno.EISDIR: "Ist ein Verzeichnis",
+    errno.ENOTDIR: "Kein Verzeichnis",
+    errno.ENOSPC: "Kein Speicherplatz mehr auf dem Gerät",
+    errno.EROFS: "Das Dateisystem ist schreibgeschützt",
+    errno.EIO: "Eingabe-/Ausgabefehler",
+    errno.ENODEV: "Gerät existiert nicht",
+    errno.ENXIO: "Gerät oder Adresse nicht vorhanden",
+    errno.EBUSY: "Gerät oder Ressource belegt",
+    errno.EINVAL: "Ungültiges Argument",
+    errno.ENOMEM: "Nicht genügend Speicher",
+    errno.ENAMETOOLONG: "Dateiname zu lang",
+    errno.EEXIST: "Datei existiert bereits",
+    errno.EFBIG: "Datei zu groß",
+    errno.EMFILE: "Zu viele offene Dateien",
+    errno.ETIMEDOUT: "Zeitüberschreitung",
+    errno.EPIPE: "Verbindung unterbrochen",
+    errno.ECONNRESET: "Verbindung unterbrochen",
+}
 
 
 def system() -> str:
@@ -73,6 +99,16 @@ def number(x: float, digits: int = 0) -> str:
     """Zahl mit den Trennzeichen der Sprache: 1.234,5 oder 1,234.5"""
     text = f"{x:,.{digits}f}"
     return text.translate(_COMMA) if current == "de" else text
+
+
+def errno_text(code: int | None, fallback: str = "") -> str:
+    """Fehlertext zu einer Fehlernummer in der eingestellten Sprache."""
+    return tr(ERRNO_TEXTS[code]) if code in ERRNO_TEXTS else fallback
+
+
+def os_error(e: OSError) -> str:
+    """Meldung eines Betriebssystemfehlers in der eingestellten Sprache, unabhängig von der Systemsprache."""
+    return errno_text(e.errno, e.strerror or str(e))
 
 
 use(preferred())
