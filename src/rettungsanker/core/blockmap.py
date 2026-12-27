@@ -1,6 +1,7 @@
 """Blockkarte: merkt sich für jedes 4-KB-Stück des Laufwerks, ob es gelesen, offen oder kaputt ist."""
 from __future__ import annotations
 
+import os
 import sqlite3
 import zlib
 from collections.abc import Callable, Iterator
@@ -255,3 +256,12 @@ def load_mapfile(path: Path) -> str:
         raise RettungError(tr("Mapfile {} lässt sich nicht lesen: {}", path, os_error(e))) from e
     except UnicodeDecodeError as e:
         raise RettungError(tr("Mapfile {} ist keine Textdatei.", path)) from e
+
+
+def mapfile_next_to(image: str | os.PathLike[str]) -> Path | None:
+    """Mapfile, das neben einem Abbild liegt (abbild.mapfile oder abbild.img.mapfile), sonst None."""
+    path = Path(image)
+    for candidate in (Path(f"{path}.mapfile"), path.with_suffix(".mapfile")):
+        if candidate.is_file():
+            return candidate
+    return None

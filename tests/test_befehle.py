@@ -1,6 +1,9 @@
 """Befehlszeile und Übungslaufwerk von Anfang bis Ende."""
 import contextlib
+import csv
+import hashlib
 import io
+import json
 import shutil
 import subprocess
 import tempfile
@@ -152,6 +155,38 @@ class Befehle(unittest.TestCase):
         code, text = call("dateien", self.tmp / "kopie.img", "--ziel", hinweis)
         self.assertEqual(code, 0, text)
         self.assertIn("Mapfile", text)
+
+    def test_bericht_json_und_csv_mit_pruefsummen(self):
+        out = self.tmp / "out"
+        out.mkdir()
+        with Recovery.start(str(self.shared / "gut.img"), out) as r:
+            fs = r.open_volume(r.volumes()[0])
+            r.rescue_files(match(fs, "Dokumente/Einkaufsliste.txt"), Policy(retries=0))
+            folder = r.finish().parent
+        want = self.files["Dokumente/Einkaufsliste.txt"]
+        code, text = call("bericht", folder, "--json")
+        self.assertEqual(code, 0, text)
+        data = json.loads(text)
+        self.assertEqual(set(data), {"tool", "source", "created", "folder", "summary", "files", "damaged_directories"})
+        self.assertTrue(data["tool"].startswith("Rettungsanker "))
+        self.assertEqual(data["summary"][0]["state"], "vollständig")
+        row, = [x for x in data["files"] if x["path"] == "Dokumente/Einkaufsliste.txt"]
+        self.assertEqual((row["state"], row["size"], row["missing"], row["sha256"]), ("vollständig", len(want), 0, hashlib.sha256(want).hexdigest()))
+        self.assertEqual(Path(row["file"]).read_bytes(), want)
+        code, text = call("bericht", folder, "--csv")
+        self.assertEqual(code, 0, text)
+        rows = list(csv.reader(io.StringIO(text)))
+        self.assertEqual(rows[0][-1], "SHA-256")
+        line, = [x for x in rows[1:] if x[0] == "Dokumente/Einkaufsliste.txt"]
+        self.assertEqual((line[1], line[3], line[4], line[-1]), ("vollständig", str(len(want)), "0", hashlib.sha256(want).hexdigest()))
+        with self.assertRaises(SystemExit) as e:
+            call("bericht", folder, "--json", "--csv")
+        self.assertEqual(e.exception.code, 2, "nur ein Format zugleich")
+        # Fehlt die Ergebnisdatei, gibt es keine Prüfsumme statt eines Fehlers.
+        Path(row["file"]).unlink()
+        data = json.loads(call("bericht", folder, "--json")[1])
+        row, = [x for x in data["files"] if x["path"] == "Dokumente/Einkaufsliste.txt"]
+        self.assertIsNone(row["sha256"])
 
     def test_zu_grosse_datei_ergibt_klare_meldung(self):
         from rettungsanker.core.finish import LIMIT

@@ -32,10 +32,12 @@ Handler = Callable[[bytes, list[Gap], str], Result]
 _BY_EXT = {
     "png": "png", "apng": "png", "jpg": "jpeg", "jpeg": "jpeg", "jpe": "jpeg", "psd": "psd", "wav": "wav",
     "7z": "archive", "rar": "archive", "m4a": "mp4", "mp4": "mp4", "m4v": "mp4", "mov": "mp4", "3gp": "mp4", "pdf": "pdf",
+    "db": "sqlitefmt", "sqlite": "sqlitefmt", "sqlite3": "sqlitefmt",
     **dict.fromkeys("zip docx docm xlsx xlsm pptx odt ods odp epub apk jar xpi cbz vsdx".split(), "zipfmt"),
     **dict.fromkeys("txt csv log md ini cfg conf json xml html htm svg css js ts py c h cpp hpp cs vb java kt php rb go rs sql bat cmd ps1 sh tex srt resx csproj vbproj sln yml yaml toml".split(), "text"),
 }
-_BY_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"), (b"8BPS\0\x01", "psd"), (b"%PDF-", "pdf"), (b"PK\x03\x04", "zipfmt"), (b"RIFF", "wav"), (b"7z\xbc\xaf\x27\x1c", "archive"), (b"Rar!\x1a\x07", "archive"))
+_BY_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"), (b"8BPS\0\x01", "psd"), (b"%PDF-", "pdf"), (b"PK\x03\x04", "zipfmt"), (b"RIFF", "wav"),
+             (b"7z\xbc\xaf\x27\x1c", "archive"), (b"Rar!\x1a\x07", "archive"), (b"SQLite format 3\0", "sqlitefmt"))
 
 
 def handler_for(name: str, data: bytes) -> str | None:

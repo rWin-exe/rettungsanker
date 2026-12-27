@@ -1,6 +1,6 @@
 # Bauplan und Stand
 
-Stand: 27.12.2026, Version 1.4.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
+Stand: 27.12.2026, Version 1.5.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Aufbau
 
@@ -14,7 +14,7 @@ Stand: 27.12.2026, Version 1.4.0. Alle geplanten Teile sind fertig und getestet.
 | `core/freebsd` | Laufwerke und Einhängepunkte unter FreeBSD, aufbereitet wie die Ausgabe von `lsblk` |
 | `fs/` | Partitionen, NTFS, FAT, exFAT, ext2/3/4 |
 | `carve/` | Dateien ohne Verzeichnis finden |
-| `repair/` | Reparatur je Dateiart, Prüfung (`verify`) |
+| `repair/` | Reparatur je Dateiart (auch SQLite), Prüfung (`verify`) |
 | `native/rettung.c` | Rechenkern: Deflate mit Lücken, JPEG, PNG-Bildmodell, PackBits, Mustersuche |
 | `gui/`, `cli.py` | Oberfläche und Befehlszeile, beide nur auf `Recovery` aufgesetzt |
 | `language.py`, `english.py` | Sprache aller sichtbaren Texte: Auswahl, `tr()` und die englische Fassung als Tabelle |
@@ -85,7 +85,7 @@ danach ein, was das Programm selbst leistet und wo andere Werkzeuge oder ein Lab
 | Verschlüsselte Partitionen (LUKS, BitLocker) | Werden erkannt und erklärt; das ganze Laufwerk lässt sich sichern | Kein Entsperren im Programm. Workaround: `abbild --datei` sichern, das Abbild außerhalb schreibgeschützt mit `cryptsetup` oder `dislocker` entsperren und die entsperrte Fassung als weitere Abbilddatei sichern |
 | LVM, RAID, Speicherplätze | Werden in der Laufwerksliste und als fremde Dateisysteme erkannt | Werden nicht selbst zusammengesetzt. Workaround: Mitglieder einzeln sichern, außerhalb schreibgeschützt zusammensetzen und das Ergebnis als Abbilddatei öffnen |
 | Dateisysteme | NTFS, FAT12/16/32, exFAT, ext2/3/4; fremde werden benannt (Btrfs, XFS, APFS, HFS+, ReFS, LVM, UFS, ZFS, BitLocker, LUKS) | Btrfs, XFS, APFS, HFS+, ReFS, UFS und ZFS werden nicht gelesen; dort hilft nur die Suche nach Dateianfängen |
-| Beschädigte Dateien | Reparatur für JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A und Text; Kopien und alte Sicherungen werden nur mit Beweis übernommen | SQLite, HEIC/HEIF, zeilenversetzte PNGs, verschlüsselte PDFs und Archive fehlen; progressive JPEGs werden nur fehlertolerant neu gespeichert; Videos werden nur im Ton und Aufbau behandelt |
+| Beschädigte Dateien | Reparatur für JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A, Text und SQLite; Kopien und alte Sicherungen werden nur mit Beweis übernommen | HEIC/HEIF, zeilenversetzte PNGs, verschlüsselte PDFs und Archive fehlen; progressive JPEGs werden nur fehlertolerant neu gespeichert; Videos werden nur im Ton und Aufbau behandelt; SQLite-Tabellen ohne Zeilen-IDs werden nicht wiederhergestellt |
 | Sicherungen und Kopien | Lücken werden nur aus identischen Kopien oder bei stimmender Prüfsumme gefüllt; frühere eigene Fassungen bleiben, bis eine gleich gute neue fertig ist | Kopien mit denselben Lücken beweisen nichts und werden nicht verwendet |
 
 **Der übliche Rettungsplan für eine kranke Festplatte:** Klackert oder schleift sie, sofort abschalten und ein Labor fragen. Sonst das Laufwerk
@@ -97,9 +97,8 @@ und die Ergebnisse auf ein zweites Laufwerk kopieren.
 
 - Btrfs, XFS, HFS+/APFS, UFS/ZFS; LVM und RAID schreibgeschützt zusammensetzen; BitLocker und LUKS mit Schlüssel öffnen
 - Teilgelesene Stücke auch ins Abbild und sein Mapfile übernehmen (512-Byte-Raster)
-- SQLite und HEIC/HEIF reparieren; progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
+- HEIC/HEIF reparieren; progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
 - Schattenkopien (Volume Shadow Copies) auswerten
-- Mapfile-Auswahl auch in der Oberfläche; maschinenlesbarer Bericht (JSON/CSV) mit Prüfsummen
 - weitere Sprachen neben Deutsch und Englisch; dafür genügt eine Tabelle wie `english.py`
 - fertige Pakete: [Installwerk](https://github.com/rWin-exe/installwerk) baut `.deb` und `.rpm` aus einer kleinen Projektdatei. Erprobt ist das `.deb` unter
   Ubuntu 24.04. Für Arch, Solus, Void Linux und FreeBSD bleibt `install.sh`, denn dorthin baut Installwerk nicht

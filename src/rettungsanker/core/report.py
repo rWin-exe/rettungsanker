@@ -1,14 +1,17 @@
 """Abschlussbericht als Text und als übersichtliche HTML-Seite."""
 from __future__ import annotations
 
+import csv
+import hashlib
 import html
+import io
 import json
 import time
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import language
+from .. import APP_NAME, __version__, language
 from ..fs.base import ONLINE
 from ..language import number, tr
 from .rescue import DONE, FAILED, PARTIAL
@@ -160,6 +163,50 @@ def page(session: Session, items: list[Line] | None = None) -> str:
 <table id="t"><thead><tr><th>{tr("Datei")}</th><th class="zahl">{tr("Größe")}</th><th>{tr("Zustand")}</th></tr></thead><tbody></tbody></table>
 <button id="m" hidden></button><noscript><p>{tr("Die vollständige Liste steht in {}.", target(session, "txt").name)}</p></noscript></main>
 <script type="application/json" id="d">{data}</script><script>{SCRIPT}</script></html>"""
+
+
+def sha256(path: str) -> str | None:
+    """SHA-256 einer Ergebnisdatei; None, wenn sie fehlt oder nicht lesbar ist."""
+    if not path:
+        return None
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            while block := f.read(1 << 20):
+                h.update(block)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def as_dict(session: Session, items: list[Line] | None = None, *, hashes: bool = True) -> dict:
+    """Maschinenlesbarer Bericht: feste englische Schlüssel, sichtbare Texte in der eingestellten Sprache."""
+    items = lines(session) if items is None else items
+    damaged = [p for p, _ in session.db.execute("SELECT pfad, schaeden FROM ordner WHERE schaeden > 0 ORDER BY pfad")]
+    return {
+        "tool": f"{APP_NAME} {__version__}",
+        "source": session.get("quelle", tr("unbekannt")),
+        "created": session.get("erstellt") or "",
+        "folder": str(session.folder),
+        "summary": [{"state": tr(s), "files": n, "bytes": total, "meaning": meaning(session, s)} for s, n, total in summary(items)],
+        "files": [{"path": x.path, "state": tr(x.state), "meaning": meaning(session, x.state), "size": x.size, "missing": x.missing,
+                   "note": x.note, "file": x.file or None, "sha256": sha256(x.file) if hashes else None} for x in items],
+        "damaged_directories": damaged,
+    }
+
+
+def json_text(session: Session, items: list[Line] | None = None, *, hashes: bool = True) -> str:
+    return json.dumps(as_dict(session, items, hashes=hashes), ensure_ascii=False, indent=2)
+
+
+def csv_text(session: Session, items: list[Line] | None = None, *, hashes: bool = True) -> str:
+    items = lines(session) if items is None else items
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow([tr("Pfad"), tr("Zustand"), tr("Bedeutung"), tr("Größe"), tr("Fehlt"), tr("Hinweis"), tr("Datei"), "SHA-256"])
+    for x in items:
+        writer.writerow([x.path, tr(x.state), meaning(session, x.state), x.size, x.missing, x.note, x.file, sha256(x.file) if hashes else ""])
+    return out.getvalue()
 
 
 def target(session: Session, ext: str = "html") -> Path:

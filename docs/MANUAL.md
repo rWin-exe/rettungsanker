@@ -40,7 +40,7 @@ At the end, the recovery folder contains:
 - **Searching for lost files:** This covers everything that does not belong to an existing file, including deleted and unreadable partitions. On the command line, `--everywhere` adds the existing files and `--partition` narrows the search.
 - **Trying the bad spots again:** On SSDs that have been without power for a long time, some spots only come back after several attempts. If a 4 KB block fails, its eight 512-byte sectors are also tried one by one; only the truly unreadable sectors remain gaps.
 - **Comparing with an old backup:** Finds copies of the same files, even under a different name, and uses them to fill gaps. Places where the copy contains only zeros do not count as proof: they might be missing there as well. What has been filled in once is kept, even if the backup is no longer connected later.
-- **Using an existing ddrescue image:** An image made by `ddrescue` can be opened with its mapfile (`--map /path/image.mapfile`). Only areas marked `+` in the mapfile count as read; gaps are never treated as zeros, not even when resuming later. If a mapfile lies next to the image, the program points it out. Conversely, `image --file` writes a mapfile next to the image that ddrescue can read as well.
+- **Using an existing ddrescue image:** An image made by `ddrescue` can be opened with its mapfile (`--map /path/image.mapfile`). Only areas marked `+` in the mapfile count as read; gaps are never treated as zeros, not even when resuming later. If a mapfile lies next to the image, the program points it out; in the window it asks whether to use it, and `Open image with mapfile …` lets you pick one explicitly. Conversely, `image --file` writes a mapfile next to the image that ddrescue can read as well.
 - **Repairing individual files:** On the start page. The original stays unchanged, the repaired version is placed next to it.
 
 ## What “repaired” means
@@ -59,6 +59,7 @@ Nobody can bring back what is lost. The program saves everything readable after 
 | WAV | Dropouts are bridged so that they are hard to hear. |
 | MP4, M4A | A destroyed start of the file is replaced, broken pieces of audio become silence. |
 | Text, source code | Missing parts are marked. |
+| SQLite | The database is rebuilt from its readable pages. Unreadable rows are missing; indexes, views and triggers are recreated from the recovered schema. Tables without row IDs are not recovered. |
 
 ## Command line
 
@@ -76,11 +77,12 @@ rettungsanker recover  /run/media/me/Disk/drive.img --target /run/media/me/Targe
 rettungsanker search   /dev/sdc --target /run/media/me/Disk --type jpg,png,pdf
 rettungsanker deleted  "…/Recovery …" --path "*.docx"
 rettungsanker finish   "…/Recovery …" --copies /run/media/me/OldBackup
+rettungsanker report   "…/Recovery …" --json
 rettungsanker repair   photo.jpg letter.docx --to repaired
 rettungsanker check    *.png *.zip
 ```
 
-`Ctrl+C` stops and saves your progress; `resume` also continues a search or an image. `--map` applies to an image file and takes over the states from a ddrescue mapfile. `**` stands for any number of folders. `rettungsanker COMMAND --help` explains all options.
+`Ctrl+C` stops and saves your progress; `resume` also continues a search or an image. `--map` applies to an image file and takes over the states from a ddrescue mapfile. `report --json` or `--csv` prints the file list in machine-readable form, with a SHA-256 for every result file that exists. `**` stands for any number of folders. `rettungsanker COMMAND --help` explains all options.
 
 ## Language
 
@@ -94,7 +96,7 @@ Commands and options have a name in both languages, for example `recover --targe
 - **Encrypted partitions** (BitLocker, LUKS) are recognised but not unlocked. Save the whole drive as an image and unlock the image read-only outside the program with `cryptsetup` or `dislocker`.
 - **Partial damage:** The program reads in 4 KB blocks. If a block fails, the retry rounds also try its eight 512-byte sectors one by one. Only the truly unreadable sectors remain gaps, and small files lying only in the same block no longer count as damaged by mistake. With `--retries 0` this fine reading is skipped. When exporting a whole image, partially read blocks still count as gaps in the 4 KB grid; their readable sectors remain in the recovered files.
 - **Files that only exist online** (OneDrive, iCloud, Dropbox): the drive merely holds placeholders for them. The report calls them “online only”; you get their content from the provider. Whatever Windows had downloaded is recovered as usual.
-- **Not supported yet:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, LVM, RAID, Windows Storage Spaces, system files compressed by Windows (CompactOS), shadow copies, Photoshop PSB, interlaced PNGs, encrypted PDFs. SQLite and HEIC files cannot be repaired, and progressive JPEGs are only repaired in a simple way.
+- **Not supported yet:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, LVM, RAID, Windows Storage Spaces, system files compressed by Windows (CompactOS), shadow copies, Photoshop PSB, interlaced PNGs, encrypted PDFs. HEIC files cannot be repaired, and progressive JPEGs are only repaired in a simple way; SQLite tables without row IDs are not recovered.
 - **On FreeBSD** there is no additional write protection at device level (please do not mount the drive during the recovery) and no warning about a shared USB dock.
 - **The search without a directory** only finds files stored in one piece, without names and folders.
 - **Deleted files on SSDs** are usually gone for good within minutes (TRIM).

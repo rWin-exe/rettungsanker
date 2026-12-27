@@ -2,6 +2,7 @@
 import io
 import random
 import shutil
+import sqlite3
 import struct
 import subprocess
 import tempfile
@@ -328,6 +329,118 @@ class Dokumente(unittest.TestCase):
         with self.assertRaises(NotRepairable):
             repair("programm.exe", bytes(9000), [(4096, 8192)])
         self.assertEqual(handler_for("ohne-endung", b"\x89PNG\r\n\x1a\n"), "png")
+
+
+class Datenbank(unittest.TestCase):
+    def make(self, tmp: Path) -> tuple[bytes, list[tuple[int, str]]]:
+        path = tmp / "kunden.sqlite"
+        db = sqlite3.connect(path)
+        db.execute("PRAGMA page_size=4096")
+        db.execute("CREATE TABLE kunden (id INTEGER PRIMARY KEY, name TEXT, roh BLOB, wert REAL)")
+        db.execute("CREATE INDEX idx_name ON kunden(name)")
+        db.execute("CREATE TABLE ohne_id (text TEXT)")
+        db.execute("CREATE VIEW namen AS SELECT name FROM kunden")
+        db.execute("CREATE TRIGGER nachher AFTER INSERT ON kunden BEGIN SELECT 1; END")
+        rows = [(i, f"Kunde Nummer {i:04d} mit einigem Text", bytes([i % 256]) * 24, i / 7) for i in range(1, 350)]
+        db.executemany("INSERT INTO kunden VALUES (?,?,?,?)", rows)
+        db.executemany("INSERT INTO ohne_id VALUES (?)", [(f"Notiz {i} " + "x" * 120,) for i in range(80)])
+        db.commit()
+        db.close()
+        return path.read_bytes(), rows
+
+    def test_ganze_seite_und_index_verloren_gehen_nicht_verloren(self):
+        with tempfile.TemporaryDirectory() as name:
+            data, rows = self.make(Path(name))
+            marker = b"Kunde Nummer 0200 mit"
+            positions, start = [], 0
+            while (at := data.find(marker, start)) >= 0:
+                positions.append(at)
+                start = at + 1
+            table_page = next(at // 4096 for at in positions if data[(at // 4096) * 4096] == 0x0D)
+            index_page = next(at // 4096 for at in positions if data[(at // 4096) * 4096] in (0x0A, 0x02))
+            damaged = bytearray(data)
+            gaps = []
+            for page in (table_page, index_page):
+                damaged[page * 4096:(page + 1) * 4096] = bytes(4096)
+                gaps.append((page * 4096, (page + 1) * 4096))
+            self.assertEqual(handler_for("kunden.sqlite", bytes(damaged)), "sqlitefmt")
+            result = repair("kunden.sqlite", bytes(damaged), gaps)
+            self.assertEqual(result.method, "SQLite")
+            self.assertTrue(any("Seite" in note for note in result.notes), result.notes)
+            self.assertGreater(result.estimated, 0)
+            check = verify.verify(result.data, "kunden.sqlite")
+            self.assertTrue(check.good, check.text)
+            out = Path(name) / "neu.sqlite"
+            out.write_bytes(result.data)
+            db = sqlite3.connect(out)
+            try:
+                got = db.execute("SELECT id, name, roh, wert FROM kunden ORDER BY id").fetchall()
+                self.assertLess(len(got), len(rows))
+                self.assertTrue(set(got) <= set(rows), "nur echte Zeilen, keine erfundenen")
+                self.assertEqual(db.execute("SELECT count(*) FROM ohne_id").fetchone()[0], 80)
+                self.assertEqual(db.execute("SELECT count(*) FROM namen").fetchone()[0], len(got))
+                objects = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")}
+                self.assertLessEqual({"kunden", "ohne_id", "idx_name", "namen", "nachher"}, objects)
+            finally:
+                db.close()
+
+    def test_luecke_in_einer_zelle_verliert_nur_diese_zeile(self):
+        with tempfile.TemporaryDirectory() as name:
+            data, rows = self.make(Path(name))
+            page_no = next(p for p in range(2, len(data) // 4096 + 1) if data[p * 4096] == 0x0D
+                           and int.from_bytes(data[p * 4096 + 3:p * 4096 + 5], "big") >= 3)
+            base = page_no * 4096
+            cells = int.from_bytes(data[base + 3:base + 5], "big")
+            cell_start = base + int.from_bytes(data[base + 8:base + 10], "big")
+            damaged = bytearray(data)
+            damaged[cell_start:cell_start + 64] = bytes(64)
+            result = repair("kunden.sqlite", bytes(damaged), [(cell_start, cell_start + 64)])
+            self.assertIn("1 Zeile", " ".join(result.notes))
+            db = sqlite3.connect(":memory:")
+            try:
+                # Das Ergebnis als Datei prüfen
+                out = Path(name) / "neu.sqlite"
+                out.write_bytes(result.data)
+                db.close()
+                db = sqlite3.connect(out)
+                got = db.execute("SELECT id, name, roh, wert FROM kunden ORDER BY id").fetchall()
+                self.assertGreater(len(got), len(rows) - cells)
+                self.assertLess(len(got), len(rows))
+                self.assertTrue(set(got) <= set(rows))
+                self.assertEqual(db.execute("PRAGMA integrity_check(1)").fetchone()[0], "ok")
+            finally:
+                db.close()
+
+    def test_ohne_rowid_wird_uebergangen_und_kapfter_kopf_abgelehnt(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "kv.sqlite"
+            db = sqlite3.connect(path)
+            db.execute("PRAGMA page_size=4096")
+            db.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID")
+            db.execute("CREATE TABLE normal (a INTEGER, b TEXT)")
+            db.executemany("INSERT INTO kv VALUES (?,?)", [(f"k{i}", f"v{i}" * 20) for i in range(120)])
+            db.executemany("INSERT INTO normal VALUES (?,?)", [(i, f"wert {i}") for i in range(60)])
+            db.commit()
+            db.close()
+            data = path.read_bytes()
+            page = len(data) // 4096 - 1
+            damaged = bytearray(data)
+            damaged[page * 4096:(page + 1) * 4096] = bytes(4096)
+            result = repair("kv.sqlite", bytes(damaged), [(page * 4096, (page + 1) * 4096)])
+            self.assertIn("kv", " ".join(result.notes))
+            out = Path(name) / "neu.sqlite"
+            out.write_bytes(result.data)
+            db = sqlite3.connect(out)
+            try:
+                self.assertEqual(db.execute("SELECT count(*) FROM normal").fetchone()[0], 60)
+                tables = {x for x, in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                self.assertEqual(tables - {"sqlite_sequence"}, {"normal"})
+                self.assertEqual(db.execute("PRAGMA integrity_check(1)").fetchone()[0], "ok")
+            finally:
+                db.close()
+            broken = bytes(4096) + data[4096:]
+            with self.assertRaises(NotRepairable):
+                repair("kv.sqlite", broken, [(0, 4096)])
 
 
 class Ton(unittest.TestCase):

@@ -221,7 +221,7 @@ class Befehle(Englisch):
         self.assertEqual(call("files", image, "--target", self.tmp)[0], 0)
         folder = next(self.tmp.glob("Recovery *"))
         (self.tmp / "note.txt").write_bytes(hilfe.punch(hilfe.text(3000).encode(), [1])[0])
-        for args, want in ((("files", folder, "Documents"), 0), (("recover", folder, "--path", "**/*.txt", "--path", "nothing"), 0), (("diagnose", image, "--target", self.tmp), 0), (("search", image, "--target", self.tmp, "--type", "wav", "--everywhere"), 0), (("report", folder), 0),
+        for args, want in ((("files", folder, "Documents"), 0), (("recover", folder, "--path", "**/*.txt", "--path", "nothing"), 0), (("diagnose", image, "--target", self.tmp), 0), (("search", image, "--target", self.tmp, "--type", "wav", "--everywhere"), 0), (("report", folder), 0), (("report", folder, "--json"), 0), (("report", folder, "--csv"), 0),
                            (("reread", folder, "--path", "Documents/Diary.txt", "--minutes", "0.01"), 0), (("repair", self.tmp / "note.txt", self.tmp / "note.txt"), 1), (("resume", folder), 0),
                            (("finish", folder), 0), (("recover", image), 1), (("search", image, "--type", "jgp"), 1), (("drives",), 0), (("check", image, self.tmp / "missing"), 1), (("deleted", image, "--target", self.tmp), 0),
                            (("image", image, "--target", self.tmp, "--used-only", "--file", self.tmp / "copy.img"), 0)):

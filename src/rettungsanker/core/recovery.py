@@ -17,7 +17,7 @@ from ..fs.partition import Volume, find_volumes
 from ..language import tr
 from . import devices, health, report
 from . import gaps as gp
-from .blockmap import BlockMap, load_mapfile
+from .blockmap import BlockMap, load_mapfile, mapfile_next_to
 from .finish import Finisher
 from .imager import Imager, Reading, export_image
 from .privileges import Access, Awake
@@ -83,9 +83,9 @@ class Recovery:
             for w in check.warnings:
                 session.log(w, "warnung")
             if seed is None and not drive:
-                hints = [p for p in (Path(f"{origin}.mapfile"), Path(origin).with_suffix(".mapfile")) if p.is_file()]
-                if hints:
-                    session.log(tr("Zu diesem Abbild gibt es ein Mapfile ({}). Ohne --karte gelten seine Lücken als Nullen; mit --karte wird es berücksichtigt.", hints[0]), "warnung")
+                hint = mapfile_next_to(origin)
+                if hint:
+                    session.log(tr("Zu diesem Abbild gibt es ein Mapfile ({}). Ohne --karte gelten seine Lücken als Nullen; mit --karte wird es berücksichtigt.", hint), "warnung")
             r = cls(session, source, access=access, drive=drive, on_log=on_log)
         except BaseException:
             source.close()

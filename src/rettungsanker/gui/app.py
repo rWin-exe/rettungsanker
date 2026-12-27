@@ -16,6 +16,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import APP_ID, APP_NAME, __version__, language  # noqa: E402
 from ..core import devices, report  # noqa: E402
+from ..core.blockmap import mapfile_next_to  # noqa: E402
 from ..core.imager import Reading  # noqa: E402
 from ..core.privileges import Access  # noqa: E402
 from ..core.recovery import Recovery, is_session  # noqa: E402
@@ -81,6 +82,7 @@ class Main(Gtk.Box):
         self.recovery: Recovery | None = None
         self.busy = False                                      # läuft gerade ein Vorgang, den man anhalten sollte?
         self.origin, self.drive, self.practice = "", None, False
+        self.mapfile: Path | None = None                       # ddrescue-Mapfile zu einer Abbilddatei
         self.volumes, self.result = [], None                   # Partitionen und Diagnose des geöffneten Laufwerks
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=120)
         self.pack_start(self.stack, True, True, 0)
@@ -193,6 +195,7 @@ class Main(Gtk.Box):
         p.body.pack_start(notice(tr("Fehlt dein Laufwerk? Warte bis zu einer Minute: Schwer beschädigte Laufwerke melden sich oft sehr langsam. "
                                     "Probiere danach ein anderes Kabel, einen anderen Anschluss oder einen anderen USB-Adapter.")), False, False, 0)
         p.foot.pack_end(button(tr("_Abbilddatei öffnen …"), self._open_image, icon="document-open"), False, False, 0)
+        p.foot.pack_end(button(tr("Abbild mit _Mapfile öffnen …"), self._open_image_mapfile, icon="document-open"), False, False, 0)
         self._drives: list[tuple] = []
         self._show(p, self.start_page)
         self._refresh_drives()
@@ -243,16 +246,39 @@ class Main(Gtk.Box):
         if self.ask(tr("Laufwerk aushängen?"), tr("{} ist gerade geöffnet ({}). Zum Retten muss es ausgehängt sein, damit das System nicht darauf schreibt. An den Daten ändert sich dadurch nichts.", d.title, ", ".join(d.mounted)), tr("Aushängen")):
             self.worker.submit(lambda: unmount(d), lambda _: self._refresh_drives(), lambda text: self.tell(tr("Aushängen nicht möglich"), text, Gtk.MessageType.WARNING))
 
-    def _open_image(self) -> None:
-        d = Gtk.FileChooserNative.new(tr("Abbilddatei öffnen"), self._window(), Gtk.FileChooserAction.OPEN, tr("_Öffnen"), tr("_Abbrechen"))
+    def _choose_file(self, title: str) -> Path | None:
+        d = Gtk.FileChooserNative.new(title, self._window(), Gtk.FileChooserAction.OPEN, tr("_Öffnen"), tr("_Abbrechen"))
         path = d.get_filename() if d.run() == Gtk.ResponseType.ACCEPT else None
         d.destroy()
-        if path:
-            self.origin, self.drive = path, None
+        return Path(path) if path else None
+
+    def _open_image(self) -> None:
+        path = self._choose_file(tr("Abbilddatei öffnen"))
+        if not path:
+            return
+        self.origin, self.drive, self.mapfile = str(path), None, None
+        if (mapfile := mapfile_next_to(path)) and self.ask(
+                tr("Mapfile verwenden?"),
+                tr("Zu diesem Abbild gibt es ein Mapfile ({}). Soll es berücksichtigt werden? Ohne Mapfile gelten seine Lücken als Nullen.", mapfile),
+                tr("Mapfile verwenden")):
+            self.mapfile = mapfile
+        self.target_page()
+
+    def _open_image_mapfile(self) -> None:
+        path = self._choose_file(tr("Abbilddatei öffnen"))
+        if not path:
+            return
+        d = Gtk.FileChooserNative.new(tr("Mapfile auswählen"), self._window(), Gtk.FileChooserAction.OPEN, tr("_Öffnen"), tr("_Abbrechen"))
+        if hint := mapfile_next_to(path):
+            d.set_current_folder(str(hint.parent))
+        mapfile = d.get_filename() if d.run() == Gtk.ResponseType.ACCEPT else None
+        d.destroy()
+        if mapfile:
+            self.origin, self.drive, self.mapfile = str(path), None, Path(mapfile)
             self.target_page()
 
     def _take(self, d: devices.Drive) -> None:
-        self.origin, self.drive = d.node, d
+        self.origin, self.drive, self.mapfile = d.node, d, None
         self.target_page()
 
     # -- Ziel
@@ -332,11 +358,12 @@ class Main(Gtk.Box):
         page = self._waiting(tr("Laufwerk wird untersucht"), text)
         self.access = self.access or (Access() if self.drive else None)
         origin, access = self.origin, self.access
-        self.worker.submit(lambda: Recovery.start(origin, target, access=access, on_log=self._note), lambda r: self._opened(r, page), self._failed)
+        mapfile = self.mapfile
+        self.worker.submit(lambda: Recovery.start(origin, target, access=access, on_log=self._note, mapfile=mapfile), lambda r: self._opened(r, page), self._failed)
 
     def start_practice(self) -> None:
         page = self._waiting(tr("Übungslaufwerk wird vorbereitet"), tr("Es entsteht ein kleines Laufwerk mit Fotos, Texten und Musik, das absichtlich Schäden hat."))
-        self.practice, self.drive = True, None
+        self.practice, self.drive, self.mapfile = True, None, None
         self.worker.submit(lambda: Recovery.practice(Path.home(), on_log=self._note), lambda r: self._opened(r, page), self._failed)
 
     def _failed(self, text: str) -> None:
@@ -346,7 +373,7 @@ class Main(Gtk.Box):
         self.start_page()
 
     def _opened(self, r: Recovery, page: Page) -> None:
-        self.recovery = r
+        self.recovery, self.mapfile = r, None
         self._remember(r.session.folder)
 
         def work() -> tuple:
@@ -750,6 +777,7 @@ class Main(Gtk.Box):
 
         def done(r: Recovery) -> None:
             self.recovery, self.drive, self.practice = r, r.drive, r.session.get("herkunft") == "übung"
+            self.mapfile = None
             self.volumes = []
             self._remember(folder)
             if r.job.get("art") == "abbild" and r.source is not None:

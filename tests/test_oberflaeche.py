@@ -277,6 +277,39 @@ class Oberflaeche(unittest.TestCase):
         self.until(lambda: self.title == "Was möchtest du tun?")
         self.assertEqual(language.preferred(), "de")
 
+    def test_abbild_mit_mapfile_oeffnen(self):
+        from rettungsanker.gui import app
+        m, called = self.main, []
+        m.target_page = lambda: called.append(True)
+        image = self.tmp / "platte.img"
+        image.write_bytes(bytes(4096))
+        sibling = self.tmp / "platte.mapfile"
+        sibling.write_text("0x0 0x1000 ?\n")
+        chooser = mock.Mock()
+        chooser.run.return_value = Gtk.ResponseType.ACCEPT
+        chooser.get_filename.return_value = str(image)
+        with mock.patch.object(app.Gtk.FileChooserNative, "new", return_value=chooser):
+            m._open_image()
+        self.assertEqual((m.origin, m.mapfile), (str(image), sibling))
+        # Ohne Mapfile neben dem Abbild bleibt es leer; ein ausdrücklich gewähltes Mapfile wird übernommen.
+        image2 = self.tmp / "zwei.img"
+        image2.write_bytes(bytes(4096))
+        chosen = self.tmp / "andere.mapfile"
+        chosen.write_text("0x0 0x1000 ?\n")
+        pick_image, pick_map = mock.Mock(), mock.Mock()
+        for d, path in ((pick_image, image2), (pick_map, chosen)):
+            d.run.return_value = Gtk.ResponseType.ACCEPT
+            d.get_filename.return_value = str(path)
+        with mock.patch.object(app.Gtk.FileChooserNative, "new", side_effect=[pick_image, pick_map]):
+            m._open_image_mapfile()
+        self.assertEqual((m.origin, m.mapfile), (str(image2), chosen))
+        self.assertEqual(len(called), 2)
+        # Ohne Bestätigung wird das gefundene Mapfile nicht verwendet.
+        m.ask = lambda *a, **k: False
+        with mock.patch.object(app.Gtk.FileChooserNative, "new", return_value=chooser):
+            m._open_image()
+        self.assertEqual((m.origin, m.mapfile), (str(image), None))
+
     def test_dateien_reparieren(self):
         m = self.main
         x, _ = hilfe.punch(encode(desktop(), "PNG"), [6])

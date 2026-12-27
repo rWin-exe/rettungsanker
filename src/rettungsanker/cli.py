@@ -134,6 +134,9 @@ def _parser() -> argparse.ArgumentParser:
     option(q, "--kopien", action="append", type=Path, default=[], metavar=tr("ORDNER"))
     q = add("bericht", tr("Bericht einer Rettung anzeigen"))
     q.add_argument("quelle", metavar=tr("RETTUNGSORDNER"))
+    formats = q.add_mutually_exclusive_group()
+    option(formats, "--json", action="store_true", help=tr("Bericht als JSON mit Prüfsummen ausgeben"))
+    option(formats, "--csv", action="store_true", help=tr("Bericht als CSV-Tabelle mit Prüfsummen ausgeben"))
     q = add("reparieren", tr("Einzelne beschädigte Dateien reparieren"))
     q.add_argument("dateien", nargs="+", type=Path, metavar=tr("DATEI"))
     option(q, "--nach", type=Path, metavar=tr("ORDNER"), help=tr("Ergebnisse hier ablegen (Standard: neben der Datei)"))
@@ -404,7 +407,8 @@ def main(argv: list[str] | None = None) -> int:
             from .core import report
             from .core.session import Session
             with Session(Path(a.quelle)) as s:
-                screen.line(report.text(s))
+                text = report.json_text(s) if a.json else report.csv_text(s).rstrip("\n") if a.csv else report.text(s)
+            screen.line(text)
             return 0
         if a.befehl == "reparieren":
             return _repair_files(a, screen)

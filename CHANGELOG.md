@@ -1,5 +1,13 @@
 # Änderungen
 
+## 1.5.0 – 27. Dezember 2026
+
+### Neu
+
+- **SQLite reparieren:** Beschädigte SQLite-Datenbanken werden aus den noch lesbaren Seiten neu aufgebaut. Unlesbare Zellen oder ganze Seiten werden übersprungen und gezählt; Indizes, Sichten und Auslöser entstehen aus dem gesicherten Schema neu. Tabellen ohne Zeilen-IDs (WITHOUT ROWID) und innere Tabellen werden übergangen.
+- **Maschinenlesbarer Bericht:** `bericht --json` und `bericht --csv` geben die Dateiliste mit Zustand, Bedeutung, Größe, fehlenden Bytes, Hinweis, Ergebnisdatei und SHA-256 je vorhandener Ergebnisdatei aus.
+- **Mapfile-Auswahl in der Oberfläche:** Beim Öffnen einer Abbilddatei fragt das Programm, ob ein danebenliegendes Mapfile verwendet werden soll; über `Abbild mit Mapfile öffnen …` lässt sich eines ausdrücklich auswählen. Der Startvorgang reicht es an die Sitzung weiter.
+
 ## 1.4.0 – 27. Dezember 2026
 
 ### Feinlesen in 512-Byte-Sektoren
