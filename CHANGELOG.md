@@ -1,5 +1,15 @@
 # Änderungen
 
+## 1.4.0 – 27. Dezember 2026
+
+### Feinlesen in 512-Byte-Sektoren
+
+- Scheitert ein 4-KB-Stück, werden bei den Wiederholungen zusätzlich die acht 512-Byte-Sektoren einzeln gelesen. Nur die wirklich unlesbaren Sektoren bleiben Lücke; heile Sektoren desselben Stücks werden mitgespeichert, bytegenau in Dateien übernommen und bei späteren Versuchen nicht erneut gelesen.
+- Kleine Dateien, die nur im Füllrest eines Stücks mit einem Schaden liegen, gelten dadurch als vollständig statt fälschlich als beschädigt. Auch Verwaltungsdaten in den heilen Sektoren eines teilgelesenen Stücks lassen sich wieder lesen.
+- Teilgelesene Stücke werden je Sektor in der Sitzung gespeichert (`Tabelle fein`) und überstehen Anhalten und Fortsetzen. Fehlende Sektoren werden bei Bedarf nachgeholt; wird ein Stück doch noch ganz lesbar, wandert es in den normalen Blockspeicher.
+- Laufwerke mit 4096-Byte-Sektoren (4-Kn) überspringen das Feinlesen. Mit `--wiederholungen 0` entfällt es ebenfalls. Beim Export eines ganzen Abbilds zählen teilgelesene Stücke weiterhin im 4-KB-Raster als Lücke; ihre heilen Sektoren stehen in den geretteten Dateien.
+- Kaputte Einträge der neuen Teilblock-Tabelle ergeben eine klare Meldung.
+
 ## 1.3.0 – 27. Dezember 2026
 
 ### Rettungswege

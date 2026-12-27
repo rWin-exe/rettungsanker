@@ -1,13 +1,13 @@
 # Bauplan und Stand
 
-Stand: 27.12.2026, Version 1.3.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
+Stand: 27.12.2026, Version 1.4.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Aufbau
 
 | Teil | Aufgabe |
 |---|---|
 | `helper.py` | läuft als einziges mit Administratorrechten: öffnet Laufwerke nur lesend und reicht den Zugriff weiter |
-| `core/source, reader, blockmap, store` | lesen, jedes 4-KB-Stück merken, Lesegröße an die Fehlerquote anpassen, Ausfälle überstehen |
+| `core/source, reader, blockmap, store` | lesen, jedes 4-KB-Stück merken, gescheiterte Stücke bei den Wiederholungen in 512-Byte-Sektoren feinlesen, Lesegröße an die Fehlerquote anpassen, Ausfälle überstehen |
 | `core/recovery` | ein Vorhaben von Anfang bis Ende; hier stehen alle Sicherheitsregeln |
 | `core/rescue, imager, finish, merge, report` | Dateien retten, Abbild, Kopien und Reparatur, Bericht |
 | `core/devices, health, privileges` | Laufwerke, Zielprüfung, SMART, Empfehlung, Rechte |
@@ -31,6 +31,7 @@ Stand: 27.12.2026, Version 1.3.0. Alle geplanten Teile sind fertig und getestet.
 - Auf Englisch: die ganze Übung, alle Seiten des Fensters und alle Befehle, ohne dass ein deutsches Wort übrig bleibt. Dazu der Wechsel der Sprache mitten in einer Rettung
   und Sitzungen der Version 1.1.0, die auf Englisch weitergehen.
 - Zufallstests mit einigen Tausend verfälschten Dateien und Dateisystemen; der Rechenkern dabei unter AddressSanitizer.
+- Feinlesen mit einer Quelle, die gezielt einzelne 512-Byte-Sektoren scheitern lässt: bytegenaue Lücken, nur fehlende Sektoren werden erneut gelesen, Fortsetzen aus der Sitzung, Verschwinden des Laufwerks mitten im Feinlesen, 4-Kn-Laufwerke ohne 512-Byte-Zugriffe.
 - Gespeicherte Verzeichnisdaten einer echten, kranken SSD: 13.434 Einträge genau wie in der ersten Rettung, 79 zusätzliche.
 - Dieselbe SSD direkt, rein lesend: Partitionen über die GPT-Sicherungskopie gefunden, 11 von 12 Stichproben identisch, die zwölfte traf auf eine unlesbare Stelle.
 - Generalprobe mit allen 279 beschädigten Dateien der ersten Rettung: gut 5 Minuten, kein Absturz. 46 Dateien aus Kopien ergänzt,
@@ -42,6 +43,7 @@ Stand: 27.12.2026, Version 1.3.0. Alle geplanten Teile sind fertig und getestet.
 
 - Quelle nie schreibend öffnen. Ziel nie überschreiben. Ein Geräteausfall zählt nie als kaputtes Stück.
 - Als vollständig gilt nur, was ganz gelesen wurde. Was hinter dem Ende der Quelle läge, ist eine Lücke. Unbelegte Stellen zählen als Nullen, außer bei Dateien mit Analysepunkt (Reparse Point): Dort liegt der Inhalt woanders.
+- Ein teilgelesenes 4-KB-Stück gilt nie als vollständig. Als Lücke zählt nur der wirklich unlesbare Sektor; die heilen Sektoren werden mitgespeichert und fortgesetzt, wenn ein späterer Versuch mehr liefert.
 - Angaben eines Dateisystems gelten nur in seiner Partition. Jeder Eintrag merkt sich deshalb, aus welcher er stammt; in einer anderen stünde an derselben Stelle eine fremde Datei.
 - Keine Datei still weglassen: Heißen zwei verschiedene gleich, wird durchgezählt.
 - Vor dem Fortsetzen prüfen, ob es wirklich dasselbe Laufwerk ist (am Inhalt, nicht am Namen) und ob es niemand eingehängt hat.
@@ -75,7 +77,7 @@ danach ein, was das Programm selbst leistet und wo andere Werkzeuge oder ein Lab
 |---|---|---|
 | Gelöschte Dateien, formatierte Partition, zerstörte Ordner | Gelöschtes mit Namen und Ordner bei NTFS, FAT und exFAT; Suche ohne Verzeichnis in 13 Dateiarten, auch in gelöschten oder unlesbaren Partitionen; Hinweis, wenn der Platz neu vergeben ist | Bei ext2/3/4 keine Wiederherstellung über Journal oder Inode-Tabelle, nur Suche. Die Suche findet nur zusammenhängend gespeicherte Dateien |
 | Beschädigte Partitionstabelle oder Startsektoren | GPT primär und Sicherungskopie (512 und 4096 Byte je Sektor), MBR mit erweiterten Partitionen, Suche nach Dateisystemen im freien Raum, NTFS-Sicherungskopie am Partitionsende; Sicherungskopien der Superblöcke bei ext, FAT, exFAT und NTFS | Dynamische Datenträger (LDM), Windows-Speicherplätze und 4-Kn-MBR werden nicht ausgewertet |
-| Oberflächenfehler, schwebende und unlesbare Sektoren | Anpassende Lesegröße, großzügiges Überspringen von Fehlerzonen, Rückwärtslauf, Einzelstückprüfung, Wiederholungsrunden mit Ausbeutegrenze; Pause und Fortsetzen; Wiedereinlesen wichtiger Dateien; Warten auf Rückkehr des Laufwerks; Ziellaufwerk wird auf neue SMART-Fehler überwacht | Gelesen wird in 4-KB-Stücken. Ist darin nur ein 512-Byte-Sektor unlesbar, gilt das ganze Stück als Lücke. ddrescue kann Sektor für Sektor retten; sein Mapfile lässt sich mit `--karte` übernehmen |
+| Oberflächenfehler, schwebende und unlesbare Sektoren | Anpassende Lesegröße, großzügiges Überspringen von Fehlerzonen, Rückwärtslauf, Einzelstückprüfung, Wiederholungsrunden mit Ausbeutegrenze; in den Wiederholungen werden gescheiterte 4-KB-Stücke zusätzlich Sektor für Sektor (512 Byte) gelesen, sodass nur die wirklich unlesbaren Sektoren Lücke bleiben. Dateien, die nur im Füllrest eines sonst heilen Stücks liegen, gelten dadurch als vollständig. Pause und Fortsetzen je Sektor; Wiedereinlesen wichtiger Dateien; Warten auf Rückkehr des Laufwerks; Ziellaufwerk wird auf neue SMART-Fehler überwacht | 512 Byte ist die kleinste Einheit; bei 4-Kn-Laufwerken (4096 Byte je Sektor) bleibt es beim 4-KB-Stück. Mit `--wiederholungen 0` entfällt das Feinlesen. Beim Export eines ganzen Abbilds zählen teilgelesene Stücke weiterhin als Lücke im 4-KB-Raster; ihre heilen Sektoren stehen in den geretteten Dateien |
 | Bestehendes ddrescue-Abbild | `--karte MAPFILE` übernimmt die Zustände: Nur Bereiche mit `+` gelten als gelesen; Lücken werden nie als Nullen gewertet, auch nicht beim Fortsetzen. `abbild --datei` schreibt ein ddrescue-kompatibles Mapfile. Liegt neben einem Abbild ein Mapfile, warnt das Programm | Mapfile und Abbild werden auf 4-KB-Stücke gerundet. Ein `?` im Mapfile gilt bei einem Abbild als Lücke. Für ein physisches Laufwerk wird weiterhin direkt gelesen |
 | Laufwerk fällt aus oder trennt sich | Öffnen nur lesend mit `O_EXCL` und Schreibschutz, Neuerkennen über die dauerhafte Gerätekennung, Schutz wird nach der Rückkehr erneuert, Warten bis 15 Minuten, Prüfung anhand des Inhalts statt nur der Seriennummer | Trennt sich das Laufwerk dauerhaft oder blockiert es, hilft nur ein Labor oder ein spezialisierter Imager |
 | Mechanik, Elektronik, Firmware (Klackern, Schleifen, Kopf, Platine, Service Area, HPA/DCO, ATA-Passwort) | Die Diagnose rät bei Klackern und Schleifen ausdrücklich zum Abschalten und zum Labor; keine unnötigen Lesezugriffe | Diese Schäden kann kein reines Software-Werkzeug beheben. Dafür gibt es Head-Map-Imager und Datenrettungslabore mit Firmware- und Bauteiltausch |
@@ -94,7 +96,7 @@ und die Ergebnisse auf ein zweites Laufwerk kopieren.
 ## Ideen für später
 
 - Btrfs, XFS, HFS+/APFS, UFS/ZFS; LVM und RAID schreibgeschützt zusammensetzen; BitLocker und LUKS mit Schlüssel öffnen
-- Feiner lesen als 4 KB: ein unlesbarer Sektor soll nur 512 Byte statt eines ganzen Stücks zur Lücke machen
+- Teilgelesene Stücke auch ins Abbild und sein Mapfile übernehmen (512-Byte-Raster)
 - SQLite und HEIC/HEIF reparieren; progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
 - Schattenkopien (Volume Shadow Copies) auswerten
 - Mapfile-Auswahl auch in der Oberfläche; maschinenlesbarer Bericht (JSON/CSV) mit Prüfsummen

@@ -59,7 +59,7 @@ class Imager:
             if not before:
                 break
             self._phase(tr("Kaputte Stücke erneut lesen ({}. Wiederholung)", r + 1))
-            self._singles(lambda s: (s >= FIRST_BAD) & (s < OK))
+            self._singles(lambda s: (s >= FIRST_BAD) & (s < OK), fine=True)
             if (before - self.reader.map.bad) / before < min_yield:
                 break
         self.reader.checkpoint()
@@ -84,12 +84,6 @@ class Imager:
         p.remaining = (p.total - p.done) / p.speed if p.speed > 0 else None
         self._notify(p)
 
-    def _attempt(self, first: int, count: int, *, known: bool = False) -> bool:
-        good = self.reader.attempt(first, count)
-        self._open -= 0 if known else count
-        self._show()
-        return good
-
     def _sweep(self, first: int, count: int) -> None:
         end, skip = first + count, SKIP_START
         while first < end:
@@ -107,11 +101,17 @@ class Imager:
             self._attempt(end - n, n)
             end -= n
 
-    def _singles(self, test) -> None:
+    def _singles(self, test, *, fine: bool = False) -> None:
         for a, n in self.areas:
             for first, count in list(self.reader.map.runs(a, n, test)):
                 for b in range(first, first + count):
-                    self._attempt(b, 1, known=True)
+                    self._attempt(b, 1, known=True, fine=fine)
+
+    def _attempt(self, first: int, count: int, *, known: bool = False, fine: bool = False) -> bool:
+        good = self.reader.attempt(first, count, fine=fine)
+        self._open -= 0 if known else count
+        self._show()
+        return good
 
 
 def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda: None, on_step: Callable[[int, int], None] = lambda done, total: None) -> int:

@@ -41,6 +41,7 @@ class Source:
     identity = ""
     size = 0
     max_read = MAX_READ
+    sector_size = 512                                  # kleinste lesbare Einheit; 4-Kn-Laufwerke liefern 4096
 
     def read(self, offset: int, length: int) -> bytes:
         raise NotImplementedError
@@ -100,6 +101,7 @@ class MapfileSource(Source):
     def __init__(self, inner: Source, states):
         self.inner, self.states = inner, states
         self.name, self.identity, self.size, self.max_read = inner.name, inner.identity, inner.size, inner.max_read
+        self.sector_size = inner.sector_size
 
     def _readable(self, offset: int, length: int) -> bool:
         first, last = offset // BLOCK, -(-(offset + length) // BLOCK)
@@ -149,6 +151,11 @@ class DeviceSource(Source):
             os.close(self._fd)
             self._fd = -1
             raise RettungError(tr("Interner Schutz: Das Laufwerk wurde nicht rein lesend geöffnet."))
+        if sys.platform == "linux":                        # logische Blockgröße, z. B. 4096 bei 4-Kn-Laufwerken
+            try:
+                self.sector_size = struct.unpack("i", fcntl.ioctl(self._fd, 0x1268, bytes(4)))[0] or 512   # BLKSSZGET
+            except OSError:
+                self.sector_size = 512
 
     def _device_size(self) -> int:
         try:

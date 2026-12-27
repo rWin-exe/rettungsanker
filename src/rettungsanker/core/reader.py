@@ -16,7 +16,7 @@ from ..language import tr
 from .blockmap import CHUNK_FAILED, FIRST_BAD, OK, UNTRIED, BlockMap
 from .gaps import Gap, clip, normalize
 from .source import BLOCK, Source
-from .store import BlockStore
+from .store import BlockStore, PartialStore
 
 
 class SpeedModel:
@@ -55,6 +55,7 @@ class Reader:
         self.map = BlockMap(-(-size // BLOCK))
         self.map.load(db)
         self.store, self.model = BlockStore(folder / "bloecke.dat", db), SpeedModel()
+        self.partial = PartialStore(db, self.map.blocks)
         self._saved = time.monotonic()
 
     # -- vom Laufwerk holen
@@ -70,13 +71,13 @@ class Reader:
         if retry:
             for a, n in list(self.map.runs(first, count, lambda s: (s >= FIRST_BAD) & (s < OK))):
                 if self.source.retryable(a * BLOCK, min(n * BLOCK, self.size - a * BLOCK)):
-                    self._singles(a, n)
+                    self._singles(a, n, fine=True)
 
-    def attempt(self, first: int, count: int) -> bool:
+    def attempt(self, first: int, count: int, *, fine: bool = False) -> bool:
         """Genau ein Leseversuch; ein gescheiterter größerer Bereich wird nur vorgemerkt (für den Abbild-Modus)."""
         if self.source is None:
             return False
-        good = self._try(first, count, learn=False)
+        good = self._try(first, count, learn=False, fine=fine)
         self.model.observe(count, 0 if good else 1)
         if not good and count > 1:
             self.map.mark_chunk_failed(first, count)
@@ -93,11 +94,54 @@ class Reader:
                 self.model.observe(n, 0)
             first, count = first + n, count - n
 
-    def _singles(self, first: int, count: int) -> None:
-        bad = sum(not self._try(b, 1, learn=False) for b in range(first, first + count))
+    def _singles(self, first: int, count: int, *, fine: bool = False) -> None:
+        bad = sum(not self._try(b, 1, learn=False, fine=fine) for b in range(first, first + count))
         self.model.observe(count, bad)
 
-    def _try(self, first: int, count: int, *, learn: bool = True) -> bool:
+    def _fine(self, block: int) -> bool:
+        """Gescheitertes 4-KB-Stück Sektor für Sektor (512 Byte) lesen. -> Stück jetzt vollständig?"""
+        assert self.source is not None
+        sector = PartialStore.SECTOR
+        start, valid = block * BLOCK, min(BLOCK, self.size - block * BLOCK)
+        if valid <= 0 or getattr(self.source, "sector_size", sector) > sector:
+            return False
+        previous = self.partial.get(block)
+        parts, mask = (bytearray(previous[0]), previous[1]) if previous else (bytearray(BLOCK), 0)
+        for i in range(BLOCK // sector):
+            off = i * sector
+            if off >= valid:
+                break
+            if (mask >> i) & 1:
+                continue                                   # bei Wiederholungen nur die fehlenden Sektoren lesen
+            want = min(sector, valid - off)
+            while True:
+                self.tick()
+                try:
+                    data = self.source.read(start + off, want)
+                    if len(data) < want:
+                        raise MediumError(start + off, want - len(data), 0.0)
+                except MediumError as e:
+                    self.model.observe_failure(e.seconds)
+                    break
+                except SourceGone:
+                    self.checkpoint()
+                    self.on_wait(True)
+                    if self.source.wait_back(self.WAIT, self.tick):
+                        self.on_wait(False)
+                        continue
+                    raise
+                parts[off:off + want] = data
+                mask |= 1 << i
+                if mask == (1 << (-(-valid // sector))) - 1:
+                    self.partial.remove(block)
+                    self.store.write(block, bytes(parts[:valid]))
+                    self.map.mark_ok(block, 1)
+                    return True
+                self.partial.put(block, bytes(parts), mask)
+                break
+        return False
+
+    def _try(self, first: int, count: int, *, learn: bool = True, fine: bool = False) -> bool:
         assert self.source is not None
         want = min(count * BLOCK, self.size - first * BLOCK)
         while True:
@@ -109,6 +153,9 @@ class Reader:
             except MediumError as e:
                 self.model.observe_failure(e.seconds)
                 if count == 1:
+                    if fine and self._fine(first):
+                        self._maybe_save()
+                        return True
                     self.map.mark_bad(first)
                     if learn:
                         self.model.observe(1, 1)
@@ -122,6 +169,8 @@ class Reader:
                     continue                              # ein Ausfall des Geräts zählt nie als kaputtes Stück
                 raise
             self.store.write(first, data)
+            if count == 1:
+                self.partial.remove(first)
             self.map.mark_ok(first, count)
             self._maybe_save()
             return True
@@ -133,22 +182,78 @@ class Reader:
         if not length:
             return b"", []
         first, last = offset // BLOCK, (offset + length - 1) // BLOCK
-        state, parts, gaps, at = self.map.view(first, last - first + 1), [], [], first
+        end, sector, out, gaps, at = offset + length, PartialStore.SECTOR, bytearray(length), [], first
+        state = self.map.view(first, last - first + 1)
         for ok, group in groupby((state == OK).tolist()):
             n = len(list(group))
+            run_start, run_end = at * BLOCK, (at + n) * BLOCK
             if ok:
-                parts.append(self.store.read(at, n))
+                data = self.store.read(at, n)
+                lo, hi = max(offset, run_start), min(end, run_end)
+                if hi > lo:
+                    out[lo - offset:hi - offset] = data[lo - run_start:hi - run_start]
             else:
-                parts.append(bytes(n * BLOCK))
-                gaps.append((max(at * BLOCK - offset, 0), min((at + n) * BLOCK - offset, length)))
+                cur = at
+                for b in self.partial.between(at, at + n):
+                    if b > cur:
+                        lo, hi = max(offset, cur * BLOCK), min(end, b * BLOCK)
+                        if hi > lo:
+                            gaps.append((lo - offset, hi - offset))
+                    data, mask = self.partial.get(b)
+                    base = b * BLOCK
+                    for i in range(BLOCK // sector):
+                        sec_a = base + i * sector
+                        lo, hi = max(sec_a, offset), min(min(sec_a + sector, self.size), end)
+                        if hi <= lo:
+                            continue
+                        if (mask >> i) & 1:
+                            s = i * sector + (lo - sec_a)
+                            out[lo - offset:hi - offset] = data[s:s + hi - lo]
+                        elif gaps and gaps[-1][1] == lo - offset:
+                            gaps[-1] = (gaps[-1][0], hi - offset)
+                        else:
+                            gaps.append((lo - offset, hi - offset))
+                    cur = b + 1
+                lo, hi = max(offset, cur * BLOCK), min(end, run_end)
+                if hi > lo:
+                    if gaps and gaps[-1][1] == lo - offset:
+                        gaps[-1] = (gaps[-1][0], hi - offset)
+                    else:
+                        gaps.append((lo - offset, hi - offset))
             at += n
-        skip = offset - first * BLOCK
-        return b"".join(parts)[skip:skip + length], gaps
+        return bytes(out), gaps
+
+    def _missing_bytes(self, first: int, count: int) -> list[Gap]:
+        """Nicht lesbare Byte-Bereiche (absolut) in den Stücken first..first+count, 512-Byte-genau."""
+        out: list[Gap] = []
+        sector = PartialStore.SECTOR
+        for a, n in self.map.missing(first, count):
+            cur = a
+            for b in self.partial.between(a, a + n):
+                if b > cur:
+                    out.append((cur * BLOCK, b * BLOCK))
+                data, mask = self.partial.get(b)
+                base = b * BLOCK
+                valid = min(BLOCK, self.size - base)
+                for i in range(BLOCK // sector):
+                    off = i * sector
+                    if off >= valid:
+                        break
+                    if not (mask >> i) & 1:
+                        end = min(off + sector, valid)
+                        if out and out[-1][1] == base + off:
+                            out[-1] = (out[-1][0], base + end)
+                        else:
+                            out.append((base + off, base + end))
+                cur = b + 1
+            if cur < a + n:
+                out.append((cur * BLOCK, (a + n) * BLOCK))
+        return out
 
     def gaps(self, offset: int, length: int) -> list[Gap]:
         """Nicht lesbare Teile eines Bereichs, relativ zu offset; was hinter dem Ende der Quelle liegt, gehört dazu."""
         first, count = offset // BLOCK, -(-(offset + length) // BLOCK) - offset // BLOCK
-        missing = [(a * BLOCK, (a + n) * BLOCK) for a, n in self.map.missing(first, count)]
+        missing = self._missing_bytes(first, count)
         if offset + length > self.size:
             missing.append((max(offset, self.size), offset + length))
         return clip(normalize(missing), offset, offset + length)
@@ -201,6 +306,7 @@ class Reader:
     def checkpoint(self) -> None:
         self.before_save()
         self.store.checkpoint()
+        self.partial.save(self.db)
         self.map.save(self.db)
         self.db.commit()
         self._saved = time.monotonic()

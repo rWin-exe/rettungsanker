@@ -779,6 +779,7 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     # ---- Beschädigte Sitzung
     "Die Sitzung ist beschädigt: Eintrag „{}“ lässt sich nicht lesen.": "The session is damaged: entry “{}” cannot be read.",
     "Die Blockkarte der Sitzung ist beschädigt.": "The block map of the session is damaged.",
+    "Die Teilblöcke der Sitzung sind beschädigt.": "The partial blocks of the session are damaged.",
     "Der Eintrag einer Datei in der Sitzung ist beschädigt.": "The entry for a file in the session is damaged.",
     "Die Lagebeschreibung einer Datei in der Sitzung ist beschädigt.": "The layout of a file in the session is damaged.",
     "Frühere Bewertung ist beschädigt und wird übergangen.": "An earlier assessment is damaged and is skipped.",

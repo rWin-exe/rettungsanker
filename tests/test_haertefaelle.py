@@ -982,6 +982,19 @@ class BeschaedigteSitzung(Haertefall):
         with Session(folder) as s:
             self.assertEqual(s.get("groesse"), 4 * BLOCK)
 
+    def test_kaputte_teilbloecke(self):
+        folder = self.tmp / "t"
+        with Session(folder, create=True) as s:
+            s.set("groesse", 4 * BLOCK)
+        with sqlite3.connect(folder / "sitzung.sqlite") as db:
+            db.execute("INSERT OR REPLACE INTO fein (stueck, daten, maske) VALUES (0, X'00', 1)")
+        code, text = call("nachbereiten", folder)
+        self.assertEqual(code, 1)
+        self.assertIn("Teilblöcke", text)
+        self.assertNotIn("Traceback", text)
+        with Session(folder):
+            pass
+
     def test_kaputte_dateiangaben_halten_den_rest_nicht_auf(self):
         s, r = self.rescued({"a.txt": b"hallo welt"}, {})
         s.db.execute("UPDATE dateien SET bewertung = '{kaputt', repariert = '/gibt/es/nicht' WHERE pfad = 'a.txt'")

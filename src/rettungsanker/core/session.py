@@ -26,6 +26,7 @@ WORK = ".arbeit"                                          # unfertige Reparature
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS karte (id INTEGER PRIMARY KEY, daten BLOB);
+CREATE TABLE IF NOT EXISTS fein (stueck INTEGER PRIMARY KEY, daten BLOB, maske INTEGER);
 CREATE TABLE IF NOT EXISTS auswahl (id INTEGER PRIMARY KEY, pfad TEXT UNIQUE, eintrag TEXT);
 CREATE TABLE IF NOT EXISTS dateien (
     id INTEGER PRIMARY KEY, pfad TEXT UNIQUE, knoten TEXT, groesse INTEGER, mtime REAL, zustand TEXT, hinweis TEXT DEFAULT '',

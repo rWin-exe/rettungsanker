@@ -6,15 +6,15 @@ import errno
 import os
 import sqlite3
 from array import array
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from itertools import groupby
 from pathlib import Path
 
 import numpy as np
 
-from ..errors import TargetError
+from ..errors import RettungError, TargetError
 from ..language import os_error, tr
-from .blockmap import CHUNK
+from .blockmap import CHUNK, OK
 from .source import BLOCK
 
 RESERVE = 64 << 20                                        # so viel bleibt auf dem Ziel frei, sonst ließe sich auch der Stand nicht mehr sichern
@@ -175,3 +175,60 @@ class BlockStore:
 
     def close(self) -> None:
         os.close(self._fd)
+
+
+class PartialStore:
+    """Teilweise gelesene 4-KB-Stücke: brauchbare 512-Byte-Sektoren samt Maske, in eigener Tabelle.
+
+    Ein Stück, das als Ganzes nicht lesbar ist, kann so bis auf die wirklich kaputten Sektoren noch Inhalt liefern.
+    Gespeichert wird immer der ganze 4-KB-Block (fehlende Sektoren als Nullen) und eine Maske mit einem Bit je Sektor.
+    """
+
+    SECTOR = 512
+
+    def __init__(self, db: sqlite3.Connection, blocks: int):
+        self.db, self.blocks = db, blocks
+        db.execute("CREATE TABLE IF NOT EXISTS fein (stueck INTEGER PRIMARY KEY, daten BLOB, maske INTEGER)")
+        self._data: dict[int, tuple[bytes, int]] = {}
+        self._dirty: set[int] = set()
+        self._deleted: set[int] = set()
+        self._sorted: list[int] | None = None
+        for block, data, mask in db.execute("SELECT stueck, daten, maske FROM fein"):
+            if not (isinstance(block, int) and 0 <= block < blocks and isinstance(mask, int) and 0 < mask < OK and isinstance(data, (bytes, bytearray)) and len(data) == BLOCK):
+                raise RettungError(tr("Die Teilblöcke der Sitzung sind beschädigt."))
+            self._data[block] = (bytes(data), mask)
+
+    def get(self, block: int) -> tuple[bytes, int] | None:
+        return self._data.get(block)
+
+    def put(self, block: int, data: bytes, mask: int) -> None:
+        if len(data) != BLOCK or not 0 < mask < OK:
+            raise ValueError("invalid partial block")
+        if self._data.get(block) == (data, mask):
+            return
+        self._data[block] = (data, mask)
+        self._dirty.add(block)
+        self._deleted.discard(block)
+        self._sorted = None
+
+    def remove(self, block: int) -> None:
+        if block in self._data:
+            del self._data[block]
+            self._dirty.discard(block)
+            self._deleted.add(block)
+            self._sorted = None
+
+    def between(self, first: int, last: int) -> list[int]:
+        """Nummern teilgelesener Stücke in [first, last), aufsteigend."""
+        if self._sorted is None:
+            self._sorted = sorted(self._data)
+        return self._sorted[bisect_left(self._sorted, first):bisect_left(self._sorted, last)]
+
+    def save(self, db: sqlite3.Connection) -> None:
+        for block in self._deleted:
+            db.execute("DELETE FROM fein WHERE stueck = ?", (block,))
+        for block in self._dirty:
+            data, mask = self._data[block]
+            db.execute("INSERT OR REPLACE INTO fein (stueck, daten, maske) VALUES (?, ?, ?)", (block, data, mask))
+        self._dirty.clear()
+        self._deleted.clear()

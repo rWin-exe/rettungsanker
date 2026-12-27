@@ -17,7 +17,7 @@
 
 ## Features
 
-- **Recover:** Choose files and folders, smallest first. Stop at any time and carry on where you left off, even if the drive drops out in between.
+- **Recover:** Choose files and folders, smallest first. Stop at any time and carry on where you left off, even if the drive drops out in between. If a 4 KB block fails, its 512-byte sectors are tried one by one on retry – only truly unreadable sectors remain gaps.
 - **Image:** Save a drive that is still readable as a whole. Empty areas take no space on the target. ddrescue mapfiles can be written and read.
 - **Diagnose:** The drive's own health data and a read test lead to a clear recommendation.
 - **File systems:** NTFS, FAT12/16/32, exFAT and ext2/3/4, even with damaged directories or a destroyed partition table.
