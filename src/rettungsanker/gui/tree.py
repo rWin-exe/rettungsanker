@@ -5,16 +5,18 @@ from __future__ import annotations
 import time
 import unicodedata
 from collections.abc import Callable
+from functools import partial
 
 from gi.repository import Gdk, GLib, Gtk, Pango
 
 from ..fs.base import FileSystem, Listing
 from ..language import number, size, tr
 from .rows import Item, Rows
-from .selection import MIXED, ON, Entry, Selection
+from .selection import MIXED, OFF, ON, Entry, Selection
 from .widgets import clean, name_for_reader, titles_right
 from .worker import LATER, NOW, Worker
 
+TICKS = {OFF: "nicht angekreuzt", ON: "angekreuzt", MIXED: "teilweise angekreuzt"}
 READING = "wird gelesen …"  # Zeile in einem aufgeklappten Ordner, dessen Inhalt noch fehlt
 
 
@@ -24,7 +26,8 @@ class SelectionTree(Gtk.ScrolledWindow):
         super().__init__(vexpand=True, hexpand=True)
         self._worker, self._on_change, self._on_trouble = worker, on_change, on_trouble
         self.selection: Selection | None = None
-        self._cells: dict[Gtk.ColumnViewCell, tuple[Callable[[Gtk.Widget, Entry], None], Entry]] = {}
+        # was gerade zu sehen ist: Zelle oder Zeile -> (neu zeichnen, Eintrag)
+        self._cells: dict[Gtk.ListItem | Gtk.ColumnViewRow, tuple[Callable[[], None], Entry]] = {}
         self._changed: set[Entry] = set()  # noch nicht neu gezeichnet
         self._timer = 0
         self._step = 0  # unterscheidet den laufenden Leseschritt von überholten
@@ -32,6 +35,7 @@ class SelectionTree(Gtk.ScrolledWindow):
         self._typed, self._typed_at = "", 0.0
         self.view = Gtk.ColumnView(css_classes=["data-table"], reorderable=False)
         self.view.update_property([Gtk.AccessibleProperty.LABEL], [tr("Dateien und Ordner")])
+        self.view.set_row_factory(self._row_factory())
         self.view.append_column(self._name_column())
         for title, text, right, width in (
             (tr("Größe"), self._size, True, 110),
@@ -66,8 +70,7 @@ class SelectionTree(Gtk.ScrolledWindow):
             cell.get_child().set_list_row(row)
             if isinstance(entry, Entry):
                 cell.opened = row.connect("notify::expanded", lambda row, _: self._opened(row))
-                self._cells[cell] = self._draw_name, entry
-                self._draw_name(cell.get_child(), entry)
+                self._show(cell, partial(self._draw_name, cell.get_child(), entry), entry)
             else:
                 box = cell.get_child().get_child()
                 box.check.set_visible(False)
@@ -84,9 +87,6 @@ class SelectionTree(Gtk.ScrolledWindow):
         return self._column(tr("Name"), setup, bind, unbind, expand=True, fixed_width=320)
 
     def _text_column(self, title: str, text: Callable[[Entry], str], right: bool, width: int) -> Gtk.ColumnViewColumn:
-        def draw(widget: Gtk.Label, entry: Entry) -> None:
-            widget.set_text(text(entry))
-
         def setup(_: Gtk.SignalListItemFactory, cell: Gtk.ColumnViewCell) -> None:
             cell.set_child(
                 Gtk.Label(
@@ -99,8 +99,7 @@ class SelectionTree(Gtk.ScrolledWindow):
         def bind(_: Gtk.SignalListItemFactory, cell: Gtk.ColumnViewCell) -> None:
             entry = cell.get_item().get_item().value
             if isinstance(entry, Entry):
-                self._cells[cell] = draw, entry
-                draw(cell.get_child(), entry)
+                self._show(cell, lambda: cell.get_child().set_text(text(entry)), entry)
             else:
                 cell.get_child().set_text("")
 
@@ -108,6 +107,28 @@ class SelectionTree(Gtk.ScrolledWindow):
             self._cells.pop(cell, None)
 
         return self._column(title, setup, bind, unbind, fixed_width=width)
+
+    def _row_factory(self) -> Gtk.SignalListItemFactory:
+        """Was ein Bildschirmleser zur ganzen Zeile sagt; anklicken lässt sich ihr Kästchen dort nicht einzeln."""
+
+        def bind(_: Gtk.SignalListItemFactory, row: Gtk.ColumnViewRow) -> None:
+            entry = row.get_item().get_item().value
+            if isinstance(entry, Entry):
+                self._show(row, lambda: row.set_accessible_label(self._spoken(entry)), entry)
+
+        factory = Gtk.SignalListItemFactory()
+        factory.connect("bind", bind)
+        factory.connect("unbind", lambda _, row: self._cells.pop(row, None))
+        return factory
+
+    def _show(self, cell: Gtk.ListItem | Gtk.ColumnViewRow, draw: Callable[[], None], entry: Entry) -> None:
+        self._cells[cell] = draw, entry
+        draw()
+
+    @staticmethod
+    def _spoken(e: Entry) -> str:
+        kind = tr("Ordner") if e.node.is_dir else tr("Datei")
+        return ", ".join((clean(e.name), kind, tr(TICKS[e.state]), size(e.size)))
 
     @staticmethod
     def _column(title: str, setup: Callable, bind: Callable, unbind: Callable, **more: object) -> Gtk.ColumnViewColumn:
@@ -181,9 +202,9 @@ class SelectionTree(Gtk.ScrolledWindow):
 
     def _redraw(self) -> bool:
         self._timer = 0
-        for cell, (draw, entry) in list(self._cells.items()):
+        for draw, entry in list(self._cells.values()):
             if entry in self._changed:
-                draw(cell.get_child(), entry)
+                draw()
         self._changed.clear()
         self._on_change()
         return False
@@ -245,6 +266,8 @@ class SelectionTree(Gtk.ScrolledWindow):
             if s is self.selection:
                 self._fill(*x)
                 then()
+                if not self._reading:  # nach einem Ausfall antwortet das Laufwerk wieder
+                    self.scan()
 
         self._worker.submit(lambda: self._read(s, e), done, lambda text: text and self._on_trouble(text), priority=NOW)
 

@@ -378,6 +378,9 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     # ---- Oberfläche: Auswahl
     "Was soll gerettet werden?": "What should be recovered?",
     "Dateien und Ordner": "Files and folders",
+    "angekreuzt": "ticked",
+    "nicht angekreuzt": "not ticked",
+    "teilweise angekreuzt": "partly ticked",
     "Ein Haken bei einem Ordner wählt alles darin aus. Die Größen werden nebenbei ermittelt; du kannst schon auswählen.": "Ticking a folder selects everything in it. Sizes are worked out in the background; you can start choosing right away.",
     "Name": "Name",
     "Größe": "Size",

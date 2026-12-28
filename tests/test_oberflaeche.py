@@ -501,6 +501,9 @@ class Auswaehlen(Fenster):
         self.assertEqual(page.summary.get_text(), "100.000 Dateien, 100 MB")
         page.list.search("000001")
         page.list.mark_shown()
+        self.until(lambda: any(isinstance(x, Gtk.ColumnViewRow) for x in page.list._cells))
+        (row,) = (x for x in page.list._cells if isinstance(x, Gtk.ColumnViewRow))
+        self.assertEqual(row.get_accessible_label(), "Alt/bild 000001.jpg, angekreuzt, 1,0 KB")
         self.assertEqual(page.list.total(), (100_001, 100_001_000), "auch Ausgeblendetes behält seinen Haken")
         self.assertLess(time.time() - start, 4)
         page.list.clear()
@@ -546,8 +549,8 @@ class Auswaehlen(Fenster):
         page.tree.load(many)
         self.until(lambda: page.notes.get_visible())
         self.assertIn("antwortet nicht mehr", self.texts(page.notes)[0])
-        gone.clear()  # wieder angesteckt
-        page.tree.scan()
+        gone.clear()  # wieder angesteckt; das erste Aufklappen setzt auch das Zählen fort
+        page.tree._model.get_child_row(7).set_expanded(True)
         self.until(lambda: page.tree.selection.root.scanned)
         self.assertEqual(page.tree.selection.root.files, 59000)
 
@@ -564,6 +567,8 @@ class Auswaehlen(Fenster):
         """Sichtbare Zeilen: (Name, Größe, Dateien, Datum, Hinweis)"""
         out = {}
         for cell in tree._cells:
+            if isinstance(cell, Gtk.ColumnViewRow):
+                continue
             text = cell.get_child()
             text = text.get_child().name if isinstance(text, Gtk.TreeExpander) else text
             out.setdefault(cell.get_position(), []).append((text.compute_bounds(tree)[1].get_x(), text.get_text()))
@@ -588,7 +593,10 @@ class Auswaehlen(Fenster):
             for c in self.widgets(Gtk.CheckButton, tree)
         }
         self.assertEqual((checks["Ordner 02"], checks["datei 0005.txt"]), ((False, True), (True, False)))
-        self.assertLess(len(tree._cells), 5 * 400, "Zellen nur für die sichtbaren Zeilen")
+        spoken = [r.get_accessible_label() for r in tree._cells if isinstance(r, Gtk.ColumnViewRow)]
+        for text in ("Ordner 02, Ordner, teilweise angekreuzt, 1,0 MB", "datei 0005.txt, Datei, angekreuzt, 1,0 KB"):
+            self.assertIn(text, spoken)
+        self.assertLess(len(tree._cells), 6 * 400, "Zellen nur für die sichtbaren Zeilen")
 
     def test_baum_mit_der_tastatur(self):
         tree = self.tree(Nested({"Alpha": {"eins": 1, "zwei": 2}, "Beta": {"drei": 3}, "Bravo": {}, "zuletzt.txt": 4}))

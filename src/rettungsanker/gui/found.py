@@ -19,10 +19,11 @@ class FoundList(Gtk.ScrolledWindow):
         self._names: list[str] = []  # zum Suchen, entsteht erst beim ersten Mal
         self._checked: set[int] = set()
         self.rows = Rows(range(len(found)))
-        self._cells: dict[Gtk.ColumnViewCell, int] = {}
+        self._cells: dict[Gtk.ListItem | Gtk.ColumnViewRow, int] = {}
         self._cursor = Gtk.SingleSelection(model=self.rows, autoselect=False)
         self.view = Gtk.ColumnView(model=self._cursor, css_classes=["data-table"], reorderable=False)
         self.view.update_property([Gtk.AccessibleProperty.LABEL], [tr("Gelöschte Dateien")])
+        self.view.set_row_factory(self._row_factory())
         self.view.append_column(self._file_column())
         self.view.append_column(self._size_column())
         titles_right(self.view, tr("Größe"))
@@ -68,7 +69,24 @@ class FoundList(Gtk.ScrolledWindow):
         )
         return Gtk.ColumnViewColumn(title=tr("Größe"), factory=factory, fixed_width=120)
 
-    def _draw(self, cell: Gtk.ColumnViewCell, i: int) -> None:
+    def _row_factory(self) -> Gtk.SignalListItemFactory:
+        """Was ein Bildschirmleser zur ganzen Zeile sagt"""
+
+        def bind(_: Gtk.SignalListItemFactory, row: Gtk.ColumnViewRow) -> None:
+            self._cells[row] = row.get_item().value
+            self._draw(row, self._cells[row])
+
+        factory = Gtk.SignalListItemFactory()
+        factory.connect("bind", bind)
+        factory.connect("unbind", lambda _, row: self._cells.pop(row, None))
+        return factory
+
+    def _draw(self, cell: Gtk.ListItem | Gtk.ColumnViewRow, i: int) -> None:
+        if isinstance(cell, Gtk.ColumnViewRow):
+            path, node = self._found[i]
+            tick = tr("angekreuzt") if i in self._checked else tr("nicht angekreuzt")
+            cell.set_accessible_label(f"{clean(path)}, {tick}, {size(node.size)}")
+            return
         box = cell.get_child()
         box.drawing = True  # nur Klicks sollen etwas umschalten
         box.check.set_active(i in self._checked)
