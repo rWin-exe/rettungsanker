@@ -141,7 +141,7 @@ def _boxes(v: View) -> int | None:
     return o if b"moov" in seen and b"mdat" in seen else -o if b"mdat" in seen else None
 
 
-KNOWN_BOXES = {b"ftyp", b"moov", b"mdat", b"free", b"skip", b"wide", b"uuid", b"udta", b"meta", b"moof", b"mfra", b"sidx", b"styp", b"pdin"}
+KNOWN_BOXES = set(b"ftyp moov mdat free skip wide uuid udta meta moof mfra sidx styp pdin".split())
 
 
 def _riff(v: View) -> int | None:
@@ -254,6 +254,9 @@ FAMILY = {**dict.fromkeys("docx xlsx pptx odt ods odp epub jar apk".split(), "zi
           **dict.fromkeys(("xls", "ppt"), "doc")}       # genauere Endung -> Art, an deren Dateianfang sie zunächst erkannt wird
 
 
+COMPOUND = set("docx xlsx pptx odt ods odp zip pdf psd jar apk epub".split())   # enthalten oft andere Dateien, etwa Bilder
+
+
 def _extension(ext: str, v: View) -> str:
     if ext == "zip":
         d = v(0, 6000)
@@ -302,7 +305,7 @@ def search(reader: Reader, areas: list[tuple[int, int]] | None = None, *, kinds:
                 found = Find(offset, min(abs(size), reader.size - offset), _extension(ext, v), size > 0)
                 if kinds is not None and not {ext, found.ext} & kinds:
                     continue
-                if found.sure and found.ext in ("docx", "xlsx", "pptx", "odt", "ods", "odp", "zip", "pdf", "psd", "jar", "apk", "epub"):
+                if found.sure and found.ext in COMPOUND:
                     resume = max(resume, offset + found.size)   # eingebettete Bilder nicht einzeln melden
                 yield found
             at += n

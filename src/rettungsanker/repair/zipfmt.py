@@ -15,7 +15,7 @@ from ..language import tr
 from . import NotRepairable, Result, deflate, handler_for, markup
 
 SHORTEST = 12                                             # kürzere Bruchstücke zwischen Unbekanntem sagen nichts aus
-TEXTUAL = (".xml", ".rels", ".html", ".htm", ".xhtml", ".opf", ".ncx", ".txt", ".css", ".js", ".csv", ".md", ".json", ".svg", ".rdf", ".cs", ".vb", ".sql", ".ini")
+TEXTUAL = tuple(".xml .rels .html .htm .xhtml .opf .ncx .txt .css .js .csv .md .json .svg .rdf .cs .vb .sql .ini".split())
 XML = (".xml", ".rels", ".xhtml", ".opf", ".ncx", ".rdf", ".svg")
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'

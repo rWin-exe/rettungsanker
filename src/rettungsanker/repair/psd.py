@@ -11,7 +11,7 @@ from ..core.gaps import Gap, normalize, overlaps
 from ..language import tr
 from . import NotRepairable, Result, deflate, planes
 
-BLEND = (b"norm", b"pass", b"mul ", b"scrn", b"over", b"dark", b"lite", b"sLit", b"hLit", b"dissolve"[:4], b"lddg", b"lbrn", b"div ", b"idiv", b"colr", b"lum ")
+BLEND = tuple(x.ljust(4) for x in b"norm pass mul scrn over dark lite sLit hLit diss lddg lbrn div idiv colr lum".split())
 EMPTY = b"8BIM" + struct.pack(">HHI", 0x0FA0, 0, 0)
 
 
