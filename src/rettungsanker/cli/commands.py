@@ -96,10 +96,9 @@ def _finish(r: Recovery, screen: Screen, extra: Iterable[Path] = (), *, repair: 
     return 0
 
 
-def _read_image(r: Recovery, screen: Screen, *, used_only: bool, retries: int, target: Path | None) -> int:
+def _read_image(r: Recovery, screen: Screen, *, target: Path | None, **options) -> int:
     missing = r.rescue_image(
-        used_only=used_only,
-        retries=retries,
+        **options,
         target=target,
         on_progress=screen.image,
         on_export=lambda i, n: screen.status(tr("Abbild schreiben: {} von {}", size(i), size(n))),
@@ -207,7 +206,7 @@ def rescue(a: Namespace, screen: Screen) -> int:
             items += hits
         if not items:
             raise RettungError(tr("Es gibt nichts zu retten."))
-        r.rescue_files(items, Policy(retries=a.wiederholungen), screen.files)
+        r.rescue_files(items, Policy(retries=a.wiederholungen, thorough=a.gruendlich), screen.files)
         return _finish(r, screen, a.kopien, repair=not a.ohne_reparatur)
 
 
@@ -220,18 +219,18 @@ def resume(a: Namespace, screen: Screen) -> int:
                     "In dieser Sitzung gibt es nichts fortzusetzen. Auswählen lässt sich etwas mit 'retten', 'suchen' oder 'abbild'."
                 )
             )
-        kind = r.job.get("art")
+        kind, thorough = r.job.get("art"), a.gruendlich or bool(r.job.get("gruendlich"))
         if kind == "abbild":
-            return _read_image(r, screen, **r.image_options)
+            return _read_image(r, screen, **{**r.image_options, "thorough": thorough})
         if kind == "suchen":
             return _search(r, screen, **r.search_options)
-        r.rescue_files([], on_progress=screen.files)
+        r.rescue_files([], Policy(thorough=thorough), screen.files)
         return _finish(r, screen)
 
 
 def reread(a: Namespace, screen: Screen) -> int:
     with _working(_open(a, screen)) as r:
-        screen.line(tr("{} Stücke nachgeholt.", r.reread(a.pfad, a.minuten, screen.files)))
+        screen.line(tr("{} Stücke nachgeholt.", r.reread(a.pfad, a.minuten, screen.files, thorough=True)))
         return _finish(r, screen)
 
 
@@ -239,7 +238,9 @@ def image(a: Namespace, screen: Screen) -> int:
     with _working(_open(a, screen)) as r:
         if a.nur_belegt:
             _volume(r, a, screen)
-        return _read_image(r, screen, used_only=a.nur_belegt, retries=a.wiederholungen, target=a.datei)
+        return _read_image(
+            r, screen, used_only=a.nur_belegt, retries=a.wiederholungen, thorough=a.gruendlich, target=a.datei
+        )
 
 
 def search(a: Namespace, screen: Screen) -> int:

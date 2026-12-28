@@ -70,6 +70,15 @@ def _same_dock(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _thorough(p: argparse.ArgumentParser) -> None:
+    _option(
+        p,
+        "--gruendlich",
+        action="store_true",
+        help=tr("auch Fehlerzonen ganz lesen, in denen keine Stichprobe lesbar war (kann Tage dauern)"),
+    )
+
+
 def _source(p: argparse.ArgumentParser, partition: str) -> None:
     """Angaben aller Befehle, die mit einem Laufwerk, einem Abbild oder einem Rettungsordner beginnen"""
     p.add_argument("quelle", metavar=tr("QUELLE"), help=tr("Laufwerk, Abbilddatei oder Rettungsordner"))
@@ -164,9 +173,11 @@ def parser() -> argparse.ArgumentParser:
         help=tr("Ordner mit möglichen Kopien, z. B. eine alte Sicherung (wird nur gelesen)"),
     )
     _option(q, "--ohne-reparatur", action="store_true", help=tr("beschädigte Dateien nicht reparieren"))
+    _thorough(q)
 
     q = with_session("weiter", tr("Unterbrochene Rettung, Suche oder Sicherung fortsetzen"))
     _same_dock(q)
+    _thorough(q)
 
     q = with_source("nachlesen", tr("Wenige wichtige Dateien immer wieder lesen"))
     _several(q, "--pfad", tr("PFAD"), required=True, help=tr("Pfad wie im Bericht"))
@@ -175,6 +186,7 @@ def parser() -> argparse.ArgumentParser:
     q = with_source("abbild", tr("Ganzes Laufwerk als Abbilddatei sichern"))
     _option(q, "--nur-belegt", action="store_true", help=tr("nur die belegten Bereiche der Partition"))
     _option(q, "--wiederholungen", type=_at_least(0), default=1, metavar="N")
+    _thorough(q)
     _option(
         q,
         "--datei",

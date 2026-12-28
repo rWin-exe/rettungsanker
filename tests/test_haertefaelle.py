@@ -26,7 +26,7 @@ from test_nachbereitung import Speicher, image
 from rettungsanker import cli, language
 from rettungsanker.core import devices, health, merge, practice, recovery, report, rescue, store, workshop
 from rettungsanker.core.finish import Finisher
-from rettungsanker.core.reader import Reader
+from rettungsanker.core.reader import Effort, Reader
 from rettungsanker.core.recovery import Recovery, match
 from rettungsanker.core.rescue import FileRescue, Policy, load_layout
 from rettungsanker.core.session import DAMAGED, REPAIRED, WORK, Session
@@ -835,7 +835,7 @@ class Wiederholungen(Haertefall):
         s, r = self.rescued({"film.bin": content}, {("film.bin", 5), ("film.bin", 9)})
         at = json.loads(s.db.execute("SELECT lage FROM dateien").fetchone()[0])["extents"][0][1] // BLOCK
         r.source.bad.discard(at + 5)
-        r.fetch((at + 5) * BLOCK, BLOCK, retry=True)
+        r.fetch((at + 5) * BLOCK, BLOCK, Effort.AGAIN)
         FileRescue(s, r, Speicher(r, {"film.bin": content}), policy=Policy(retries=1)).run()
         (line,) = report.lines(s)
         self.assertEqual(
@@ -1430,7 +1430,7 @@ class Nachbereitung(Haertefall):
         layout, out = s.db.execute("SELECT lage, ausgabe FROM dateien").fetchone()
         block = json.loads(layout)["extents"][0][1] // BLOCK + 3
         r.source.bad.clear()
-        r.fetch(block * BLOCK, BLOCK, retry=True)
+        r.fetch(block * BLOCK, BLOCK, Effort.AGAIN)
         with open(out, "r+b") as f:
             f.seek(3 * BLOCK)
             f.write(data[3 * BLOCK : 4 * BLOCK])

@@ -8,6 +8,7 @@ from pathlib import Path
 from ..core import devices, report
 from ..core.health import Advice, Health, Probe
 from ..core.recovery import Opened, Recovery
+from ..core.source import BLOCK
 
 
 @dataclass(slots=True)
@@ -44,6 +45,7 @@ class Result:
     unread: int  # ausgewählte Dateien, die noch niemand gelesen hat
     source: bool  # Ist das Laufwerk da?
     saved: bool  # das ganze Laufwerk ist gelesen
+    left_out: int  # so viele Bytes blieben in Fehlerzonen ungelesen
 
     @property
     def unfinished(self) -> bool:
@@ -60,4 +62,5 @@ def standing(r: Recovery) -> Result:
         r.session.db.execute("SELECT count(*) FROM dateien WHERE zustand = 'offen'").fetchone()[0],
         r.source is not None,
         r.saved,
+        r.reader.map.dead * BLOCK,
     )

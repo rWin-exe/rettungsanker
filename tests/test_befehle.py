@@ -21,7 +21,7 @@ from test_reparatur import desktop, encode, pixels
 from rettungsanker import cli
 from rettungsanker.core import practice
 from rettungsanker.core.blockmap import BlockMap
-from rettungsanker.core.reader import Reader
+from rettungsanker.core.reader import Effort, Reader
 from rettungsanker.core.recovery import Recovery, match
 from rettungsanker.core.rescue import Policy
 from rettungsanker.errors import Cancelled
@@ -179,7 +179,7 @@ class Befehle(unittest.TestCase):
         with Recovery.resume(folder) as r:
             self.assertEqual(r.reader.get(bad * 4096, 4096), (bytes(4096), [(0, 4096)]))
             state = int(r.reader.map.view(bad, 1)[0])
-            r.reader.fetch(bad * 4096, 4096, retry=True)
+            r.reader.fetch(bad * 4096, 4096, Effort.AGAIN)
             self.assertEqual(r.reader.get(bad * 4096, 4096), (bytes(4096), [(0, 4096)]))
             self.assertEqual(
                 int(r.reader.map.view(bad, 1)[0]), state, "Abbild-Lücken werden nicht endlos erneut versucht"

@@ -15,7 +15,7 @@ import hilfe  # noqa: F401 – richtet den Suchpfad ein
 from rettungsanker.core import practice
 from rettungsanker.core.gaps import clip, normalize
 from rettungsanker.core.imager import Imager, export_image
-from rettungsanker.core.reader import Reader
+from rettungsanker.core.reader import Effort, Reader
 from rettungsanker.core.recovery import match
 from rettungsanker.core.rescue import PARTIAL, FileRescue, Policy
 from rettungsanker.core.session import DAMAGED, Session
@@ -93,7 +93,7 @@ class Feinlesen(unittest.TestCase):
         r.fetch(0, len(self.data))
         self.assertEqual(r.partial.between(0, r.map.blocks), [], "im ersten Durchgang wird nicht gefeilt")
         self.assertEqual(r.map.bad, 3)
-        r.fetch(0, len(self.data), retry=True)
+        r.fetch(0, len(self.data), Effort.AGAIN)
         self.assertEqual(r.partial.between(0, r.map.blocks), [2, 5])
         self.assertEqual(r.get(0, len(self.data)), self.expected(bad))
         self.assertEqual(r.gaps(0, len(self.data)), self.expected(bad)[1])
@@ -114,12 +114,12 @@ class Feinlesen(unittest.TestCase):
         bad = {3 * 8 + 2, 3 * 8 + 5}
         source, r = self.reader(bad)
         r.fetch(0, len(self.data))
-        r.fetch(0, len(self.data), retry=True)
+        r.fetch(0, len(self.data), Effort.AGAIN)
         mask = r.partial.get(3)[1]
         self.assertEqual(mask, 0b11011011)
         source.reads.clear()
         source.bad.discard(3 * 8 + 2)
-        r.fetch(3 * BLOCK, BLOCK, retry=True)
+        r.fetch(3 * BLOCK, BLOCK, Effort.AGAIN)
         # Zuerst das ganze Stück, dann nur die fehlenden Sektoren 2 und 5 – nicht die schon bekannten.
         self.assertEqual(
             source.reads, [(3 * BLOCK, BLOCK), (3 * BLOCK + 2 * SECTOR, SECTOR), (3 * BLOCK + 5 * SECTOR, SECTOR)]
@@ -128,7 +128,7 @@ class Feinlesen(unittest.TestCase):
         self.assertEqual(r.gaps(3 * BLOCK, BLOCK), [(5 * SECTOR, 6 * SECTOR)])
         source.bad.clear()
         source.reads.clear()
-        r.fetch(3 * BLOCK, BLOCK, retry=True)
+        r.fetch(3 * BLOCK, BLOCK, Effort.AGAIN)
         self.assertEqual(source.reads, [(3 * BLOCK, BLOCK)], "wenn das ganze Stück wieder geht, ist Schluss")
         self.assertIsNone(r.partial.get(3))
         self.assertEqual(int(r.map.view(3, 1)[0]), 255)
@@ -140,7 +140,7 @@ class Feinlesen(unittest.TestCase):
         folder.mkdir()
         source, r = self.reader(bad, folder=folder)
         r.fetch(0, len(self.data))
-        r.fetch(0, len(self.data), retry=True)
+        r.fetch(0, len(self.data), Effort.AGAIN)
         before = r.get(4 * BLOCK, BLOCK)
         r.checkpoint()
         r.store.close()
@@ -153,7 +153,7 @@ class Feinlesen(unittest.TestCase):
         self.assertEqual(r2.get(4 * BLOCK, BLOCK), before)
         self.assertEqual(source2.reads, [])
         source2.bad.clear()
-        r2.fetch(4 * BLOCK, BLOCK, retry=True)
+        r2.fetch(4 * BLOCK, BLOCK, Effort.AGAIN)
         self.assertEqual(source2.reads[0], (4 * BLOCK, BLOCK))
         self.assertEqual(len(source2.reads), 1, "alle Sektoren waren schon bekannt, das Stück ist nun heil")
         self.assertEqual(r2.get(4 * BLOCK, BLOCK), (self.data[4 * BLOCK : 5 * BLOCK], []))
@@ -188,7 +188,7 @@ class Feinlesen(unittest.TestCase):
         r = Reader(source, folder, db, len(self.data))
         r.fetch(0, len(self.data))
         source.reads.clear()
-        r.fetch(0, len(self.data), retry=True)
+        r.fetch(0, len(self.data), Effort.AGAIN)
         self.assertEqual(r.partial.between(0, r.map.blocks), [])
         self.assertTrue(all(length == BLOCK for _, length in source.reads), source.reads)
 
@@ -210,7 +210,7 @@ class Feinlesen(unittest.TestCase):
         """Viele USB-Adapter melden 512, obwohl die Platte 4096-Byte-Sektoren hat. Dann fällt immer das ganze Stück aus."""
         dead = range(5, 200, 5)
         source, r = self.groesseres_laufwerk({b * 8 + i for b in dead for i in range(8)})
-        r.fetch(0, len(self.data), retry=True)
+        r.fetch(0, len(self.data), Effort.AGAIN)
         self.assertEqual(self.einzeln_versucht(source), list(dead)[:8], "nach acht vergeblichen Stücken ist Schluss")
         self.assertEqual(
             [x for x in source.reads if x[1] == BLOCK],
@@ -226,7 +226,7 @@ class Feinlesen(unittest.TestCase):
             {b * 8 + b % 8 for b in partly} | {b * 8 + i for b in dead for i in range(8)}
         )
         self.assertGreater(len(dead), Reader.DEAD)
-        r.fetch(0, len(self.data), retry=True)
+        r.fetch(0, len(self.data), Effort.AGAIN)
         self.assertEqual(self.einzeln_versucht(source), sorted([*partly, *dead]))
         self.assertEqual(r.partial.between(0, r.map.blocks), list(partly))
 
@@ -236,7 +236,7 @@ class Feinlesen(unittest.TestCase):
         """
         zone = set(range(20 * 8 + 5, 60 * 8 + 3))
         source, r = self.groesseres_laufwerk(zone)
-        r.fetch(0, len(self.data), retry=True)
+        r.fetch(0, len(self.data), Effort.AGAIN)
         self.assertEqual(self.einzeln_versucht(source), [20, 21, 60])
         self.assertEqual(
             r.gaps(0, len(self.data)),
@@ -248,7 +248,7 @@ class Feinlesen(unittest.TestCase):
         """Hat jedes Stück einer Zone nur einen kaputten Sektor, lohnt sich jedes."""
         bad = {b * 8 + b % 8 for b in range(20, 60)}
         source, r = self.groesseres_laufwerk(bad)
-        r.fetch(0, len(self.data), retry=True)
+        r.fetch(0, len(self.data), Effort.AGAIN)
         self.assertEqual(self.einzeln_versucht(source), list(range(20, 60)))
         self.assertEqual(r.gaps(0, len(self.data)), self.expected(bad)[1])
 
@@ -262,7 +262,7 @@ class Feinlesen(unittest.TestCase):
         self.addCleanup(db.close)
         r = Reader(source, folder, db, len(self.data))
         r.fetch(0, len(self.data))
-        r.fetch(0, len(self.data), retry=True)
+        r.fetch(0, len(self.data), Effort.AGAIN)
         self.assertEqual((source.gone, source.waits), (True, 1))
         self.assertEqual(r.partial.between(0, r.map.blocks), [6])
         self.assertEqual(r.gaps(6 * BLOCK, BLOCK), [(SECTOR, 2 * SECTOR)])

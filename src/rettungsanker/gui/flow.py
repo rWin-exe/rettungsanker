@@ -16,6 +16,7 @@ from .. import language
 from ..core import devices, health, report
 from ..core.privileges import Access
 from ..core.recovery import Opened, Recovery, is_session
+from ..core.rescue import Policy
 from ..errors import InUse, RettungError
 from ..fs.base import FileSystem, Node
 from ..language import tr
@@ -385,14 +386,24 @@ class Flow:
         assert self.recovery is not None
         return ProgressPage(self, title, self.recovery, numbers=numbers)
 
-    def rescue(self, items: Iterable[tuple[str, Node]], fs: FileSystem | None = None, size: int = 0) -> None:
-        """Dateien retten; ohne items geht es an der unterbrochenen Stelle weiter."""
+    def rescue(
+        self,
+        items: Iterable[tuple[str, Node]],
+        fs: FileSystem | None = None,
+        size: int = 0,
+        *,
+        thorough: bool = False,
+    ) -> None:
+        """Dateien retten; ohne items geht es an der unterbrochenen Stelle weiter. thorough: auch in Fehlerzonen, in denen
+        keine Stichprobe lesbar war
+        """
         r, items = self.recovery, list(items)
         assert r is not None
 
         def start() -> None:
             page = self._progress(tr("Dateien werden gerettet"))
-            self._work(page, lambda: (r.rescue_files(items, None, page.files, fs), r.finish((), page.step)))
+            policy = Policy(thorough=thorough)
+            self._work(page, lambda: (r.rescue_files(items, policy, page.files, fs), r.finish((), page.step)))
 
         def checked(problem: str) -> None:
             self._checking = False
@@ -474,14 +485,14 @@ class Flow:
             self.save_image,
         )
 
-    def save_image(self) -> None:
+    def save_image(self, *, thorough: bool = False) -> None:
         """Ganzes Laufwerk sichern; eine angehaltene Sicherung geht mit ihren damaligen Angaben weiter."""
         r = self.recovery
         assert r is not None
         page = self._progress(tr("Laufwerk wird gesichert"), numbers=False)
 
         def work() -> None:
-            options = r.image_options if r.job.get("art") == "abbild" else {}
+            options = r.image_options if r.job.get("art") == "abbild" else {"thorough": thorough}
             r.rescue_image(**options, on_progress=page.image, on_export=page.exported)
 
         self._work(page, work, lambda _: self.show(ImagePage(self, done=True)))

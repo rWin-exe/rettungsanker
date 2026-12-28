@@ -566,12 +566,13 @@ class Recovery:
         """fs: die Partition, aus der items stammen (ohne Angabe die zuletzt geöffnete). Ohne items geht es dort weiter,
         wo die letzte Rettung aufgehört hat.
         """
-        items = list(items)
+        items, policy = list(items), policy or Policy()
+        policy.thorough |= not items and bool(self.job.get("gruendlich"))
         fs = self.use(fs) if fs else self._current()
         if items and fs is None:
             fs = self.reopen_volume()  # erklärt, was fehlt
         self.guard()
-        self._job("dateien")
+        self._job("dateien", gruendlich=policy.thorough)
         r = FileRescue(self.session, self.reader, fs, policy=policy, on_progress=on_progress)
         if fs and items:
             number = next((f" {i}" for i, v in enumerate(self._found, 1) if v.start == fs.start), "")
@@ -584,16 +585,26 @@ class Recovery:
         return r
 
     def reread(
-        self, paths: Iterable[str], minutes: float, on_progress: Callable[[Progress], None] = lambda p: None
+        self,
+        paths: Iterable[str],
+        minutes: float,
+        on_progress: Callable[[Progress], None] = lambda p: None,
+        *,
+        thorough: bool = False,
     ) -> int:
-        """Wenige wichtige Dateien immer wieder lesen. -> nachgeholte Stücke"""
+        """Wenige wichtige Dateien immer wieder lesen. thorough: auch in Zonen, in denen keine Stichprobe lesbar war. ->
+        nachgeholte Stücke
+        """
         paths = list(paths)
         known = {p for (p,) in self.session.db.execute("SELECT pfad FROM dateien")}
         if unknown := [p for p in paths if p not in known]:
             raise RettungError(tr("Steht nicht im Bericht dieser Rettung: {}", ", ".join(unknown)))
         self.guard()
         try:
-            return FileRescue(self.session, self.reader, self._current(), on_progress=on_progress).focus(paths, minutes)
+            r = FileRescue(
+                self.session, self.reader, self._current(), policy=Policy(thorough=thorough), on_progress=on_progress
+            )
+            return r.focus(paths, minutes)
         finally:
             self.reader.checkpoint()
 
@@ -679,13 +690,14 @@ class Recovery:
         *,
         used_only: bool = False,
         retries: int = 1,
+        thorough: bool = False,
         target: Path | None = None,
         on_phase: Callable[[str], None] = lambda s: None,
         on_progress: Callable[[Reading], None] = lambda p: None,
         on_export: Callable[[int, int], None] = lambda done, total: None,
     ) -> int:
-        """Ganzes Laufwerk oder nur die belegten Bereiche sichern. target: danach als gewöhnliche Abbilddatei samt
-        Mapfile ablegen. -> darin fehlende Bytes
+        """Ganzes Laufwerk oder nur die belegten Bereiche sichern. thorough: auch Zonen ganz lesen, in denen keine
+        Stichprobe lesbar war. target: danach als gewöhnliche Abbilddatei samt Mapfile ablegen. -> darin fehlende Bytes
         """
         begun = False
         if target:
@@ -695,7 +707,7 @@ class Recovery:
             if not begun:
                 self.check_export(target)
         if not self.job.get("gelesen"):
-            self._read_image(used_only, retries, target, on_phase, on_progress)
+            self._read_image(used_only, retries, thorough, target, on_phase, on_progress)
         missing = 0
         if target and begun and target.exists() and target.stat().st_size == self.reader.size:
             missing = missing_bytes(self.reader)  # war schon fertig, nur der Stand noch nicht gespeichert
@@ -708,6 +720,7 @@ class Recovery:
         self,
         used_only: bool,
         retries: int,
+        thorough: bool,
         target: Path | None,
         on_phase: Callable[[str], None],
         on_progress: Callable[[Reading], None],
@@ -739,7 +752,12 @@ class Recovery:
                 "warnung",
             )
         self.guard()
-        job = {"belegt": used_only, "wiederholungen": retries, "datei": str(target) if target else None}
+        job = {
+            "belegt": used_only,
+            "wiederholungen": retries,
+            "gruendlich": thorough,
+            "datei": str(target) if target else None,
+        }
         self._job("abbild", **job)
 
         def phase(text: str) -> None:
@@ -747,7 +765,16 @@ class Recovery:
             on_phase(text)
 
         try:
-            Imager(self.reader, areas, on_phase=phase, on_progress=on_progress).run(retries)
+            imager = Imager(self.reader, areas, on_phase=phase, on_progress=on_progress)
+            imager.run(retries, thorough=thorough)
+            if imager.left:
+                self.session.log(
+                    tr(
+                        "{} liegen in Zonen, in denen keine Stichprobe lesbar war, etwa weil ein Lesekopf ausgefallen ist. Sie werden ausgelassen, denn jeder Versuch belastet das Laufwerk.",
+                        language.size(imager.left * BLOCK),
+                    ),
+                    "warnung",
+                )
             self._job("abbild", **job, gelesen=True)  # wird jetzt noch angehalten, fehlt nur die Datei
         finally:
             self.reader.checkpoint()
@@ -759,6 +786,7 @@ class Recovery:
         return {
             "used_only": bool(job.get("belegt")),
             "retries": int(job.get("wiederholungen") or 0),
+            "thorough": bool(job.get("gruendlich")),
             "target": Path(job["datei"]) if job.get("datei") else None,
         }
 

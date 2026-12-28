@@ -20,7 +20,8 @@ from ..fs import open_fs
 from ..fs.base import FOUND, ONLINE, Extent, FileSystem, Layout, Node, Unit, find_gaps, read_file
 from ..language import os_error, tr
 from . import gaps as gp
-from .reader import Reader
+from .blockmap import DEAD, Run
+from .reader import Effort, Reader
 from .session import COMPLETE, DAMAGED, Session, numbered
 from .source import BLOCK
 from .store import free_space, make_room, set_time, sync, sync_names
@@ -53,6 +54,7 @@ class Policy:
     retries: int = 3  # höchstens so viele Wiederholungsrunden
     min_yield: float = 0.03  # aufhören, wenn weniger als dieser Anteil zurückkommt
     skip_system: bool = True
+    thorough: bool = False  # auch Fehlerzonen ganz lesen, in denen keine Stichprobe lesbar war
 
 
 def _node_json(n: Node, part: int = 0) -> str:
@@ -258,6 +260,8 @@ class FileRescue:
     def run(self) -> None:
         self.plan()
         self._check_room()
+        if self.policy.thorough:
+            self._reopen()
         self._phase(tr("Dateien lesen"), 1)
         self._began, self._planned = time.monotonic(), 0.0
         self._round(retry=False)
@@ -287,6 +291,60 @@ class FileRescue:
             )
         self._phase(tr("Fertig"), self.progress.round)
         self.reader.checkpoint()
+
+    def _incomplete(self) -> list[tuple[int, str, list[Run]]]:
+        """Dateien mit Lücken: (Nummer, Hinweis, ihre Bereiche in Stücken)"""
+        out = []
+        for ident, note, known in self.db.execute(
+            "SELECT id, hinweis, lage FROM dateien WHERE zustand = ? AND lage IS NOT NULL ORDER BY id", (PARTIAL,)
+        ).fetchall():
+            with contextlib.suppress(RettungError):
+                out.append((ident, note, self._blocks(load_layout(known))))
+        return out
+
+    @staticmethod
+    def _blocks(layout: Layout) -> list[Run]:
+        """Wo der Inhalt liegt, in Stücken"""
+        return [(a // BLOCK, -(-(a + n) // BLOCK) - a // BLOCK) for a, n in layout.ranges()]
+
+    def _reopen(self) -> None:
+        """Ausgelassene Fehlerzonen der ausgewählten Dateien doch noch lesen"""
+        for _, _, runs in self._incomplete():
+            for first, count in runs:
+                self.reader.map.reopen(first, count)
+
+    def _left_out(self, note: str, runs: Iterable[Run]) -> str:
+        """Hinweis einer Datei, ergänzt, falls ein Teil von ihr in einer ausgelassenen Zone liegt"""
+        why = tr("ein Teil liegt in einer durchgehend unlesbaren Zone und wurde ausgelassen")
+        if why in note or not any(self.reader.map.count(a, n, lambda s: s == DEAD) for a, n in runs):
+            return note
+        return "; ".join(x for x in (note, why) if x)
+
+    def _enter_zones(self) -> None:
+        """Was in Fehlerzonen liegt, kommt erst an die Reihe, wenn alles andere gelesen ist. Lohnt es sich dort nach
+        Stichproben nicht, bleibt es liegen.
+        """
+        m = self.reader.map
+        waiting: list[Run] = [x for _, _, runs in self._incomplete() for a, n in runs for x in m.open(a, n)]
+        if not waiting:
+            return
+        self._phase(tr("Übersprungene Fehlerzonen lesen"))
+        if not self.policy.thorough and (left := self.reader.zones.judge(waiting)):
+            self.session.log(
+                tr(
+                    "{} der ausgewählten Dateien liegen in Zonen, in denen keine Stichprobe lesbar war, etwa weil ein Lesekopf ausgefallen ist. Sie werden ausgelassen, denn jeder Versuch belastet das Laufwerk.",
+                    language.size(left * BLOCK),
+                ),
+                "warnung",
+            )
+            for ident, note, runs in self._incomplete():
+                if (more := self._left_out(note, runs)) != note:
+                    self.db.execute("UPDATE dateien SET hinweis = ? WHERE id = ?", (more, ident))
+            self.db.commit()
+        for row in self._rows():
+            if row[2] == PARTIAL:
+                self._file(row, Effort.WHOLE)
+        self._settle()
 
     def _unfinished(self) -> bool:
         """Fehlt noch etwas: Teile einer Datei, eine ganze Datei oder ein Stück einer Ordnerliste, in dem weitere stehen
@@ -319,6 +377,8 @@ class FileRescue:
         nachgeholte Stücke
         """
         end, wanted, won = time.monotonic() + minutes * 60, set(paths), self.reader.gained
+        if self.policy.thorough:
+            self._reopen()
         self._phase(tr("Gezieltes Nachlesen"), self.progress.round + 1)
         while time.monotonic() < end:
             rows = [r for r in self._rows() if r[1] in wanted and r[2] in (PARTIAL, LOST)]
@@ -327,7 +387,7 @@ class FileRescue:
                 for row in rows:
                     if time.monotonic() > end:
                         break
-                    self._file(row, retry=True)
+                    self._file(row, Effort.AGAIN)
             # fertig, oder es gibt nichts mehr zu versuchen, etwa bei Lücken eines Abbilds
             if self.reader.requests == requests:
                 break
@@ -345,11 +405,14 @@ class FileRescue:
 
     def _round(self, *, retry: bool) -> None:
         for row in self._rows():
-            if row[2] in (OPEN, LOST) or (retry and row[2] == PARTIAL):
-                self._file(row, retry=retry)
+            if row[2] in (OPEN, LOST):
+                self._file(row, Effort.QUICK)
+            elif retry and row[2] == PARTIAL:
+                self._file(row, Effort.AGAIN)
         self._settle()
+        self._enter_zones()
 
-    def _file(self, row: tuple, *, retry: bool) -> None:
+    def _file(self, row: tuple, effort: Effort) -> None:
         ident, path, state, layout_text, out_text, node_text, _, missing = row
         self.progress.current = path
         self.reader.tick()
@@ -357,7 +420,7 @@ class FileRescue:
         out = Path(out_text) if out_text else None
         try:
             node, part = _node(node_text)
-            layout, new = self._located(node, part, layout_text, retry=retry)
+            layout, new = self._located(node, part, layout_text, again=effort is Effort.AGAIN)
         except Unreadable as e:
             self._state(ident, LOST, str(e))
             return
@@ -381,8 +444,9 @@ class FileRescue:
         if before is not None and self._stands.get(ident, missing) != gp.total(before):
             before = None  # die Datei auf dem Ziel ist älter als der Stand: ganz schreiben
         for a, n in layout.ranges():
-            self.reader.fetch(a, n, retry=retry)
+            self.reader.fetch(a, n, effort)
             self._refresh()
+        layout.note = self._left_out(layout.note, self._blocks(layout))
         after = self._gaps(layout)
         # was als vollständig gelten soll, wird immer ganz geschrieben: Die Rohfassung kann jemand verändert haben
         if before is None or not after or (layout.units and after != before):
@@ -393,9 +457,9 @@ class FileRescue:
         self._stands[ident] = gp.total(after)
         self._planned += self.reader.model.estimate(1, layout.size)
 
-    def _located(self, node: Node, part: int, known: str | None, *, retry: bool) -> tuple[Layout, bool]:
-        """Lage einer Datei: gemerkt oder neu bestimmt. Neu auch dann, wenn die gemerkte beschädigt ist oder ein Teil
-        davon noch fehlte. -> (Lage, neu?)
+    def _located(self, node: Node, part: int, known: str | None, *, again: bool) -> tuple[Layout, bool]:
+        """Lage einer Datei: gemerkt oder neu bestimmt. Neu auch dann, wenn die gemerkte beschädigt ist oder, mit again,
+        ein Teil davon noch fehlte. -> (Lage, neu?)
         """
         old = None
         if known is not None:
@@ -404,7 +468,7 @@ class FileRescue:
             except RettungError:
                 if node.key == FOUND:  # sie steht nirgends sonst
                     raise
-        if old is not None and not (old.partial and retry):
+        if old is not None and not (old.partial and again):
             return old, False
         try:
             layout = self._system(part).layout(node)

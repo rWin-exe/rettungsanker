@@ -15,10 +15,11 @@ from pathlib import Path
 
 from ..errors import MediumError, SourceGone, Unreadable
 from ..language import tr
-from .blockmap import CHUNK_FAILED, FIRST_BAD, OK, UNTRIED, BlockMap
+from .blockmap import CHUNK_FAILED, DEAD, FIRST_BAD, OK, BlockMap
 from .gaps import Gap, clip, normalize, total
 from .source import BLOCK, Source
 from .store import BlockStore, PartialStore
+from .zones import Effort, Zones
 
 
 class SpeedModel:
@@ -72,7 +73,10 @@ class Reader:
         self.map.load(db)
         self.store, self.model = BlockStore(folder / "bloecke.dat", db), SpeedModel()
         self.partial = PartialStore(db, self.map.blocks)
+        self.zones = Zones(self)
         self.requests = 0  # Zugriffe auf die Quelle
+        # Bytes und Sekunden aller gelungenen Zugriffe: Daran zeigen sich langsame Bereiche
+        self.read_bytes, self.read_time = 0, 0.0
         # Bytes, die schon einmal gescheitert waren: noch einmal versucht, davon nachgeholt
         self.retried = self.gained = 0
         self.rounds = 0  # Wiederholungsrunden bisher
@@ -82,17 +86,20 @@ class Reader:
         self._saved = time.monotonic()
 
     # -- vom Laufwerk holen
-    def fetch(self, offset: int, length: int, *, retry: bool = False) -> None:
-        """Fehlende Stücke lesen. retry=True versucht zusätzlich bereits gescheiterte je einmal erneut."""
+    def fetch(self, offset: int, length: int, effort: Effort = Effort.WHOLE) -> None:
+        """Fehlende Stücke lesen"""
         if self.source is None or length <= 0:
             return
         first, count = offset // BLOCK, -(-(offset + length) // BLOCK) - offset // BLOCK
+        if effort is Effort.QUICK:
+            self.zones.skim(first, count)
+            return
         for a, n in self.map.untried(first, count):
             self._read_run(a, n)
         for a, n in list(self.map.runs(first, count, lambda s: s == CHUNK_FAILED)):
             self._singles(a, n)
-        if retry:
-            for a, n in list(self.map.runs(first, count, lambda s: (s >= FIRST_BAD) & (s < OK))):
+        if effort is Effort.AGAIN:
+            for a, n in list(self.map.runs(first, count, lambda s: (s >= FIRST_BAD) & (s < DEAD))):
                 self._again(a, n)
 
     def _again(self, first: int, count: int) -> None:
@@ -107,12 +114,15 @@ class Reader:
             self.retried += before
             self.gained += before - total(self._missing_bytes(first, count))
 
-    def attempt(self, first: int, count: int, *, fine: bool = False) -> bool:
-        """Genau ein Leseversuch; ein gescheiterter größerer Bereich wird nur vorgemerkt (für den Abbild-Modus)."""
+    def attempt(self, first: int, count: int, *, fine: bool = False, learn: bool = True) -> bool:
+        """Genau ein Leseversuch; ein gescheiterter größerer Bereich wird nur vorgemerkt. learn: Zählt er für die
+        Fehlerquote? Mitten in einer Fehlerzone nicht, denn dahinter soll es wieder in großen Schritten weitergehen.
+        """
         if self.source is None:
             return False
         good = self._try(first, count, learn=False, fine=fine)
-        self.model.observe(count, 0 if good else 1)
+        if learn:
+            self.model.observe(count, 0 if good else 1)
         if not good and count > 1:
             self.map.mark_chunk_failed(first, count)
         return good
@@ -197,7 +207,7 @@ class Reader:
         want = min(count * BLOCK, self.size - first * BLOCK)
         while True:
             self.tick()
-            self.requests += 1
+            self.requests, began = self.requests + 1, time.monotonic()
             try:
                 data = self.source.read(first * BLOCK, want)
                 if len(data) < want:  # hier endet die Quelle früher als angegeben
@@ -220,6 +230,7 @@ class Reader:
                     self.on_wait(False)
                     continue  # ein Ausfall des Geräts zählt nie als kaputtes Stück
                 raise
+            self.read_bytes, self.read_time = self.read_bytes + want, self.read_time + time.monotonic() - began
             self.store.write(first, data)
             if count == 1:
                 self.partial.remove(first)
@@ -323,12 +334,15 @@ class Reader:
             self._spent = None
 
     def insist(self, offset: int, length: int) -> None:
-        """Verwaltungsdaten holen. Unlesbares wird gleich ein zweites Mal versucht, danach einmal je Wiederholungsrunde."""
+        """Verwaltungsdaten holen. Unlesbares wird gleich ein zweites Mal versucht, danach einmal je Wiederholungsrunde.
+        Auch in Fehlerzonen, denn an einem Stück davon hängen oft viele Dateien.
+        """
         if self.source is None or length <= 0:
             return
         first, count = offset // BLOCK, -(-(offset + length) // BLOCK) - offset // BLOCK
         if self.map.is_ok(first, count):  # der häufigste Fall: Dieselbe Stelle beschreibt viele Dateien
             return
+        self.map.reopen(first, count)
         self.fetch(offset, length)
         if self._spent is None:
             for a, n in list(self.map.runs(first, count, lambda s: s == FIRST_BAD)):
@@ -394,4 +408,4 @@ class Reader:
             self.store.close()
 
 
-__all__ = ["Reader", "SpeedModel", "UNTRIED"]
+__all__ = ["Effort", "Reader", "SpeedModel"]

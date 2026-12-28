@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,16 @@ LOOK = {  # je Zustand: Symbol und Farbe
     "nicht gefunden": ("dialog-error-symbolic", "error"),
     "nicht rettbar": ("dialog-error-symbolic", "error"),
 }
+
+
+def left_out(count: int, then: Callable[[], object]) -> Adw.ActionRow:
+    """Angebot, ausgelassene Fehlerzonen doch noch zu lesen"""
+    return choice(
+        "dialog-warning-symbolic",
+        tr("Ausgelassene Fehlerzonen trotzdem lesen"),
+        tr("{}, dort war keine Stichprobe lesbar. Das kann Tage dauern und belastet das Laufwerk stark.", size(count)),
+        then,
+    )
 
 
 class ImagePage(Page):
@@ -106,6 +117,8 @@ class ImagePage(Page):
                     lambda: flow.choose_folder(tr("Ordner für das Abbild"), flow.export, r.session.folder),
                 )
             )
+            if r.source and m.dead:
+                ways.add(left_out(m.dead * BLOCK, lambda: flow.save_image(thorough=True)))
         self.add(ways)
 
 
@@ -204,4 +217,6 @@ class ResultPage(Page):
                     lambda: flow.choose_folder(tr("Ordner mit der alten Sicherung"), flow.compare),
                 )
             )
+        if o.improvable and result.left_out and result.source:
+            out.append(left_out(result.left_out, lambda: flow.rescue([], thorough=True)))
         return out

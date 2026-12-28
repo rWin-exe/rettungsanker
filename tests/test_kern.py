@@ -11,7 +11,7 @@ from pathlib import Path
 import hilfe  # noqa: F401 – richtet den Suchpfad ein
 
 from rettungsanker.core.blockmap import CHUNK, BlockMap
-from rettungsanker.core.reader import Reader, SpeedModel
+from rettungsanker.core.reader import Effort, Reader, SpeedModel
 from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
 from rettungsanker.errors import Cancelled, RettungError, Unreadable
 
@@ -49,7 +49,7 @@ class Kern(unittest.TestCase):
         r = self.reader(source)
         r.fetch(0, len(self.data))
         for _ in range(3):
-            r.fetch(0, len(self.data), retry=True)
+            r.fetch(0, len(self.data), Effort.AGAIN)
         self.assertLess(r.map.bad, 25)
         self.check(r, source.bad)
 

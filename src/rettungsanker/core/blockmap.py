@@ -15,7 +15,8 @@ from ..language import os_error, tr
 
 UNTRIED = 0  # noch nie versucht
 CHUNK_FAILED = 1  # ein größerer Lesevorgang ist gescheitert, dieses Stück selbst ist noch nicht einzeln geprüft
-FIRST_BAD = 2  # 2..254: einzeln gescheitert, Wert - 1 = Zahl der Versuche
+FIRST_BAD = 2  # 2..253: einzeln gescheitert, Wert - 1 = Zahl der Versuche
+DEAD = 254  # liegt in einer Zone, in der keine Stichprobe lesbar war, und wurde deshalb ausgelassen
 OK = 255
 CHUNK = 4096  # Stücke je Kartenabschnitt (16 MB)
 
@@ -94,6 +95,23 @@ class BlockMap:
 
         self._update(first, count, change)
 
+    def mark_dead(self, first: int, count: int) -> None:
+        """Nicht Gelesenes auslassen: Hier ist nichts zu holen."""
+
+        def change(a: np.ndarray) -> None:
+            a[a != OK] = DEAD
+
+        self._update(first, count, change)
+
+    def reopen(self, first: int, count: int) -> None:
+        """Ausgelassenes doch noch lesen"""
+
+        def change(a: np.ndarray) -> None:
+            a[:] = UNTRIED
+
+        for a, n in list(self.runs(first, count, lambda s: s == DEAD)):
+            self._update(a, n, change)
+
     def mark_bad(self, block: int) -> None:
         self.mark_bad_range(block, 1)
 
@@ -101,8 +119,9 @@ class BlockMap:
         """Einzelne Fehlversuche für einen ganzen Bereich zählen (schnell, auch bei großen Bereichen)."""
 
         def change(a: np.ndarray) -> None:
+            a[a == DEAD] = UNTRIED
             bad = a != OK
-            a[bad] = np.minimum(np.maximum(a[bad], FIRST_BAD - 1).astype(np.uint16) + 1, OK - 1).astype(np.uint8)
+            a[bad] = np.minimum(np.maximum(a[bad], FIRST_BAD - 1).astype(np.uint16) + 1, DEAD - 1).astype(np.uint8)
 
         self._update(first, count, change)
 
@@ -135,6 +154,35 @@ class BlockMap:
 
     def untried(self, first: int, count: int) -> list[Run]:
         return list(self.runs(first, count, lambda a: a == UNTRIED))
+
+    def open(self, first: int, count: int) -> list[Run]:
+        """Was noch niemand einzeln versucht hat"""
+        return list(self.runs(first, count, lambda a: a < FIRST_BAD))
+
+    def count(self, first: int, count: int, test: Callable[[np.ndarray], np.ndarray]) -> int:
+        return sum(n for _, n in self.runs(first, count, test))
+
+    @property
+    def dead(self) -> int:
+        """So viele Stücke wurden in Fehlerzonen ausgelassen"""
+        return sum(int(np.count_nonzero(a == DEAD)) for a in list(self._chunks.values()))
+
+    def nearest(self, block: int, step: int, reach: int) -> int | None:
+        """Zustand des nächsten schon versuchten Stücks vor (step = -1) oder hinter (step = 1) block, höchstens reach
+        Stücke entfernt. None: Dort war noch niemand.
+        """
+        at, left = block + step, reach
+        while left > 0 and 0 <= at < self.blocks:
+            c, o = divmod(at, CHUNK)
+            n = min(left, CHUNK - o if step > 0 else o + 1)
+            if c in self._full:
+                return OK
+            if c in self._chunks:
+                part = self._chunks[c][o : o + n] if step > 0 else self._chunks[c][o + 1 - n : o + 1][::-1]
+                if len(hit := np.flatnonzero(part)):
+                    return int(part[hit[0]])
+            at, left = at + n * step, left - n
+        return None
 
     def is_ok(self, first: int, count: int) -> bool:
         chunk, at = divmod(first, CHUNK)
@@ -212,9 +260,9 @@ class BlockMap:
         ]
         kinds = (
             ("+", lambda a: a == OK),
-            ("?", lambda a: a == UNTRIED),
+            ("?", lambda a: (a == UNTRIED) | (a == DEAD)),
             ("*", lambda a: a == CHUNK_FAILED),
-            ("-", lambda a: (a >= FIRST_BAD) & (a < OK)),
+            ("-", lambda a: (a >= FIRST_BAD) & (a < DEAD)),
         )
         rows = sorted((f, n, s) for s, t in kinds for f, n in self.runs(0, self.blocks, t))
         for f, n, s in rows:
