@@ -44,10 +44,10 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 - Suche und Prüfung an rund 7.000 fremden Dateien aus den Testsammlungen von Apache Tika, LibreOffice, KeePassXC und anderen, dazu Rohdaten von 25 Kameras:
   Länge und Endung stimmen, von mutwillig beschädigten Dateien abgesehen, und keine heile gilt als kaputt. Reparatur: 9.600 Läufe mit zufälligen
   Löchern in diesen Dateien ohne unbehandelten Fehler.
-- Neu formatierte Laufwerke mit 233 Dateien, danach mit neuen Dateien beschrieben: Die Suche fand mit Namen und Ordnern 230 (NTFS über NTFS), 218 (FAT über
-  FAT) und alle (NTFS über FAT). Von ext2, ext3 und ext4 unter FAT32, exFAT oder NTFS kommen 240 bis 241 von 241 zurück, bei verwinkelten Ordnern mit
-  1.900 Dateien so viele, wie Einträge oder Journal übrig sind; ein falscher Name kam nie vor. Nach dem Löschen auf ext4 alle 117 aus dem Journal, nach
-  einem Absturz alle 204.
+- Neu formatierte Laufwerke: 1 GB in 520 Dateien auf 3 GB, geschrieben von den echten Treibern, danach jedes Dateisystem über jedes. Mit ihrem Namen kamen
+  von NTFS 486 bis 520 zurück, von FAT32 361 bis 520, von exFAT 386 bis 479 und von ext4 519 bis 520, nur bei ext4 über ext4 keine. Nichts Falsches galt
+  als vollständig. Bei FAT und exFAT ist meist der Hauptordner überschrieben; die obersten Ordner heißen dann nach einer Nummer.
+- Gelöschtes auf ext4: alle 117 Dateien aus dem Journal, nach einem Absturz alle 204.
 - Tote Lesekopfspur auf nachgestellten 20 GB: alles Lesbare nach 440 Fehlzugriffen, vorher 99,7 % nach 600 und danach über eine Million.
 - Jedes Paket in seiner Distribution: mit allen Abhängigkeiten installieren, die Übung durchspielen, spurlos entfernen. GitHub macht das bei jeder Änderung für
   Debian, Ubuntu, Fedora, AlmaLinux, openSUSE, Arch, Void, Solus, PisiLinux, Gentoo, Slackware, Alpine und FreeBSD, einige davon auch auf ARM.
