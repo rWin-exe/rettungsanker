@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+from bisect import bisect_left
 from collections.abc import Iterator
 
 import numpy as np
@@ -11,7 +12,7 @@ from ..core.reader import Reader
 from ..core.source import readable
 from ..errors import RettungError, Unreadable
 from ..language import tr
-from .base import BROKEN, HOLE, Extent, FileSystem, Layout, Listing, Node, Tick, areas
+from .base import ABSENT, BROKEN, HOLE, Extent, FileSystem, Layout, Listing, Node, Tick, areas
 from .journal import Copy, Journal
 
 ENCRYPTED, EXTENTS, INLINE = 0x800, 0x80000, 0x10000000
@@ -124,6 +125,7 @@ class Ext(FileSystem):
         self.lost = Nameless(self)
         # nicht sauber ausgehängt: Das Letzte steht nur im Journal
         self._replay: dict[int, int] = self.journal().replay if self.can_undelete and incompat & 4 else {}
+        self._late = sorted(self._replay)
 
     # -- Journal
     def journal(self, tick: Tick = lambda: None) -> Journal:
@@ -500,9 +502,23 @@ class Ext(FileSystem):
             elif b + n > self.blocks:
                 raise RettungError(tr("Die Datenzuordnung ist beschädigt."))
             else:
-                out.extents.append(Extent(a, self.start + b * self.cluster, e - a))
+                out.extents += self._placed(a, b, e - a)
             pos = e
         return out
+
+    def _placed(self, at: int, block: int, length: int) -> Iterator[Extent]:
+        """Inhalt ab diesem Block. In der Betriebsart data=journal steht nach einem Absturz auch er zum Teil erst im Journal"""
+        end = block + -(-length // self.cluster)
+        late = self._late[bisect_left(self._late, block) : bisect_left(self._late, end)]
+        first = block
+        for b in [*late, end]:
+            if (n := min(length, (b - block) * self.cluster) - (first - block) * self.cluster) > 0:
+                yield Extent(at + (first - block) * self.cluster, self.start + first * self.cluster, n)
+            if b < end:
+                offset, place = (b - block) * self.cluster, self._replay[b]
+                n = min(self.cluster, length - offset)
+                yield Extent(at + offset, self.start + place * self.cluster if place > 0 else ABSENT, n)
+            first = b + 1
 
     def _busy(self, doubt: bool) -> Iterator[np.ndarray]:
         """Ist ein Block belegt? Gruppe für Gruppe"""

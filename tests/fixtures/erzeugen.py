@@ -423,6 +423,50 @@ def ext_formatiert(tmp: Path) -> None:
     (HERE / "ext4_formatiert.img.xz").write_bytes(lzma.compress(img.read_bytes(), preset=6))
 
 
+def ext_veraltet(tmp: Path) -> None:
+    """ext4, dreimal von einem älteren Kernel eingehängt: Er fängt das Journal jedes Mal von vorn an. Vom zweiten Mal ist
+    deshalb nichts mehr da, vom ersten schon. Seither wurde aus Urlaub.txt im selben Dateieintrag Steuer.txt.
+    """
+    img = tmp / "veraltet.img"
+    old, new = b"Urlaub " * 3000, b"Steuer " * 3000
+    (tmp / "alt.txt").write_bytes(old)
+    (tmp / "neu.txt").write_bytes(new)
+    (tmp / "bleibt.txt").write_bytes(b"Bleibt " * 3000)
+
+    def debugfs(*commands: str) -> str:
+        lines = "\n".join(commands) + "\n"
+        call = ["debugfs", "-w", "-f", "/dev/stdin", str(img)]
+        r = subprocess.run(call, input=lines, text=True, capture_output=True, check=True)
+        return r.stdout + r.stderr
+
+    def blocks(command: str) -> list[int]:
+        return [int(x) for x in debugfs(command).split(command)[1].split() if x.isdigit()]
+
+    def keep(name: str, block: int) -> Path:
+        (tmp / name).write_bytes(img.read_bytes()[block * 4096 : (block + 1) * 4096])
+        return tmp / name
+
+    run("mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-J", "size=4", str(img), "16m")
+    debugfs(f"write {tmp / 'alt.txt'} Urlaub.txt", f"write {tmp / 'bleibt.txt'} Bleibt.txt")
+    table = int(debugfs("imap <12>").split("located at block ")[1].split(",")[0])
+    (folder,), freed = blocks("blocks /"), blocks("blocks Urlaub.txt")
+    group = next(x for x in debugfs("stats").splitlines() if "Group  0" in x)
+    bitmap = int(group.split("block bitmap at ")[1].split(",")[0])
+    now = keep("karte", bitmap)
+    first = (f"jw -b {table} {keep('eintrag', table)}", f"jw -b {folder} {keep('liste', folder)}")
+    debugfs("jo", *[f"jw -b {bitmap} {now}"] * 12, *first, "jc")
+    debugfs("jr")
+    more = [f"write {tmp / 'neu.txt'} neu{i:02d}.txt" for i in range(20)]
+    hold, free = ([f"{x} {b}" for b in freed] for x in ("setb", "freeb"))
+    debugfs("rm Urlaub.txt", *hold, f"write {tmp / 'neu.txt'} Steuer.txt", *more, *free)
+    now = keep("karte", bitmap)
+    for change in ((f"jw -b {table} {keep('eintrag', table)}",), [f"jw -b {bitmap} {now}"] * 3):
+        debugfs("jo", *change, "jc")
+        debugfs("jr")
+    subprocess.run(["e2fsck", "-fn", str(img)], check=True, capture_output=True)
+    (HERE / "ext4_veraltet.img.xz").write_bytes(lzma.compress(img.read_bytes(), preset=6))
+
+
 def main() -> None:
     """Ohne Angabe entsteht alles, mit "neu" nur, was aus den vorhandenen Abbildern wird: formatiert, gelöscht, abgestürzt"""
     with tempfile.TemporaryDirectory() as t:
@@ -436,6 +480,7 @@ def main() -> None:
             (HERE / f"{img.name}.xz").write_bytes(lzma.compress(img.read_bytes(), preset=6))
         for kind in SCHNELL:
             neu_formatiert(tmp, kind)
+        ext_veraltet(tmp)
         if os.geteuid() == 0:
             ext_im_betrieb(tmp)
             ext_formatiert(tmp)

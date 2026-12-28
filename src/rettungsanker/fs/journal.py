@@ -153,7 +153,7 @@ class Journal:
             if number < self.sequence:
                 (ends if kind == COMMIT else parts).setdefault(number, []).append(at)
         numbers, ring = sorted(ends, reverse=True), self.end - self.first
-        if not numbers or self.sequence - numbers[0] - 1 > SKIPPED:
+        if not numbers or self.sequence - numbers[0] - 1 > SKIPPED or not self._last(numbers[0], ends, parts):
             return self.sequence
         for number, before in zip(numbers, [*numbers[1:], -SKIPPED - 1]):
             end = ends[number][0]
@@ -163,9 +163,14 @@ class Journal:
             last = self._next(begin, ring - 1)
             # ältere Kernel fingen nach dem Einhängen wieder vorn an, dann steht davor irgendetwas
             again = begin == self.first and last not in self._blind and number - before > 1
-            if self.heads.get(last) != (COMMIT, before) and not again:
+            if self.heads.get(last) != (COMMIT, before) and not (again and self._last(before, ends, parts)):
                 return number
         return 0
+
+    def _last(self, number: int, ends: dict[int, list[int]], parts: dict[int, list[int]]) -> bool:
+        """Kam nach dieser Änderung wirklich keine mehr, bis der Kernel Nummern ausließ? Unlesbar darf dahinter nichts sein."""
+        more = any(number < n <= number + SKIPPED and n not in ends for n in parts)
+        return not more and self._next(ends[number][0]) not in self._blind
 
     def _complete(self, number: int, at: int, end: int) -> bool:
         """Führt der Weg vom Anfang einer Änderung genau zu ihrem Ende?"""
