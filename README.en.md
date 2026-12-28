@@ -26,7 +26,7 @@
 - **Use copies:** Fill gaps from identical copies or an old backup.
 - **Honest report:** For every file, it says whether it is original, filled in from a copy, repaired or damaged. You can look at it while the recovery is still running.
 - **Notifications:** The desktop tells you when a recovery is done or the drive drops out.
-- **English and German:** The language follows your system and can be switched on the start page.
+- **English, German and 20 more languages,** among them French, Spanish, Italian, Polish, Turkish, Ukrainian, Chinese and Japanese. The language follows your system and can be switched on the start page.
 
 ## Installation
 

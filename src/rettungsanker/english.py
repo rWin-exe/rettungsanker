@@ -4,14 +4,16 @@ Platzhalter {} werden der Reihe nach gefüllt; steht im Englischen etwas anders 
 Knöpfen kennzeichnet die Taste zum Buchstaben dahinter. tests/test_sprache.py meldet fehlende und überflüssige Einträge.
 """
 
-TEXTS: dict[str, str] = {
-    # ---- Namen auf dem Ziel und Befehle. Sie stehen in vorhandenen Rettungsordnern und in Skripten, dürfen sich also nie mehr ändern.
+# Namen auf dem Ziel und Befehle. Sie stehen in vorhandenen Rettungsordnern und in Skripten, dürfen sich also nie mehr ändern.
+# Die weiteren Sprachen übersetzen sie nicht, dort gelten die englischen.
+FIXED: dict[str, str] = {
     "1_Vollständig": "1_Complete",
     "2_Repariert": "2_Repaired",
     "3_Beschädigt": "3_Damaged",
     "BERICHT": "REPORT",
     "protokoll.log": "recovery.log",
     "uebungslaufwerk.img": "practice-drive.img",
+    "UEBUNG": "PRACTICE",
     "Gelöscht": "Deleted",
     "Ohne Verzeichnis": "Without directory",
     " (Länge geschätzt)": " (length estimated)",
@@ -46,7 +48,9 @@ TEXTS: dict[str, str] = {
     "--ohne-meldungen": "--no-notifications",
     "--nach": "--to",
     "--karte": "--map",
+}
 
+TEXTS: dict[str, str] = FIXED | {
     # ---- Zustände, Verfahren und andere Wörter, die intern deutsch bleiben
     "vollständig": "complete",
     "ergänzt": "filled in",
@@ -68,6 +72,8 @@ TEXTS: dict[str, str] = {
     "noch nicht gelesen": "Not read yet",
     "mit Lücken, noch nicht repariert": "With gaps, not repaired yet",
     "Kopie": "Copy",
+    "Text": "Text",
+    "Audio (WAV)": "Audio (WAV)",
     "Archiv (7z/RAR)": "Archive (7z/RAR)",
     "Archiv (ZIP)": "Archive (ZIP)",
     "Bild (JPEG)": "Picture (JPEG)",
@@ -109,6 +115,11 @@ TEXTS: dict[str, str] = {
 
     # ---- Zahlen und Zeiten
     "Bytes": "bytes",
+    "KB": "KB",
+    "MB": "MB",
+    "GB": "GB",
+    "TB": "TB",
+    "{} {}": "{} {}",  # 3 Dateien vollständig, 5 ersetzte Sektoren
     "{} Datei": "{} file",
     "{} Dateien": "{} files",
     "{} %": "{}%",
@@ -151,7 +162,7 @@ QUELLE ist ein Laufwerk (/dev/…), eine Abbilddatei oder ein vorhandener Rettun
 
 SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sources are never written to.""",
     "{} {}: Dateien von defekten Laufwerken retten und beschädigte Dateien reparieren.": "{} {}: recover files from failing drives and repair damaged files.",
-    "Sprache für diesen Aufruf; sonst gilt die im Fenster gewählte oder die des Systems": "language for this call; otherwise the one chosen in the window or that of the system",
+    "Sprache für diesen Aufruf, sonst gilt die im Fenster gewählte oder die des Systems: {}": "language for this call; otherwise the one chosen in the window or that of the system: {}",
     "BEFEHL": "COMMAND",
     "QUELLE": "SOURCE",
     "ORDNER": "FOLDER",
@@ -299,6 +310,9 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Bei einem defekten Laufwerk bitte nichts reparieren, formatieren oder „überprüfen“ lassen, auch nicht unter Windows. Das kann die Daten endgültig zerstören. Sind sie unersetzlich, ist ein Datenrettungslabor der sicherste Weg.":
         "Please do not let anything repair, format or “check” a failing drive, not even Windows. That can destroy the data for good. If it is irreplaceable, a data recovery lab is the safest option.",
 
+    "Version {}": "Version {}",
+    "Weitere": "More",
+    "Weitere Sprachen": "More languages",
     # ---- Oberfläche: Knöpfe
     "_Abbrechen": "_Cancel",
     "_Schließen": "_Close",
@@ -951,7 +965,6 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Muster müssen genau 16 Bytes lang sein": "Patterns must be exactly 16 bytes long",
 
     # ---- Übungslaufwerk
-    "UEBUNG": "PRACTICE",
     "Bilder/Urlaub {}.jpg": "Pictures/Holiday {}.jpg",
     "Bilder/Bildschirmfoto.png": "Pictures/Screenshot.png",
     "Dokumente/Bewerbung.docx": "Documents/Job application.docx",

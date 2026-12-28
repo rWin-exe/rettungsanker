@@ -39,6 +39,16 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 - Auch in einer fortgesetzten Rettung lassen sich weitere Dateien auswählen, und nach dem Sichern eines Laufwerks lässt sich später noch eine Abbilddatei erzeugen.
 - Warnungen aus dem Vorgang stehen auch auf der Ergebnisseite.
 
+- Der Inhalt reicht auf jeder Seite links, rechts und unten bis kurz vor den Rand und nutzt auch ein großes Fenster aus.
+- Das Fenster lässt sich auf jeder Seite schmal ziehen. Bisher hielt die Auswahl es über 640 Punkte breit.
+
+### 20 weitere Sprachen
+
+- Dänisch, Finnisch, Französisch, Griechisch, Italienisch, Japanisch, Koreanisch, Niederländisch, Norwegisch, Polnisch, Portugiesisch, Rumänisch, Russisch, Schwedisch, Spanisch, Tschechisch, Türkisch, Ukrainisch, Ungarisch und vereinfachtes Chinesisch. Deutsch und Englisch bleiben die Hauptsprachen, die anderen stehen auf der Startseite daneben unter „Weitere“.
+- Übersetzt sind Oberfläche, Befehlszeile, Berichte, Menüeintrag und Passwortfenster, samt Zahlen und Datumsangaben. Befehle und Ordner heißen dort wie auf Englisch.
+- Die neuen Übersetzungen sind maschinell entstanden und noch nicht von Muttersprachlern geprüft. Verbesserungen sind willkommen; wie das geht, steht im Handbuch.
+- **„Eigene Dateien vorschlagen“** findet sie auch unter den Namen, die Linux ihnen in diesen Sprachen gibt, etwa `Images` oder `Документы`, und die „Eigenen Dateien“ von Windows XP. Bisher blieben sie ohne Hinweis liegen.
+
 ### Mehr wird gerettet
 
 - **Neu formatierte Datenträger:** Reste früherer Dateisysteme verdecken das heutige nicht mehr, auch nicht bei zerstörtem Startsektor. Dasselbe gilt für eine gültige Partitionstabelle.
@@ -94,6 +104,7 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 - `bericht` liest nur und geht deshalb auch, während eine Rettung läuft.
 - `geloescht` endet mit „Gelöscht: 3 Dateien“, und Dateizahlen haben Tausenderpunkte. Für Skripte bleibt der Aufbau von `bericht --json` gleich.
 - Reparierte Dateien behalten die Zugriffsrechte des Originals.
+- Auf Systemen in einer der 20 neuen Sprachen startet das Programm in dieser statt auf Englisch, auch auf der Befehlszeile.
 - Eine zweite Abbilddatei im selben Ordner heißt `laufwerk (2).img` statt `laufwerk 2.img`.
 
 ### Unter der Haube

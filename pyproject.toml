@@ -31,6 +31,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
+"rettungsanker" = ["languages/*.json"]
 "rettungsanker.native" = ["rettung.c"]
 
 [tool.setuptools.data-files]

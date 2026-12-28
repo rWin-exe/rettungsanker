@@ -26,15 +26,17 @@ from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery, match
 from rettungsanker.core.rescue import Policy
 from rettungsanker.core.session import COMPLETE, DAMAGED, REPAIRED, Session
-from rettungsanker.english import TEXTS
+from rettungsanker.core.source import ImageSource
+from rettungsanker.english import FIXED, TEXTS
 from rettungsanker.errors import Cancelled, InUse
-from rettungsanker.fs import partition
+from rettungsanker.fs import open_fs, partition
 
 SOURCE = [p for p in (hilfe.ROOT / "src" / "rettungsanker").rglob("*.py") if p.name != "english.py"]
 # SQL, HTML, CSS und JavaScript enthalten deutsche Bezeichner
 CODE = re.compile(r"\b(SELECT|INSERT|UPDATE|CREATE|DELETE)\b|</?\w|\w[{:]\w+:|\bconst ")
 # nie auf dem Bildschirm
-INTERNAL = {"lücken", "übung", "fehlt", "ganzes Laufwerk", "dokumente und einstellungen", ", Länge "}
+INTERNAL = {"lücken", "übung", "fehlt", "ganzes Laufwerk", "dokumente und einstellungen", ", Länge ", *language.KNOWN}
+INTERNAL |= {x.name for x in language.MORE.values()}
 
 
 def call(*args):
@@ -86,6 +88,7 @@ class Uebersetzung(unittest.TestCase):
                     and isinstance(n.value, str)
                     and id(n) not in done
                     and GERMAN.search(n.value)
+                    and "|" not in n.value  # die Namen persönlicher Ordner
                     and not CODE.search(n.value)
                 ):
                     self.assertTrue(
@@ -108,8 +111,9 @@ class Uebersetzung(unittest.TestCase):
             "Antwort zu gross"
         }
         self.assertEqual([x for x in TEXTS if x not in used], [])
-        table = ast.parse((hilfe.ROOT / "src/rettungsanker/english.py").read_text(encoding="utf-8")).body[-1].value
-        self.assertEqual([k for k, n in Counter(k.value for k in table.keys).items() if n > 1], [])
+        source = ast.parse((hilfe.ROOT / "src/rettungsanker/english.py").read_text(encoding="utf-8"))
+        keys = [k.value for d in ast.walk(source) if isinstance(d, ast.Dict) for k in d.keys]
+        self.assertEqual((len(keys), [k for k, n in Counter(keys).items() if n > 1]), (len(TEXTS), []))
 
     def test_wird_beim_anzeigen_uebersetzt(self):
         """Diese Wörter bleiben intern deutsch und gehen als Variable durch tr()."""
@@ -144,8 +148,6 @@ class Uebersetzung(unittest.TestCase):
             "Apple APFS",
             "PDF",
             "Photoshop",
-            "Text",
-            "Audio (WAV)",
         }
         self.assertEqual({x for x in shown if x not in TEXTS} - same, set())
         helper_texts = {
@@ -239,9 +241,16 @@ class Einstellung(Englisch):
             ("de", {"LANG": "de_DE.UTF-8"}),
             ("de", {"LANG": "de_AT"}),
             ("de", {"LC_ALL": "de_CH.UTF-8", "LANG": "en_US.UTF-8"}),
-            ("de", {"LANG": "C", "LANGUAGE": "fr:de:en"}),
+            ("de", {"LANG": "C", "LANGUAGE": "tlh:de:en"}),
+            ("fr", {"LANG": "de_DE.UTF-8", "LANGUAGE": "fr:de:en"}),
+            ("fr", {"LANG": "fr_CA.UTF-8"}),
+            ("pt_BR", {"LANG": "pt_BR.UTF-8"}),
+            ("pt_BR", {"LANG": "pt_PT.UTF-8"}),
+            ("nb", {"LANG": "nn_NO.UTF-8"}),
+            ("zh_CN", {"LANGUAGE": "zh-Hans"}),
+            ("en", {"LANG": "zh_TW.UTF-8"}),
             ("en", {"LANG": "en_GB.UTF-8"}),
-            ("en", {"LANG": "fr_FR.UTF-8"}),
+            ("en", {"LANG": "tlh_KX.UTF-8"}),
             ("en", {"LANG": "C.UTF-8"}),
             ("en", {}),
             ("en", {"LC_ALL": "C", "LANG": "de_DE.UTF-8"}),
@@ -295,6 +304,144 @@ class Einstellung(Englisch):
         )
 
 
+class WeitereSprachen(Englisch):
+    """Alle außer Deutsch und Englisch stehen in Tabellen."""
+
+    def test_tabellen_sind_vollstaendig(self):
+        want = [k for k in TEXTS if k not in FIXED]
+        fields = lambda s: [f for _, f, _, _ in string.Formatter().parse(s) if f is not None]
+        for code in language.MORE:
+            table = language.table(code)
+            self.assertEqual(list(table), want, code)
+            for de, text in table.items():
+                with self.subTest(code=code, text=de):
+                    en, n = TEXTS[de], len(fields(de))
+                    for form in text.split("|"):
+                        given = fields(form)
+                        self.assertEqual(sorted(given), [str(i) for i in range(n)] if any(given) else [""] * n)
+                        form.format(*range(n))
+                    self.assertEqual("|" in text, "|" in en or de == "{} Dateien" and code in self.THREE)
+                    self.assertEqual(text.count("_"), en.count("_"), "Taste")
+                    self.assertEqual(text.count("\n"), en.count("\n"))
+                    around = lambda s: (s[: len(s) - len(s.lstrip())], s[len(s.rstrip()) :])
+                    self.assertEqual(around(text), around(en))
+                    if "%Y" in de:
+                        self.assertEqual(set(re.findall(r"%\w", text)), set(re.findall(r"%\w", de)))
+                    fixed = [
+                        x for x in FIXED.values() if x[:2] in ("--", "1_", "2_", "3_") and re.search(rf"{x}\b", en)
+                    ]
+                    self.assertEqual(
+                        [x for x in fixed if x not in text], [], "Befehle und Ordner heißen überall gleich"
+                    )
+
+    THREE = {"cs": (1, 2, 5), "pl": (1, 22, 12), "ro": (1, 12, 20), "ru": (21, 2, 11), "uk": (1, 34, 14)}
+
+    def test_mehrzahl(self):
+        """Polnisch, Russisch und andere haben mehr als zwei Formen, Japanisch gar keine."""
+        for code in language.MORE:
+            language.use(code)
+            forms = [language.table(code)["{} Datei"], *language.table(code)["{} Dateien"].split("|")]
+            self.assertEqual(len(forms), 3 if code in self.THREE else 2, code)
+            for n, form in zip(self.THREE.get(code, (1, 2)), forms):
+                self.assertEqual(language.files(n), form.format(n), (code, n))
+        language.use("fr")
+        self.assertEqual(language.files(0), language.table("fr")["{} Datei"].format(0))
+        language.use("pl")
+        self.assertEqual(
+            [language.files(n) for n in (1, 3, 5, 12, 1000)],
+            ["1 plik", "3 pliki", "5 plików", "12 plików", "1\xa0000 plików"],
+        )
+
+    def test_anzahl_mit_eigenschaftswort(self):
+        """ "10 fichiers complet" wäre falsch gebeugt: Außer auf Deutsch und Englisch steht der Zustand vor der Zahl."""
+        shown = lambda: language.counted(language.files(3), language.tr("vollständig"))
+        self.assertEqual(shown(), "3 files complete")
+        for code, want in (("fr", "complet\xa0: 3 fichiers"), ("ru", "полный: 3 файла"), ("zh_CN", "完整：3 个文件")):
+            language.use(code)
+            self.assertEqual(shown(), want)
+
+    def test_grossbuchstaben_und_spalten(self):
+        for code, text, want in (
+            ("tr", "belirsiz", "BELİRSİZ"),
+            ("el", "κατεστραμμένο", "ΚΑΤΕΣΤΡΑΜΜΕΝΟ"),
+            ("ru", "повреждён", "ПОВРЕЖДЁН"),
+        ):
+            language.use(code)
+            self.assertEqual(language.capitals(text), want)
+        self.assertEqual([language.column(x, 6) for x in ("ab", "完全", "zu lang")], ["ab    ", "完全  ", "zu lang"])
+
+    def test_zahlen(self):
+        for code, want in (
+            ("it", "1.234.567,9"),
+            ("fr", "1\u202f234\u202f567,9"),
+            ("ru", "1\xa0234\xa0567,9"),
+            ("ja", "1,234,567.9"),
+        ):
+            language.use(code)
+            self.assertEqual(language.number(1234567.891, 1), want)
+
+    def test_hilfe_und_fehler(self):
+        """Die Befehle heißen wie auf Englisch, und kein Prozentzeichen in einer Übersetzung bringt die Hilfe zu Fall."""
+        for code in language.MORE:
+            for args in (["--help"], ["recover", "--help"], ["search", "--help"], ["image", "--help"], ["gibtsnicht"]):
+                with self.subTest(code=code, args=args):
+                    result, text = call("--language", code, *args)
+                    self.assertEqual(result, 0 if "--help" in args else 2, text)
+                    self.assertIn("rettungsanker", text)
+                    self.assertNotRegex(text, r"(?i)usage:|unrecognized|invalid choice|\{\}")
+
+    def test_rettung_und_bericht(self):
+        """Ordner und Berichte behalten in jeder Sprache dieselben Namen; nur ihr Inhalt ist übersetzt."""
+        code, text = call("--language", "fr", "practice", "--target", self.tmp)
+        self.assertEqual(code, 0, text)
+        folder = next(p.parent for p in self.tmp.glob("*/REPORT.html"))
+        self.assertTrue((folder / "1_Complete").is_dir())
+        self.assertTrue((folder / "recovery.log").is_file())
+        with Session(folder) as s:
+            for lang in language.MORE:
+                with self.subTest(lang):
+                    language.use(lang)
+                    page = report.write(s)
+                    self.assertEqual(page, folder / "REPORT.html")
+                    html, own = page.read_text(encoding="utf-8"), language.table(lang)
+                    self.assertIn(f'<html lang="{lang.replace("_", "-")}">', html)
+                    for word in ("Rettungsbericht", "vollständig", "repariert"):
+                        self.assertIn(own[word], html)
+
+    def test_uebungslaufwerk(self):
+        """Es lässt sich in jeder Sprache lesen, auch mit anderen Schriftzeichen in den Namen."""
+        for code in language.MORE:
+            language.use(code)
+            names = {language.tr(x).format(1): b"x" for x in TEXTS if re.fullmatch(r"[A-Z][^/.]+/[^/]+\.\w{3,4}", x)}
+            self.assertEqual(len(names), 7, code)
+            image, folder = self.tmp / f"{code}.img", self.tmp / code
+            practice.build(image, names)
+            source = ImageSource(image)
+            with Session(folder, create=True) as s:
+                fs = open_fs(Reader(source, folder, s.db, source.size), 0, source.size)
+                self.assertEqual({path for path, _ in match(fs, "*/*")}, set(names), code)
+                self.assertEqual(fs.label, "PRACTICE")
+            source.close()
+            image.unlink()
+
+    def test_ohne_tabelle_auf_englisch(self):
+        with mock.patch.object(language, "table", lambda code: {}):
+            language.use("sv")
+            self.assertEqual((language.tr("vollständig"), language.files(2)), ("complete", "2 files"))
+        language.table.cache_clear()
+        with mock.patch.object(Path, "read_text", side_effect=OSError):
+            self.assertEqual(language.table("sv"), {})
+        language.table.cache_clear()
+
+    def test_betriebssystem_spricht_mit(self):
+        """Sonst stünden im Dateidialog Knöpfe in der Sprache des Systems. Beim Zurückschalten gilt wieder die alte."""
+        with mock.patch.dict(os.environ, {"LANG": "de_DE.UTF-8", "LANGUAGE": "de:en", "LC_ALL": "", "LC_MESSAGES": ""}):
+            for code, want in (("fr", "fr"), ("sv", "sv"), ("de", "de:en"), ("en", "en"), ("de", "de:en")):
+                language.use(code)
+                language.localise()
+                self.assertEqual((os.environ["LANGUAGE"], language.system()), (want, "de"))
+
+
 class Befehle(Englisch):
     NAMES = {
         "oberflaeche": "gui",
@@ -323,7 +470,7 @@ class Befehle(Englisch):
                 self.assertEnglish(text)
         code, text = call("--help")
         self.assertEqual((code, re.findall(r"^    (\w+) ", text, re.M)), (0, list(self.NAMES.values())))
-        self.assertEnglish(text)
+        self.assertEnglish(re.sub(r"de,\s+en,[\s\w,]+", "", text))  # die Kürzel aller Sprachen
         self.assertEqual(re.findall(r"^    (\w+) ", call("--sprache", "de", "--help")[1], re.M), list(self.NAMES))
 
     def test_auf_deutsch_bleibt_nichts_englisch(self):
@@ -395,7 +542,7 @@ class Befehle(Englisch):
             language.use("en")
             self.assertIn("keine Rettungssitzung", call(*args)[1], args)
         self.assertFalse(language._choice().exists(), "nur die Startseite merkt sich die Sprache")
-        self.assertEqual(call("--sprache", "fr", "laufwerke")[0], 2)
+        self.assertEqual(call("--sprache", "tlh", "laufwerke")[0], 2)
 
     def test_ablauf(self):
         """Die ganze Übung und alle Befehle: Nirgends taucht ein deutsches Wort auf, weder auf dem Bildschirm noch im

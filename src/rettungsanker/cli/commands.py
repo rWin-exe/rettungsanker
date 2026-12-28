@@ -22,7 +22,7 @@ from ..core.source import BLOCK
 from ..core.workshop import LIMIT, repair_files
 from ..errors import Cancelled, RettungError
 from ..fs.base import FileSystem
-from ..language import files, os_error, size, tr
+from ..language import column, files, os_error, size, tr
 from ..repair.verify import verify
 from .screen import Screen
 
@@ -93,7 +93,7 @@ def _finish(r: Recovery, screen: Screen, extra: Iterable[Path] = (), *, repair: 
     screen.line()
     found = report.overview(r.session)
     for state, n, total, _ in found.states:
-        screen.line(f"  {tr(state):15s} {files(n, 6)}  {size(total):>9s}")
+        screen.line(f"  {report.state_column(state)} {files(n, 6)}  {size(total):>9s}")
     screen.line("\n" + tr("Ergebnisse: {}\nBericht:    {}", r.session.folder, page))
     screen.ended(tr("Rettung abgeschlossen"), tr("{} von {} Dateien sind benutzbar.", found.usable, found.wanted))
     return 0
@@ -338,7 +338,7 @@ def check(a: Namespace, screen: Screen) -> int:
         except OSError as e:
             state, why, good = tr("nicht lesbar"), os_error(e), False
         bad += not good
-        screen.line(f"{state:10s}  {path}  ({why})")
+        screen.line(f"{column(state, 10)}  {path}  ({why})")
     return 1 if bad else 0
 
 

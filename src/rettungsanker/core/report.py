@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .. import APP_NAME, __version__, language
 from ..fs.base import ONLINE
-from ..language import files, percent, size, tr
+from ..language import capitals, cells, column, files, percent, size, tr
 from .rescue import DONE, FAILED, PARTIAL
 from .session import COMPLETE, DAMAGED, REPAIRED, Glance, Record
 
@@ -107,6 +107,11 @@ def summary(items: list[Line]) -> list[tuple[str, int, int]]:
     return [(s, count[s], total[s]) for s in ORDER if count[s]]
 
 
+def state_column(state: str) -> str:
+    """Zustand am Anfang einer Tabellenzeile"""
+    return column(tr(state), max(15, *(cells(tr(s)) for s in ORDER)))
+
+
 @dataclass(slots=True)
 class Overview:
     """Das Ergebnis in Kürze"""
@@ -140,7 +145,7 @@ def text(session: Record, items: list[Line] | None = None) -> str:
         "",
     ]
     for state, n, total in summary(items):
-        out.append(f"{tr(state):15s} {files(n, 7)}  {size(total):>9s}   {meaning(session, state)}")
+        out.append(f"{state_column(state)} {files(n, 7)}  {size(total):>9s}   {meaning(session, state)}")
     out += [
         "",
         tr("Ordner:"),
@@ -150,7 +155,7 @@ def text(session: Record, items: list[Line] | None = None) -> str:
         "",
     ]
     for state, _, _ in reversed(summary(items)):
-        out += ["", tr(state).upper(), "-" * len(tr(state))]
+        out += ["", capitals(tr(state)), "-" * cells(tr(state))]
         for x in items:
             if x.state == state:
                 out.append(f"  {x.path}  ({size(x.size)})" + (f"\n      {x.note}" if x.note else ""))
@@ -224,7 +229,7 @@ def page(session: Record, items: list[Line] | None = None) -> str:
         ensure_ascii=False,
         separators=(",", ":"),
     ).replace("<", "\\u003c")
-    return f"""<!DOCTYPE html><html lang="{language.current}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{tr("Rettungsbericht")}</title><style>{STYLE}</style>
+    return f"""<!DOCTYPE html><html lang="{language.current.replace("_", "-")}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{tr("Rettungsbericht")}</title><style>{STYLE}</style>
 <main><h1>{tr("Rettungsbericht")}</h1><p class="leise">{e(str(session.get("quelle", tr("unbekanntes Laufwerk"))))} · {time.strftime(tr("%d.%m.%Y, %H:%M Uhr"))}</p>{unfinished}<br>
 <table><tr><th>{tr("Zustand")}</th><th class="zahl">{tr("Dateien")}</th><th class="zahl">{tr("Größe")}</th><th>{tr("Bedeutung")}</th></tr>{head}</table>
 <div class="filter"><input id="s" placeholder="{tr("Datei suchen …")}" aria-label="{tr("Datei suchen")}"><select id="z" aria-label="{tr("Zustand")}"><option value="">{tr("alle Zustände")}</option>{options}</select></div>

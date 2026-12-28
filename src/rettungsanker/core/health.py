@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from ..errors import SourceGone
-from ..language import tr
+from ..language import counted, tr
 from .blockmap import FIRST_BAD, OK
 from .reader import Reader
 from .source import BLOCK
@@ -84,7 +84,7 @@ def _judge_attribute(h: Health, a: dict) -> None:
         if value and ident == 199:
             h.notes.append(tr("{} Übertragungsfehler – oft liegt das am Kabel oder Adapter.", value))
         elif value and ident != 196:
-            h.add(BAD if value > SERIOUS.get(ident, 50) else WARN, f"{value} {tr(WATCHED[ident])}")
+            h.add(BAD if value > SERIOUS.get(ident, 50) else WARN, counted(value, tr(WATCHED[ident])))
     if ident in WEAR and 0 < int(a.get("value") or 100) <= 10:
         h.add(WARN, tr("Die Speicherzellen sind stark abgenutzt (Restwert {} %).", a["value"]))
 
@@ -94,7 +94,7 @@ def _judge_nvme(h: Health, log: dict) -> None:
     if log.get("critical_warning"):
         h.add(BAD, tr("Das Laufwerk meldet eine kritische Warnung."))
     if errors:
-        h.add(BAD if errors > 50 else WARN, f"{errors} {tr('nicht korrigierbare Lesefehler')}")
+        h.add(BAD if errors > 50 else WARN, counted(errors, tr("nicht korrigierbare Lesefehler")))
     if int(log.get("percentage_used") or 0) >= 90:
         h.add(WARN, tr("Die Speicherzellen sind zu {} % verbraucht.", log["percentage_used"]))
 

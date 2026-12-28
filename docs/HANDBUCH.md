@@ -91,9 +91,11 @@ rettungsanker pruefen *.png *.zip
 
 ## Sprache
 
-Das Programm richtet sich nach dem System: Deutsch, wo Deutsch eingestellt ist, sonst Englisch. Unten links auf der Startseite lässt es sich umschalten, das gilt dann auch für die Befehlszeile und beim nächsten Start. `--sprache en` stellt nur einen einzelnen Aufruf um.
+Das Programm richtet sich nach dem System. Umschalten lässt es sich unten links auf der Startseite: auf Deutsch, auf Englisch oder unter „Weitere“ auf eine von 20 anderen Sprachen. Das gilt dann auch für die Befehlszeile und beim nächsten Start. `--sprache fr` stellt nur einen einzelnen Aufruf um, `--help` nennt alle Kürzel. Gibt es die Sprache deines Systems hier nicht, erscheint Englisch.
 
-Befehle und Angaben haben in beiden Sprachen einen Namen, etwa `retten --ziel` und `recover --target`. Es gelten immer beide, Skripte laufen also überall. Ein Rettungsordner behält die Namen der Sprache, in der er angelegt wurde, auch wenn du ihn später in der anderen fortsetzt. Hinweise zu einzelnen Dateien, die schon im Bericht stehen, bleiben ebenfalls in der früheren Sprache.
+Befehle und Angaben haben einen deutschen und einen englischen Namen, etwa `retten --ziel` und `recover --target`. Es gelten immer beide, Skripte laufen also überall. Ein Rettungsordner behält die Namen der Sprache, in der er angelegt wurde, auch wenn du ihn später in einer anderen fortsetzt. Bei den weiteren Sprachen heißen Befehle und Ordner wie auf Englisch. Hinweise zu einzelnen Dateien, die schon im Bericht stehen, bleiben ebenfalls in der früheren Sprache.
+
+Deutsch und Englisch sind die Hauptsprachen. Die weiteren sind maschinell übersetzt und noch nicht von Muttersprachlern geprüft. Verbesserungen sind willkommen: Jede Sprache ist eine Datei in `src/rettungsanker/languages`, links der deutsche Text, rechts die Übersetzung.
 
 ## Grenzen
 

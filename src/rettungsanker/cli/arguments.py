@@ -70,7 +70,7 @@ def language_first(argv: list[str]) -> list[str]:
     die übrigen Angaben. Was sonst für alle Befehle gilt, darf ebenfalls hinter ihnen stehen.
     """
     p = _Parser(prog="rettungsanker", add_help=False, allow_abbrev=False)
-    p.add_argument(*every("--sprache"), dest="sprache", choices=list(language.NAMES))
+    p.add_argument(*every("--sprache"), dest="sprache", choices=list(language.KNOWN), metavar="CODE")
     p.add_argument(*every("--ohne-meldungen"), dest="quiet", action="store_true")
     a, rest = p.parse_known_args(argv)
     if a.sprache:
@@ -155,8 +155,12 @@ def parser() -> argparse.ArgumentParser:
     _option(
         p,
         "--sprache",
-        choices=list(language.NAMES),
-        help=tr("Sprache für diesen Aufruf; sonst gilt die im Fenster gewählte oder die des Systems"),
+        choices=list(language.KNOWN),
+        metavar="CODE",
+        help=tr(
+            "Sprache für diesen Aufruf, sonst gilt die im Fenster gewählte oder die des Systems: {}",
+            ", ".join(language.KNOWN),
+        ),
     )
     _option(
         p,

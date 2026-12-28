@@ -19,7 +19,7 @@ def advice() -> str:
     """
     if not SCRIPT.is_file():
         return ""
-    env = {**os.environ, "LANGUAGE": language.current}
+    env = {**os.environ, "LANGUAGE": language.main()}
     try:
         r = subprocess.run(["sh", str(SCRIPT), "--pruefen"], env=env, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):

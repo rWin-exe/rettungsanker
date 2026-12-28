@@ -181,7 +181,7 @@ class Session(Record):
             if create:
                 self.set("version", __version__)
                 self.set("erstellt", time.strftime("%d.%m.%Y %H:%M"))
-                self.set("sprache", language.current)
+                self.set("sprache", language.main())  # danach heißen Ordner und Berichte
             self.language = self.get("sprache", "de")  # bis Version 1.1.0 gab es nur Deutsch
             self._log = open(folder / self.tr("protokoll.log"), "a", encoding="utf-8", buffering=1)  # noqa: SIM115
             self.moved = not create and self.get("ordner") != str(folder)
@@ -222,7 +222,7 @@ class Session(Record):
     def log(self, text: str, level: str = "info") -> None:
         """level: info, warnung, pause (jetzt wird auf das Laufwerk gewartet) oder weiter (es ist wieder da)"""
         assert self._log is not None
-        self._log.write(f"{time.strftime(tr('%d.%m.%Y %H:%M:%S'))}  {tr(level).upper():7s} {text}\n")
+        self._log.write(f"{time.strftime(tr('%d.%m.%Y %H:%M:%S'))}  {language.capitals(tr(level)):7s} {text}\n")
         if self._observer:
             self._observer(level, text)
 

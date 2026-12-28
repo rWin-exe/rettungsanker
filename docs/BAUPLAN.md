@@ -25,7 +25,7 @@ Stand: 28.12.2026, Version 2.0.0. Alle geplanten Teile sind fertig und getestet.
 | `gui/pages/` | je Seite eine Klasse; was ein Klick bewirkt, entscheidet der Ablauf |
 | `gui/selection, tree, found, rows` | Auswahl-Logik ohne GTK, ihre Anzeige und Listen, die nur für Sichtbares Objekte anlegen |
 | `gui/widgets, dialogs, app` | Bausteine, Fragen und Dateiauswahl, Fenster und Programmstart |
-| `language.py`, `english.py` | Sprache aller sichtbaren Texte: Auswahl, `tr()`, Zahlen und Größen, die englische Fassung als Tabelle |
+| `language.py`, `english.py`, `languages/` | Sprache aller sichtbaren Texte: Auswahl, `tr()`, Zahlen, Größen und Mehrzahl; die englische Fassung als Tabelle, die 20 weiteren Sprachen als je eine JSON-Datei |
 | `install.sh`, `missing.py` | was dem System fehlt und wie es in seiner Paketverwaltung heißt; das Programm fragt dafür `install.sh` |
 | `paket/` | Pakete, Assistent und Archiv: `bauen.py` übersetzt den Rechenkern für alle Systeme und ruft [Installwerk](https://github.com/rWin-exe/installwerk), `pruefen.sh` installiert und benutzt ein Paket in seiner Distribution |
 
@@ -61,6 +61,7 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 - Sitzungen der Version 1.0.0 lassen sich fortsetzen, auch wenn danach die Partition gewechselt wird.
 - Auf Englisch: die ganze Übung, alle Seiten des Fensters und alle Befehle, ohne dass ein deutsches Wort übrig bleibt. Dazu der Wechsel der Sprache mitten in einer Rettung
   und Sitzungen der Version 1.1.0, die auf Englisch weitergehen.
+- In allen 20 weiteren Sprachen: jede Seite des Fensters angesehen und vermessen, die Übung gerettet, der Bericht geschrieben. Tests prüfen Vollständigkeit, Platzhalter, Mehrzahl und feste Namen, nicht aber den Sinn.
 - Zufallstests mit einigen Tausend verfälschten Dateien und Dateisystemen; der Rechenkern dabei unter AddressSanitizer.
 - Feinlesen mit einer Quelle, die gezielt einzelne 512-Byte-Sektoren scheitern lässt: bytegenaue Lücken, nur fehlende Sektoren werden erneut gelesen, Fortsetzen aus der Sitzung, Verschwinden des Laufwerks mitten im Feinlesen, 4096-Byte-Sektoren (gemeldet und verschwiegen), Fehlerzonen.
 - Abbilder und Mapfiles von GNU ddrescue 1.27, auch nach dem Anhalten und über mehrere Aufrufe hinweg.
@@ -97,6 +98,7 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 - Fehlt der Kopf eines Fotos, darf das eingebettete Vorschaubild nie als Ergebnis gelten (ist passiert und behoben).
 - Kennzahlen wie „0 % geschätzt“ genügen nicht als Beleg: Ergebnisse auch ansehen.
 - Sichtbare Texte stehen auf Deutsch im Programm und gehen durch `tr()`, die Übersetzung gehört in `english.py`. `tests/test_sprache.py` meldet, was fehlt oder überflüssig ist.
+- Jeder neue Text gehört auch in alle Dateien in `languages/`, in derselben Reihenfolge wie in `english.py`. Fehlt dort einer, erscheint er auf Englisch, und der Test schlägt an. Eine weitere Sprache braucht nur eine solche Datei und eine Zeile in `language.MORE`. Eingesetzte Werte lassen sich nicht beugen: Texte so formulieren, dass jede Zahl und jeder Name hineinpasst.
 - Was das Programm wiedererkennen muss (Zustände, Verfahren, Herkunft), bleibt in der Sitzung immer deutsch. Übersetzt wird erst beim Anzeigen, und nie darf eine Entscheidung am Wortlaut einer Meldung hängen. Nur Hinweise zu einzelnen Dateien stehen so in der Sitzung, wie sie entstanden sind.
 - Ein Rettungsordner behält die Sprache, in der er angelegt wurde: `Session.tr()` übersetzt die Namen darin. Diese Namen und die der Befehle dürfen sich nie ändern, sonst passen vorhandene Sitzungen und Skripte nicht mehr.
 - Was ein fremdes Format liest, wird an Dateien geprüft, die das echte Werkzeug erzeugt hat. Der LVM-Befehl aus 1.6.0 bestand alle Tests und erkannte doch kein echtes Volume, denn auch die Testdatei war nachgebaut.
@@ -150,6 +152,6 @@ und die Ergebnisse auf ein zweites Laufwerk kopieren.
 - SQLite-Datenbanken mit dem Programm `sqlite3` und `.recover` reparieren, so wie Archive mit 7z
 - HEIC/HEIF reparieren; progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
 - Schattenkopien (Volume Shadow Copies) auswerten
-- weitere Sprachen neben Deutsch und Englisch; dafür genügt eine Tabelle wie `english.py`
+- die maschinellen Übersetzungen von Muttersprachlern prüfen lassen; Arabisch und Hebräisch brauchen zusätzlich gespiegelte Seiten
 - Pakete signieren und über eigene Paketquellen verteilen, damit neue Versionen von selbst kommen
 - in der Suche auch Stücke berücksichtigen, die vor dem Anfang einer Datei liegen
