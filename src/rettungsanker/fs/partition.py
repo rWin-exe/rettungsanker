@@ -8,12 +8,14 @@ import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..core.gaps import complement, normalize
 from ..core.reader import Reader
 from ..errors import RettungError, Unreadable
-from ..language import tr
+from ..language import files, tr
 
 # Partitionen beginnen auf ganzen MB, bis Windows XP nach 63 Sektoren
-GRID, OLD_START, REACH = 1 << 20, 63 * 512, 2 << 30
+GRID, OLD_START = 1 << 20, 63 * 512
+REACH, NEAR = 2 << 30, 64 << 20  # so weit hinter dem letzten Fund wird gesucht, ohne und neben einer Partitionstabelle
 TYPES = {
     "c12a7328-f81f-11d2-ba4b-00a0c93ec93b": "EFI-Startpartition",
     "e3c9e316-0b5c-4db8-817d-f92df00215ae": "Microsoft-Reserviert",
@@ -54,6 +56,17 @@ class Volume:
     kind: str
     label: str = ""
     found_by: str = ""  # GPT, GPT-Kopie, MBR, Suche, ganzes Laufwerk
+    lost: bool = False  # steht in keiner Partitionstabelle mehr
+    former: dict | None = None  # Fund der Suche: was über dieses frühere Dateisystem bekannt ist
+    number: int | None = None  # seine Nummer unter den Funden
+
+    @property
+    def past(self) -> str:
+        """Was daran nicht mehr aktuell ist, leer bei den heutigen Partitionen"""
+        if self.former is None:
+            return tr("gelöschte Partition") if self.lost else ""
+        known = self.former.get("dateien")
+        return tr("früheres Dateisystem") + (f", {files(known)}" if isinstance(known, int) and known else "")
 
 
 def _try(reader: Reader, offset: int, length: int) -> bytes | None:
@@ -133,7 +146,13 @@ def _mbr(reader: Reader, sector: int) -> list[Volume]:
 
 
 def find_volumes(reader: Reader, tick: Callable[[], None] = lambda: None) -> list[Volume]:
-    """Partitionen in der Reihenfolge ihrer Verlässlichkeit bestimmen."""
+    """Partitionen in der Reihenfolge ihrer Verlässlichkeit bestimmen, danach gelöschte aus dem freien Platz dazwischen"""
+    found = _listed(reader)
+    return found + _deleted(reader, found, tick) if found else search_volumes(reader, tick)
+
+
+def _listed(reader: Reader) -> list[Volume]:
+    """Was in der Partitionstabelle steht, oder ein Dateisystem über das ganze Laufwerk"""
     from . import probe, recognised
 
     for sector in (512, 4096):
@@ -152,40 +171,55 @@ def find_volumes(reader: Reader, tick: Callable[[], None] = lambda: None) -> lis
     # erst jetzt über Kopien: Sie stammen sonst oft aus der Zeit vor dem Partitionieren
     if kind := probe(reader, 0, reader.size):
         return whole(kind)
-    return found or search_volumes(reader, tick)
+    return found
+
+
+def _deleted(reader: Reader, listed: list[Volume], tick: Callable[[], None]) -> list[Volume]:
+    """Gelöschte Partitionen. Ihr Dateisystem steht meist unversehrt am Anfang des freien Platzes; gründlicher ist die
+    Suche über das ganze Laufwerk.
+    """
+    out: list[Volume] = []
+    for a, b in complement(normalize((v.start, v.start + v.size) for v in listed), reader.size):
+        if b - a > 8 * GRID:
+            out += _scan(reader, a, b, NEAR, False, tick)
+    for v in out:
+        v.lost = True
+    return out
 
 
 def search_volumes(reader: Reader, tick: Callable[[], None] = lambda: None) -> list[Volume]:
     """Ohne lesbare Tabelle: Dateisysteme an den üblichen Stellen suchen, jeweils bis 2 GB hinter dem letzten Fund."""
+    whole = (reader, 0, reader.size, REACH)
+    # Sicherungskopien nur, wenn sich sonst nichts findet: Das dauert deutlich länger
+    return _scan(*whole, False, tick) or _scan(*whole, True, tick) or _from_end(reader)
+
+
+def _scan(reader: Reader, start: int, stop: int, reach: int, copies: bool, tick: Callable[[], None]) -> list[Volume]:
     from . import open_fs, probe
 
-    def scan(copies: bool) -> list[Volume]:
-        out: list[Volume] = []
-        end, grid, special = 0, 0, [OLD_START]
-        while True:
-            at = special.pop(0) if special else (grid := grid + GRID)
-            if at >= min(reader.size, end + REACH):
-                break
-            tick()
-            size, kind = 0, probe(reader, at, reader.size - at, copies=copies)
-            if not kind:
+    out: list[Volume] = []
+    end, grid, special = start, (start - 1) // GRID * GRID, [start, start + OLD_START]
+    while True:
+        at = special.pop(0) if special else (grid := grid + GRID)
+        if at >= min(stop, end + reach):
+            break
+        tick()
+        size, kind = 0, probe(reader, at, reader.size - at, copies=copies, guess=False)
+        if not kind:
+            continue
+        try:
+            size = open_fs(reader, at, reader.size - at).volume_size
+        except RettungError:  # beschädigt: trotzdem nennen und dahinter weitersuchen
+            if copies:
                 continue
-            try:
-                size = open_fs(reader, at, reader.size - at).volume_size
-            except RettungError:  # beschädigt: trotzdem nennen und dahinter weitersuchen
-                if copies:
-                    continue
-            out.append(Volume(at, size, kind, "", "Suche"))
-            if size:
-                end = at + size
-                grid = max(grid, (end - 1) // GRID * GRID)
-                special = [end, end + OLD_START] if end % GRID else []
-        for v, stop in zip(out, [*(v.start for v in out[1:]), reader.size]):
-            v.size = v.size or stop - v.start
-        return out
-
-    found = scan(False) or scan(True)  # Sicherungskopien nur, wenn sich sonst nichts findet: Das dauert deutlich länger
-    return found or _from_end(reader)
+        out.append(Volume(at, size, kind, "", "Suche"))
+        if size:
+            end = at + size
+            grid = max(grid, (end - 1) // GRID * GRID)
+            special = [end, end + OLD_START] if end % GRID else []
+    for v, after in zip(out, [*(v.start for v in out[1:]), stop]):
+        v.size = v.size or after - v.start
+    return out
 
 
 def _from_end(reader: Reader) -> list[Volume]:

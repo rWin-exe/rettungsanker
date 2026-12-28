@@ -112,10 +112,17 @@ class FileSystem:
     label = ""
     cluster = 4096
     can_undelete = False
+    files = 0  # so viele kennt ein früheres Dateisystem nach deep_scan
+    found: int | None = None  # Nummer unter den Funden der Suche, None bei den heutigen Partitionen
 
     def __init__(self, reader: Reader, start: int, size: int):
         self.reader, self.start, self.volume_size = reader, start, size
         self._scanned = -1  # Wiederholungsrunde der letzten Vollsuche
+
+    @property
+    def origin(self) -> int:
+        """Hier beginnt das Raster der Cluster (Partitionsposition)."""
+        return 0
 
     @classmethod
     def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:
@@ -158,6 +165,10 @@ class FileSystem:
 
     def _used(self, doubt: bool) -> list[tuple[int, int]] | None:
         return None
+
+    def leftovers(self) -> list[tuple[int, int]]:
+        """Bereiche (Anfang, Ende), die belegt, aber noch nie beschrieben sind: Hier kann etwas von früher stehen."""
+        return []
 
     def _within(self, count: int, offset: int = 0) -> int:
         """Höchstens so viele Cluster ab der Partitionsposition offset liegen auf der Quelle, gleich was ein

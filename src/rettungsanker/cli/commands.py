@@ -9,7 +9,7 @@ from argparse import Namespace
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
-from ..carve import FAMILY, KINDS
+from ..carve import EXTENSIONS, SAME
 from ..core import devices, report
 from ..core import gaps as gp
 from ..core.blockmap import BlockMap, load_mapfile
@@ -121,8 +121,8 @@ def _search(r: Recovery, screen: Screen, **options) -> int:
 
 def _kinds(text: str) -> set[str] | None:
     """Endungen für die Suche prüfen: Ein Tippfehler würde sonst stundenlang nichts finden."""
-    known = {k[0] for k in KINDS} | set(FAMILY)
-    wanted = {"jpg" if k == "jpeg" else k for k in (x.strip().casefold().lstrip(".") for x in text.split(",")) if k}
+    known = set(EXTENSIONS)
+    wanted = {SAME.get(k, k) for k in (x.strip().casefold().lstrip(".") for x in text.split(",")) if k}
     if wanted - known:
         raise RettungError(
             tr(
@@ -223,7 +223,7 @@ def resume(a: Namespace, screen: Screen) -> int:
         if kind == "abbild":
             return _read_image(r, screen, **{**r.image_options, "thorough": thorough})
         if kind == "suchen":
-            return _search(r, screen, **r.search_options)
+            return _search(r, screen, **{**r.search_options, "thorough": thorough})
         r.rescue_files([], Policy(thorough=thorough), screen.files)
         return _finish(r, screen)
 
@@ -252,7 +252,7 @@ def search(a: Namespace, screen: Screen) -> int:
             if not v:
                 raise RettungError(tr("Partition {} gibt es nicht.", a.partition))
             within = v.start, v.size
-        return _search(r, screen, kinds=kinds, everywhere=a.ueberall, within=within)
+        return _search(r, screen, kinds=kinds, everywhere=a.ueberall, within=within, thorough=a.gruendlich)
 
 
 def deleted(a: Namespace, screen: Screen) -> int:

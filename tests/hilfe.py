@@ -1,8 +1,10 @@
 """Gemeinsame Helfer der Tests."""
 
+import lzma
 import random
 import re
 import sys
+import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +23,26 @@ GERMAN = re.compile(
     r"Datei|Dateien|Ordner|Laufwerk|Ziel|Quelle|Stück|Stücke|fehlt|fehlen|bitte)\b"
 )
 WORDS = "der die das und ist nicht mit auf eine Bilder Ordner Dokument Rechnung Vertrag Urlaub Familie Projekt Datei Sicherung Platte Fehler lesen retten schreiben".split()
+
+
+def image(name: str) -> bytes:
+    """Testabbild eines Dateisystems"""
+    return lzma.decompress((FIXTURES / f"{name}.img.xz").read_bytes())
+
+
+def reformatted(name: str) -> bytes:
+    """Dasselbe, nachdem es schnell neu formatiert wurde"""
+    out, changes = bytearray(image(name)), lzma.decompress((FIXTURES / f"{name}_neu.diff.xz").read_bytes())
+    for i in range(0, len(changes), 4104):
+        at = int.from_bytes(changes[i : i + 8], "little")
+        out[at : at + 4096] = changes[i + 8 : i + 4104]
+    return bytes(out)
+
+
+def samples() -> dict[str, bytes]:
+    """Kleine Dateien vieler Arten, geschrieben von den echten Werkzeugen: Name -> Inhalt"""
+    with tarfile.open(FIXTURES / "proben.tar.xz") as tar:
+        return {m.name: f.read() for m in tar.getmembers() if (f := tar.extractfile(m))}
 
 
 def punch(data: bytes, blocks, block: int = 4096):

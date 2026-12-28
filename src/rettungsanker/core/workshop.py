@@ -29,6 +29,7 @@ from .store import sync
 LIMIT = 1 << 30  # größere Dateien werden nicht repariert
 Similar = list[tuple[str, list[Gap]]]  # ähnliche Dateien, deren Kopf einen fehlenden ersetzen könnte, mit ihren Lücken
 Key = TypeVar("Key")
+Done = TypeVar("Done")
 
 
 @dataclass(slots=True)
@@ -64,9 +65,7 @@ def work(
     """
     from ..repair import NotRepairable, repair, siblings, verify
 
-    _, most = resource.getrlimit(resource.RLIMIT_AS)
-    memory = memory if most == resource.RLIM_INFINITY else min(memory, most)
-    resource.setrlimit(resource.RLIMIT_AS, (memory, most))
+    _limit(memory)
     try:
         data = Path(source).read_bytes()
         holes = find_zero_gaps(data) if gaps is None else gaps
@@ -94,20 +93,45 @@ def work(
         )
 
 
+@dataclass(slots=True)
+class Checked:
+    """Ergebnis einer Inhaltsprüfung"""
+
+    trouble: str  # was gegen einen heilen Inhalt spricht, sonst leer
+
+
+def check(name: str, source: str, memory: int) -> Checked | str:
+    """Läuft in einem Hilfsprozess. name: Name, nach dem sich die Dateiart richtet; source: Inhalt"""
+    from ..carve.check import trouble
+
+    _limit(memory)
+    try:
+        with open(source, "rb") as f:
+            return Checked(trouble(f, os.fstat(f.fileno()).st_size, name))
+    except (OSError, MemoryError) as e:
+        return str(e)
+
+
+def _limit(memory: int) -> None:
+    _, most = resource.getrlimit(resource.RLIMIT_AS)
+    memory = memory if most == resource.RLIM_INFINITY else min(memory, most)
+    resource.setrlimit(resource.RLIMIT_AS, (memory, most))
+
+
 def _begin(code: str) -> None:
     """Start eines Hilfsprozesses. Von der eingestellten Sprache weiß er nichts, und Strg+C behandelt das Hauptprogramm."""
     language.use(code)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
-class Workshop(Generic[Key]):
-    """Arbeitet Aufträge gleichzeitig ab: (Kennung, Angaben für work).
+class Workshop(Generic[Key, Done]):
+    """Arbeitet Aufträge gleichzeitig ab: (Kennung, Angaben für work). Eine Zeichenkette als Ergebnis heißt: gescheitert.
 
     Stürzt ein Prozess ab, verwirft Python alle Aufträge, die gerade laufen. Sie werden danach einzeln wiederholt: Wer
     dabei wieder abstürzt, war der Schuldige, und alle anderen Dateien werden trotzdem repariert.
     """
 
-    def __init__(self, workers: int, work: Callable[..., Fixed | str] = work):
+    def __init__(self, workers: int, work: Callable[..., Done | str]):
         self.workers, self.work = workers, work
         self._running: dict[Future, tuple[Key, tuple]] = {}
         self._suspects: list[tuple[Key, tuple]] = []
@@ -119,7 +143,7 @@ class Workshop(Generic[Key]):
         """
         return ProcessPoolExecutor(self.workers, multiprocessing.get_context("forkserver"), _begin, (language.current,))
 
-    def run(self, jobs: Iterator[tuple[Key, tuple]], tick: Callable[[], None]) -> Iterator[tuple[Key, Fixed | str]]:
+    def run(self, jobs: Iterator[tuple[Key, tuple]], tick: Callable[[], None]) -> Iterator[tuple[Key, Done | str]]:
         while True:
             self._fill(jobs)
             if not self._running:
@@ -200,7 +224,7 @@ def repair_files(
     es das Ergebnis schon, wird durchgezählt; sonst ist das ein Grund, nichts zu tun. gaps: bekannte Lücken, sonst
     gelten leere Stücke als solche.
     """
-    shop: Workshop[Path] | None = None
+    shop: Workshop[Path, Fixed] | None = None
     try:
         for path in paths:
             tick()
@@ -215,7 +239,7 @@ def repair_files(
                     continue
                 handle, draft = tempfile.mkstemp(prefix=".reparatur-", dir=home)
                 os.close(handle)
-                shop = shop or Workshop(1)
+                shop = shop or Workshop(1, work)
                 total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
                 _, result = next(
                     shop.run(iter([(path, (path.name, str(path), gaps, draft, _share(total, 1), None))]), tick)

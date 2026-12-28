@@ -5,20 +5,24 @@ Befehlszeile und Oberfläche benutzen beide diese Klasse; alle Sicherheitsregeln
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from .. import language
 from ..errors import Cancelled, RettungError, SafetyError, SourceGone, TargetError
 from ..fs import open_fs
 from ..fs.base import FileSystem, Node
+from ..fs.exfat import ExFat
+from ..fs.fat import Fat
+from ..fs.ntfs import Ntfs
 from ..fs.partition import Volume, find_volumes
 from ..language import tr
-from . import devices, health, report
+from . import devices, health, parts, report
 from . import gaps as gp
 from .blockmap import BlockMap, load_mapfile, mapfile_next_to
 from .finish import Finisher
@@ -28,6 +32,11 @@ from .reader import Reader
 from .rescue import FileRescue, Policy, Progress
 from .session import Session, free_name, numbered, safe_name
 from .source import BLOCK, DeviceSource, ImageSource, MapfileSource, Source
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from ..fs.traces import Traces
 
 WATCH = 600  # so oft (Sekunden) wird das Ziellaufwerk überprüft
 
@@ -42,7 +51,8 @@ class Opened(NamedTuple):
     @property
     def name(self) -> str:
         """Bezeichnung des Dateisystems, sonst die aus der Partitionstabelle. Dort heißt unter Windows meist jede gleich."""
-        return self.fs and self.fs.label or self.volume.label
+        name = self.fs and self.fs.label or self.volume.label
+        return " – ".join(x for x in (name, self.volume.past) if x)
 
 
 class Recovery:
@@ -74,7 +84,7 @@ class Recovery:
             and not session.get("partitionen")
             and session.db.execute("SELECT count(*) FROM auswahl").fetchone()[0]
         ):
-            session.set("partitionen", [[*used, ""]])  # Version 1.0.0 hielt Partitionen noch nicht auseinander
+            session.set("partitionen", [[*used[:2], ""]])  # Version 1.0.0 hielt Partitionen noch nicht auseinander
 
     # -- Beginn
     @classmethod
@@ -392,6 +402,7 @@ class Recovery:
             "kinds": set(job.get("arten") or ()) or None,
             "everywhere": bool(job.get("ueberall")),
             "within": job.get("bereich"),
+            "thorough": bool(job.get("gruendlich")),
         }
 
     def guard(self) -> None:
@@ -496,23 +507,26 @@ class Recovery:
         out = []
         for v in self.volumes():
             try:
-                out.append(Opened(v, open_fs(self.reader, v.start, v.size)))
+                out.append(Opened(v, parts.open_volume(self.reader, v)))
             except RettungError as e:
                 out.append(Opened(v, None, str(e)))
         return out
 
     def pick(self, found: Iterable[Opened]) -> FileSystem | None:
-        """Mit der zuletzt benutzten Partition weiterarbeiten, sonst mit der größten lesbaren"""
-        readable = [(x.volume.size, x.fs) for x in found if x.fs]
+        """Mit der zuletzt benutzten Partition weiterarbeiten, sonst mit der größten lesbaren, möglichst einer von heute"""
+        readable = [(not x.volume.lost, x.volume.size, x.fs) for x in found if x.fs]
         if not readable:
             return None
-        before = self.session.get("partition") or [None]
-        same = next((fs for _, fs in readable if fs.start == before[0]), None)
-        return self.use(same or max(readable, key=lambda x: x[0])[1])
+        start, _, number = [*(self.session.get("partition") or [None, None]), None][:3]
+        same = next((fs for _, _, fs in readable if (fs.start, fs.found) == (start, number)), None)
+        return self.use(same or max(readable, key=lambda x: x[:2])[2])
 
     def volumes(self) -> list[Volume]:
-        found = self._found = find_volumes(self.reader, self.tick)
-        lost = max((v.start + v.size for v in found), default=0) - self.reader.size
+        """Partitionen von heute, dahinter gelöschte und frühere"""
+        found, earlier = find_volumes(self.reader, self.tick), parts.found(self.session)
+        again = {v.start for v in earlier if (v.former or {}).get("art") == "ganz"}
+        found = self._found = [v for v in found if not (v.lost and v.start in again)] + earlier
+        lost = max((v.start + v.size for v in found if not v.lost), default=0) - self.reader.size
         if lost > 1 << 20 and not self._short:
             self._short = True
             self.session.log(
@@ -525,12 +539,12 @@ class Recovery:
         return found
 
     def open_volume(self, volume: Volume) -> FileSystem:
-        return self.use(open_fs(self.reader, volume.start, volume.size))
+        return self.use(parts.open_volume(self.reader, volume))
 
     def use(self, fs: FileSystem) -> FileSystem:
         """Mit dieser Partition weiterarbeiten, auch nach dem nächsten Öffnen der Sitzung"""
         self.fs = fs
-        self.session.set("partition", [fs.start, fs.volume_size])
+        self.session.set("partition", parts.mark(fs))
         return fs
 
     def reopen_volume(self) -> FileSystem:
@@ -538,7 +552,7 @@ class Recovery:
         saved = self.session.get("partition")
         if not saved:
             raise RettungError(tr("In dieser Sitzung wurde noch keine Partition ausgewählt."))
-        self.fs = open_fs(self.reader, *saved)
+        self.fs = parts.open_marked(self.session, self.reader, saved)
         return self.fs
 
     def _current(self) -> FileSystem | None:
@@ -573,10 +587,9 @@ class Recovery:
             fs = self.reopen_volume()  # erklärt, was fehlt
         self.guard()
         self._job("dateien", gruendlich=policy.thorough)
-        r = FileRescue(self.session, self.reader, fs, policy=policy, on_progress=on_progress)
+        r = self._rescue(fs, policy, on_progress)
         if fs and items:
-            number = next((f" {i}" for i, v in enumerate(self._found, 1) if v.start == fs.start), "")
-            r.select(items, f"Partition{number}{f' ({fs.label})' if fs.label else ''}".replace("/", "_"))
+            r.select(items, self._title(fs))
         try:
             r.run()
             self._job(None)
@@ -601,10 +614,7 @@ class Recovery:
             raise RettungError(tr("Steht nicht im Bericht dieser Rettung: {}", ", ".join(unknown)))
         self.guard()
         try:
-            r = FileRescue(
-                self.session, self.reader, self._current(), policy=Policy(thorough=thorough), on_progress=on_progress
-            )
-            return r.focus(paths, minutes)
+            return self._rescue(self._current(), Policy(thorough=thorough), on_progress).focus(paths, minutes)
         finally:
             self.reader.checkpoint()
 
@@ -629,21 +639,43 @@ class Recovery:
             * BLOCK
         )
 
-    def _used(self, doubt: bool = True) -> list[tuple[int, int]]:
-        """Belegte Bereiche aller Partitionen, soweit bekannt; doubt siehe FileSystem.used"""
-        used: list[tuple[int, int]] = []
+    def _current_systems(self) -> Iterator[tuple[Volume, FileSystem]]:
+        """Die heutigen Partitionen, soweit lesbar"""
         for v in self._found or self.volumes():
-            try:
-                used += open_fs(self.reader, v.start, v.size).used(doubt) or ()
-            except RettungError:
-                continue
+            if not v.lost:
+                with contextlib.suppress(RettungError):
+                    yield v, open_fs(self.reader, v.start, v.size)
+
+    def _used(self, doubt: bool = True) -> list[tuple[int, int]]:
+        """Belegte Bereiche aller heutigen Partitionen, soweit bekannt; doubt siehe FileSystem.used"""
+        used: list[tuple[int, int]] = []
+        for _, fs in self._current_systems():
+            used += fs.used(doubt) or ()
         return [(a, b - a) for a, b in gp.clip(gp.normalize((a, a + n) for a, n in used), 0, self.reader.size)]
 
     def _unused(self) -> list[gp.Gap]:
         """Alles, was zu keiner vorhandenen Datei gehört: freier Platz aller Partitionen, dazu gelöschte und unlesbare
         Partitionen
         """
-        return gp.complement([(a, a + n) for a, n in self._used(doubt=False)], self.reader.size)
+        free = gp.complement([(a, a + n) for a, n in self._used(doubt=False)], self.reader.size)
+        return gp.normalize([*free, *(x for _, fs in self._current_systems() for x in fs.leftovers())])
+
+    def _grid(self) -> Callable[[int], tuple[int, int]]:
+        """Raster der Cluster an einer Stelle des Laufwerks: (Verschiebung, Größe), (0, 0) außerhalb der Partitionen"""
+        grids = [
+            (v.start, v.start + v.size, (fs.start + fs.origin) % fs.cluster, fs.cluster)
+            for v, fs in self._current_systems()
+        ]
+        return lambda at: next(((rest, size) for a, b, rest, size in grids if a <= at < b), (0, 0))
+
+    def _title(self, fs: FileSystem) -> str:
+        """Ergebnisordner einer Partition"""
+        if fs.found is not None:
+            name = f"{self.session.tr('Früheres Dateisystem')} {fs.found + 1} ({fs.label or fs.kind})"
+        else:
+            number = next((f" {i}" for i, v in enumerate(self._found, 1) if v.start == fs.start and not v.lost), "")
+            name = f"Partition{number}{f' ({fs.label})' if fs.label else ''}"
+        return name.replace("/", "_")
 
     def search_files(
         self,
@@ -651,13 +683,15 @@ class Recovery:
         kinds: set[str] | None = None,
         everywhere: bool = False,
         within: tuple[int, int] | None = None,
+        thorough: bool = False,
         on_step: Callable[[int, int], None] = lambda a, b: None,
         on_progress: Callable[[Progress], None] = lambda p: None,
     ) -> int:
-        """Dateien ohne Verzeichnis suchen und retten. everywhere: auch dort, wo vorhandene Dateien liegen. within: nur
-        in diesem Bereich (Anfang, Größe)
+        """Dateien ohne Verzeichnis suchen und retten, dabei auch frühere Dateisysteme. everywhere: auch dort, wo
+        vorhandene Dateien liegen. within: nur in diesem Bereich (Anfang, Größe)
         """
-        from ..carve import as_file, search
+        from ..carve import Search, as_file
+        from ..fs.traces import Traces
 
         first, size = within or (0, self.reader.size)
         spots = [(0, self.reader.size)] if everywhere else self._unused()
@@ -674,15 +708,90 @@ class Recovery:
                 "warnung",
             )
         self.guard()
-        self._job("suchen", arten=sorted(kinds) if kinds else None, ueberall=everywhere, bereich=within)
-        r = FileRescue(self.session, self.reader, fs, policy=Policy(retries=1), on_progress=on_progress)
-        count = r.add_finds(
-            as_file(f, self.session.tr)
-            for f in search(self.reader, areas, kinds=kinds, tick=self.tick, on_step=on_step)
+        self._job(
+            "suchen",
+            arten=sorted(kinds) if kinds else None,
+            ueberall=everywhere,
+            bereich=within,
+            gruendlich=thorough,
         )
+        r = self._rescue(fs, Policy(retries=1, thorough=thorough), on_progress)
+        traces, unused = Traces(), self._unused() if everywhere else spots
+
+        def watch(at: int, rows: np.ndarray, heads: np.ndarray) -> None:
+            """Die Ordner der heutigen Dateisysteme sind keine Spuren."""
+            for a, b in gp.clip(unused, at, at + rows.nbytes):
+                i, k = -(-a // 512), b // 512
+                traces.feed(at + i * 512, rows[i:k], heads[i:k])
+
+        search = Search(
+            self.reader,
+            areas,
+            kinds=kinds,
+            grid=self._grid(),
+            watch=watch,
+            thorough=thorough,
+            tick=self.tick,
+            on_step=on_step,
+        )
+        count = r.add_finds(as_file(f, self.session.tr) for f in search.run())
         self.session.log(tr("Suche ohne Verzeichnis: {} gefunden", language.files(count)))
+        self._remember(traces)
+        if named := self._name_finds(r):
+            self.session.log(tr("Name und Ordner sind noch bekannt: {}", language.files(named)))
         r.run()
         self._job(None)
+        return count
+
+    def _rescue(self, fs: FileSystem | None, policy: Policy, on_progress: Callable[[Progress], None]) -> FileRescue:
+        return FileRescue(
+            self.session,
+            self.reader,
+            fs,
+            policy=policy,
+            on_progress=on_progress,
+            occupied=lambda: self._used(doubt=False),
+        )
+
+    def _remember(self, traces: Traces) -> None:
+        """Frühere Dateisysteme, auf die die Suche gestoßen ist, stehen ab jetzt bei den Partitionen."""
+        current = list(self._current_systems())
+        tables = [x for _, fs in current if isinstance(fs, Ntfs) for x in fs.table_areas()]
+        families = ((Ntfs, "NTFS"), (Fat, "FAT"), (ExFat, "exFAT"))
+        layouts = [
+            (kind, fs.cluster, fs.start + fs.origin)
+            for _, fs in current
+            for cls, kind in families
+            if isinstance(fs, cls)
+        ]
+        new = traces.volumes(
+            self.reader, known=[v for v, _ in current], current=tables, layouts=layouts, tick=self.tick
+        )
+        if not new:
+            return
+        parts.remember(self.session, new)
+        self._found = []
+        for v in new:
+            files_known = (v.former or {}).get("dateien")
+            self.session.log(
+                tr(
+                    "Früheres Dateisystem gefunden: {}{}",
+                    " ".join(x for x in (v.kind, v.label) if x),
+                    f" ({language.files(files_known)})" if files_known else "",
+                )
+            )
+
+    def _name_finds(self, r: FileRescue) -> int:
+        """Funde ohne Namen, die ein früheres Dateisystem oder die Liste der gelöschten Dateien kennt, bekommen ihn zurück"""
+        count, current = 0, [fs for _, fs in self._current_systems()]
+        for v in parts.found(self.session):
+            with contextlib.suppress(RettungError):
+                fs = parts.open_volume(self.reader, v)
+                count += r.give_names(fs, "", _all_files(fs, self.tick), self._title(fs))
+        for fs in current:
+            if fs.can_undelete:
+                gone = ((f"{folder}/{n.name}".lstrip("/"), n) for folder, n in fs.deleted(self.tick))
+                count += r.give_names(fs, self.session.tr("Gelöscht"), gone, self._title(fs))
         return count
 
     def rescue_image(
@@ -887,6 +996,25 @@ def match(fs: FileSystem, pattern: str, tick: Callable[[], None] = lambda: None)
         return False
 
     return [(p, out[p, i]) for p, i in sorted(out) if not inside(p)]
+
+
+def _all_files(fs: FileSystem, tick: Callable[[], None]) -> Iterator[tuple[str, Node]]:
+    """Alle Dateien samt Pfad, danach die gelöschten"""
+    stack, seen = [("", fs.root())], set()
+    while stack:
+        tick()
+        path, folder = stack.pop()
+        if folder.id in seen:
+            continue
+        seen.add(folder.id)
+        for n in fs.listdir(folder).nodes:
+            at = f"{path}/{n.name}".lstrip("/")
+            if n.is_dir:
+                stack.append((at, n))
+            else:
+                yield at, n
+    if fs.can_undelete:
+        yield from ((f"{folder}/{n.name}".lstrip("/"), n) for folder, n in fs.deleted(tick))
 
 
 def is_session(folder: Path) -> bool:

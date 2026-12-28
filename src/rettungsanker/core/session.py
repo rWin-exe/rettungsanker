@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS dateien (
     id INTEGER PRIMARY KEY, pfad TEXT UNIQUE, knoten TEXT, groesse INTEGER, mtime REAL, zustand TEXT, hinweis TEXT DEFAULT '',
     lage TEXT, fehlt INTEGER DEFAULT 0, ausgabe TEXT, repariert TEXT, bewertung TEXT);
 CREATE TABLE IF NOT EXISTS ordner (pfad TEXT PRIMARY KEY, schaeden INTEGER);
+CREATE TABLE IF NOT EXISTS geprueft (id INTEGER PRIMARY KEY);
 """
 RESERVED = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", re.I)
 

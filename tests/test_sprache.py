@@ -527,7 +527,7 @@ class Wechsel(Englisch):
             language.use(code)
             data, gaps = hilfe.punch(hilfe.text(3000).encode(), [1])
             (self.tmp / "a.txt").write_bytes(data)
-            shop = workshop.Workshop(1)
+            shop = workshop.Workshop(1, workshop.work)
             self.addCleanup(shop.stop)
             ((_, result),) = shop.run(
                 iter([(1, ("a.txt", str(self.tmp / "a.txt"), gaps, str(self.tmp / "b.txt"), 2 << 30, []))]),

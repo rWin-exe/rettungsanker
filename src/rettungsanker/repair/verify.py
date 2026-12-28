@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import bz2
 import gzip
 import io
+import lzma
+import re
 import shutil
 import sqlite3
 import struct
@@ -11,7 +14,9 @@ import subprocess
 import tempfile
 import zipfile
 import zlib
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from ..language import tr
@@ -101,17 +106,58 @@ def _tool(d: bytes, suffix: str, *command: str) -> tuple[int, str] | None:
 
 
 def _archive(d: bytes) -> Verdict:
-    r = _tool(d, ".7z" if d[:2] == b"7z" else ".rar", "7z", "t", "-y", "-p-", "-bd")
-    return (
-        Verdict(None, text=tr("Programm 7z fehlt"))
-        if r is None
-        else Verdict(r[0] == 0, True, tr("alle Prüfsummen stimmen") if r[0] == 0 else tr("Archiv beschädigt"))
-    )
+    from ..carve import archives
+    from ..carve.view import measure
+
+    ext, how = (".7z", archives.seven) if d[:2] == b"7z" else (".rar", archives.rar)
+    r = _tool(d, ext, "7z", "t", "-y", "-p-", "-bd")
+    if r is None:
+        return Verdict(None, text=tr("Programm 7z fehlt"))
+    if r[0] == 0:
+        return Verdict(True, True, tr("alle Prüfsummen stimmen"))
+    if ext == ".rar" and not _unpacks_rar():
+        return Verdict(None, text=tr("nicht prüfbar, das Programm 7z kennt hier keine gepackten RAR-Archive"))
+    shape = measure(how, io.BytesIO(d), len(d))
+    if shape and (not shape.sure or shape.size <= len(d)):  # der Aufbau stimmt; kann 7z den Inhalt überhaupt lesen?
+        listing = _tool(d, ext, "7z", "l", "-slt", "-y", "-p-")
+        if listing is None or listing[0] or "Encrypted = +" in listing[1]:
+            return Verdict(None, text=tr("nicht prüfbar, das Archiv ist verschlüsselt oder zu neu für 7z"))
+    return Verdict(False, True, tr("Archiv beschädigt"))
+
+
+@cache
+def _unpacks_rar() -> bool:
+    """Bei Debian und Ubuntu steckt das in einem eigenen Paket. 40301 bis 40305 sind die Kennungen der Verfahren."""
+    r = subprocess.run(["7z", "i"], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+    return bool(re.search(r"\b4030[1-5]\b", r.stdout))
+
+
+def _streams(d: bytes) -> bool:
+    """Lassen sich die gepackten Teile und Fotos eines PDFs entpacken?"""
+    at = 0
+    while m := re.compile(rb"(?<!end)stream\r?\n").search(d, at):
+        about = d[max(at, m.start() - 2000) : m.start()]
+        about = about[about.rfind(b" obj") + 1 :]
+        at = d.find(b"endstream", m.end())
+        if at < 0:
+            return False
+        filters = re.search(rb"/Filter\s*\[?\s*((?:/\w+\s*)+)", about)
+        how = filters[1].split() if filters else []
+        if how == [b"/FlateDecode"]:
+            try:
+                zlib.decompressobj().decompress(d[m.end() : at])
+            except zlib.error:
+                return False
+        elif how == [b"/DCTDecode"] and _jpeg(d[m.end() : at]).good is False:
+            return False
+    return True
 
 
 def _pdf(d: bytes) -> Verdict:
     if b"%%EOF" not in d[-2048:]:
         return Verdict(False, False, tr("Dateiende fehlt"))
+    if b"/Encrypt" not in d and not _streams(d):
+        return Verdict(False, True, tr("Inhalt beschädigt"))
     r = _tool(d, ".pdf", "qpdf", "--check")
     return (
         Verdict(None, text=tr("Programm qpdf fehlt"))
@@ -135,6 +181,38 @@ def _sqlite(d: bytes) -> Verdict:
     return Verdict(
         text == "ok", False, tr("Datenbank in Ordnung") if text == "ok" else tr("Datenbank beschädigt ({})", text[:60])
     )
+
+
+def _unpack(d: bytes, how: Callable[[], bz2.BZ2Decompressor | lzma.LZMADecompressor]) -> Verdict:
+    """bz2 und xz: Jeder Abschnitt hat eine Prüfsumme."""
+    try:
+        while d.strip(b"\0"):
+            x = how()
+            while not x.eof:
+                x.decompress(d, 1 << 20)
+                if x.needs_input and not x.eof:
+                    return Verdict(False, True, tr("Dateiende fehlt"))
+                d = b""
+            d = x.unused_data
+        return Verdict(True, True, tr("alle Prüfsummen stimmen"))
+    except (OSError, lzma.LZMAError):
+        return Verdict(False, True, tr("Prüfsumme falsch"))
+
+
+def _picture(d: bytes) -> Verdict:
+    """GIF und WebP: Ob alle Bilder darin ganz sind, zeigt das Entpacken."""
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(d)) as im:
+            for k in range(getattr(im, "n_frames", 1)):
+                im.seek(k)
+                im.load()
+        return Verdict(True, False, tr("Bild vollständig lesbar"))
+    except Image.DecompressionBombError:
+        return Verdict(None, text=tr("für die Prüfung reicht der Arbeitsspeicher nicht"))
+    except (OSError, EOFError, SyntaxError, ValueError):
+        return Verdict(False, False, tr("Bilddaten unvollständig"))
 
 
 def _boxes(d: bytes) -> Verdict:
@@ -211,6 +289,12 @@ def _verify(data: bytes, name: str) -> Verdict:
         return _sqlite(data)
     if data[4:8] == b"ftyp":
         return _boxes(data)
+    if data[:3] == b"BZh":
+        return _unpack(data, bz2.BZ2Decompressor)
+    if data[:6] == b"\xfd7zXZ\0":
+        return _unpack(data, lzma.LZMADecompressor)
+    if data[:4] == b"GIF8" or (data[:4] == b"RIFF" and data[8:12] == b"WEBP"):
+        return _picture(data)
     if name.rpartition(".")[2].casefold() in ("xml", "svg", "resx", "csproj", "xhtml"):
         import xml.parsers.expat
 

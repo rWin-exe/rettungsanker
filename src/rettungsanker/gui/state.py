@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..core import devices, report
+from ..core import devices, parts, report
 from ..core.health import Advice, Health, Probe
 from ..core.recovery import Opened, Recovery
 from ..core.source import BLOCK
@@ -46,6 +46,7 @@ class Result:
     source: bool  # Ist das Laufwerk da?
     saved: bool  # das ganze Laufwerk ist gelesen
     left_out: int  # so viele Bytes blieben in Fehlerzonen ungelesen
+    former: int  # so viele frühere Dateisysteme hat eine Suche gefunden
 
     @property
     def unfinished(self) -> bool:
@@ -63,4 +64,5 @@ def standing(r: Recovery) -> Result:
         r.source is not None,
         r.saved,
         r.reader.map.dead * BLOCK,
+        len(parts.found(r.session)),
     )

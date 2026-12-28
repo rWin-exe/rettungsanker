@@ -202,6 +202,7 @@ def parser() -> argparse.ArgumentParser:
     )
     _option(q, "--typ", default="", metavar=tr("TYP"), help=tr("nur diese Endungen, z. B. jpg,png,pdf,zip"))
     _option(q, "--ueberall", action="store_true", help=tr("auch dort suchen, wo vorhandene Dateien liegen"))
+    _thorough(q)
 
     q = with_source("geloescht", tr("Gelöschte Dateien anzeigen oder retten"))
     _several(q, "--pfad", tr("MUSTER"), default=[], help=tr("nur diese retten; ohne Angabe nur anzeigen"))

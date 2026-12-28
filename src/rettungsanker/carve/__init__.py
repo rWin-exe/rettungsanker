@@ -1,375 +1,369 @@
 """Dateien ohne Verzeichnis finden: am typischen Dateianfang erkennen und die Länge aus dem Aufbau bestimmen.
 
-Das klappt für zusammenhängend gespeicherte Dateien. Namen und Ordner sind verloren; die Funde heißen nach ihrer Lage.
+Vieles davon hat PhotoRec vorgemacht: Dateien beginnen nur an Clustergrenzen; was schon gefunden ist, kann nicht zu einer
+anderen Datei gehören; und eine Datei, die um andere herum liegt, lässt sich zusammensetzen, wenn man diese überspringt.
 """
 
 from __future__ import annotations
 
-import re
-import struct
+import time
+from bisect import bisect_left, bisect_right, insort
+from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.gaps import Gap, clip, complement, normalize, overlaps, subtract
 from ..core.reader import Reader
 from ..core.source import BLOCK
+from ..core.zones import Effort
 from ..fs.base import FOUND, Extent, Layout, Node
+from .kinds import EXTENSIONS, QUIET, SAME, Index, Kind, choose
+from .view import BROKEN, Shape, View
 
 WINDOW = 4 << 20
-LIMIT = 4 << 30
+SECTOR = 512
+LONGEST = 64 << 20  # weiter reicht eine Datei nicht, deren Ende unbekannt ist
+MANY = 5000  # aus so vielen Stücken wird eine Datei höchstens zusammengesetzt
+Parts = list[tuple[int, int]]
 
 
 @dataclass(slots=True)
 class Find:
-    offset: int
-    size: int
+    parts: Parts  # wo sie liegt (Lage, Länge), hintereinander
+    shape: Shape
     ext: str
-    sure: bool  # Länge aus dem Aufbau bestimmt (sonst geschätzt)
+    pieces: int = field(default=1)
+
+    @property
+    def offset(self) -> int:
+        return self.parts[0][0]
+
+    @property
+    def size(self) -> int:
+        return self.shape.size
+
+    @property
+    def sure(self) -> bool:
+        """Ende aus dem Aufbau bestimmt, sonst ist die Länge geschätzt"""
+        return self.shape.sure
 
 
-class View:
-    """Bequemes Lesen ab einer Stelle; liefert auch bei Lücken Daten (Nullen) und merkt sich, ob etwas fehlte."""
+class Search:
+    """Eine Suche über Bereiche des Laufwerks"""
 
-    def __init__(self, reader: Reader, start: int):
-        self.reader, self.start, self.end = reader, start, reader.size - start
-        self._at, self._data = -1, b""
+    def __init__(
+        self,
+        reader: Reader,
+        areas: Parts | None = None,
+        *,
+        kinds: set[str] | None = None,
+        grid: Callable[[int], tuple[int, int]] = lambda offset: (0, 0),
+        watch: Callable[[int, np.ndarray, np.ndarray], None] | None = None,
+        thorough: bool = False,
+        tick: Callable[[], None] = lambda: None,
+        on_step: Callable[[int, int], None] = lambda done, total: None,
+    ):
+        """areas: (Anfang, Länge), z. B. nur die freien Bereiche. kinds: nur diese Endungen. grid: Raster der Cluster
+        an einer Stelle (Verschiebung, Größe), Größe 0: unbekannt. watch: bekommt alles Gelesene zu sehen (Anfang,
+        Sektoren, deren erste vier Bytes). thorough: auch Fehlerzonen ganz lesen, in denen keine Stichprobe lesbar war
+        """
+        self.reader, self.tick, self.on_step = reader, tick, on_step
+        self.areas = [(a, n) for a, n in ([(0, reader.size)] if areas is None else areas) if n > 0]
+        self.free = normalize((a, a + n) for a, n in self.areas)
+        self.used = complement(self.free, reader.size)  # hier liegen vorhandene Dateien
+        self.kinds, self.grid, self.watch, self.thorough = kinds, grid, watch, thorough
+        self.index = Index(choose(kinds))
+        self.taken: list[Gap] = []  # Bereiche sicher vermessener Funde, aufsteigend
+        self.maybe: list[tuple[int, int, str]] = []  # Bereiche der zurückgestellten samt Endung, aufsteigend
+        self.starts: list[tuple[int, str]] = []  # Anfänge aller Funde, bei zurückgestellten samt Endung, aufsteigend
+        self.usual: tuple[int, int] | None = None  # Raster der Cluster, gelernt an den Funden
+        self.open: list[tuple[Find, Kind]] = []  # ihre Länge ist noch unsicher
+        self.aside: list[tuple[Find, Kind]] = []  # beginnen an einer ungewöhnlichen Stelle
+        self.loose: list[tuple[Find, Kind]] = []  # vielleicht nur die Fortsetzung einer anderen Datei
+        self.rows = Counter[int]()  # so viele Funde beginnen an dieser Stelle eines 4-KB-Stücks
 
-    def __call__(self, at: int, n: int) -> bytes:
-        if at < 0 or at >= self.end:
-            return b""
-        if not self._at <= at <= at + n <= self._at + len(self._data):
-            want = max(n, 1 << 18)
-            self.reader.fetch(self.start + at, min(want, self.end - at))
-            self._at, self._data = at, self.reader.get(self.start + at, want)[0]
-        return self._data[at - self._at : at - self._at + n]
-
-    def find(self, what: bytes, at: int, limit: int) -> int:
-        step = 1 << 20
-        while at < min(limit, self.end):
-            d = self(at, step + len(what))
-            i = d.find(what)
-            if i >= 0:
-                return at + i
-            if len(d) < step:
-                return -1
-            at += step
-        return -1
-
-
-# -- Länge je Dateityp; None = kein gültiger Anfang, negativ = geschätzt
-def _jpeg(v: View) -> int | None:
-    o, frames = 2, 0
-    while True:
-        h = v(o, 4)
-        if len(h) < 4 or h[0] != 0xFF:
-            return None if o < 100 else -o
-        kind = h[1]
-        if kind == 0xFF:
-            o += 1
-            continue
-        if kind == 0xD9:
-            return o + 2
-        if kind == 0xD8 or 0xD0 <= kind <= 0xD7 or kind == 1:
-            o += 2
-            continue
-        n = struct.unpack(">H", h[2:4])[0]
-        if n < 2:
-            return None
-        o += 2 + n
-        frames += kind in (0xC0, 0xC1, 0xC2)
-        if kind == 0xDA:
-            if not frames:
-                return None
-            while True:  # Bilddaten bis zur nächsten echten Marke überspringen
-                d = np.frombuffer(v(o, 1 << 18), np.uint8)
-                if len(d) < 2:
-                    return -o
-                hit = np.flatnonzero(
-                    (d[:-1] == 0xFF) & (d[1:] != 0) & (d[1:] != 0xFF) & ((d[1:] < 0xD0) | (d[1:] > 0xD7))
-                )
-                if len(hit):
-                    o += int(hit[0])
-                    break
-                if len(d) < 1 << 18 or o > 200 << 20:
-                    return -o
-                o += len(d) - 1
-
-
-def _png(v: View) -> int | None:
-    o = 8
-    while o < 1 << 30:
-        h = v(o, 8)
-        if len(h) < 8 or not h[4:].isalpha():
-            return None if o == 8 else -o
-        o += 12 + struct.unpack(">I", h[:4])[0]
-        if h[4:] == b"IEND":
-            return o
-    return None
-
-
-def _gif(v: View) -> int | None:
-    h = v(0, 13)
-    o = 13 + (3 << (h[10] & 7) + 1 if h[10] & 0x80 else 0)
-    while o < 100 << 20:
-        k = v(o, 1)
-        if k == b";":
-            return o + 1
-        if k == b"!":
-            o += 2
-        elif k == b",":
-            f = v(o + 9, 1)
-            o += 11 + (3 << (f[0] & 7) + 1 if f and f[0] & 0x80 else 0)
-        else:
-            return None if o < 800 else -o
-        while (n := v(o, 1)) and n != b"\0":
-            o += n[0] + 1
-        o += 1
-    return None
-
-
-def _boxes(v: View) -> int | None:
-    o, seen = 0, set()
-    while o < LIMIT * 16:
-        h = v(o, 16)
-        if len(h) < 8:
-            break
-        n, kind = struct.unpack(">I4s", h[:8])
-        if n == 1 and len(h) == 16:
-            n = struct.unpack(">Q", h[8:])[0]
-        if n < 8 or not re.fullmatch(rb"[a-zA-Z0-9 \xa9]{4}", kind) or (kind not in KNOWN_BOXES and b"moov" in seen):
-            break
-        seen.add(kind)
-        o += n
-    return o if b"moov" in seen and b"mdat" in seen else -o if b"mdat" in seen else None
-
-
-KNOWN_BOXES = set(b"ftyp moov mdat free skip wide uuid udta meta moof mfra sidx styp pdin".split())
-
-
-def _riff(v: View) -> int | None:
-    n, kind = struct.unpack("<I4s", v(4, 8))
-    return n + 8 if kind in (b"WAVE", b"AVI ", b"WEBP") and n > 20 else None
-
-
-def _zip(v: View) -> int | None:
-    o = 0
-    while o < LIMIT:  # Einträge nacheinander, dann das Verzeichnis
-        h = v(o, 46)
-        if h[:4] == b"PK\x03\x04":
-            flags, _, _, _, _, packed, _, a, b = struct.unpack("<HHHHIIIHH", h[6:30])
-            o += 30 + a + b + packed
-            if flags & 8 and not packed:
-                e = v.find(b"PK\x07\x08", o, o + (512 << 20))
-                if e < 0:
-                    return None if o < 200 else -o
-                o = e + 16
-        elif h[:4] == b"PK\x01\x02":
-            a, b, c = struct.unpack("<HHH", h[28:34])
-            o += 46 + a + b + c
-        elif h[:4] == b"PK\x05\x06":
-            return o + 22 + struct.unpack("<H", h[20:22])[0]
-        elif h[:4] in (b"PK\x06\x06", b"PK\x06\x07"):
-            o += 56 if h[3] == 6 else 20
-        elif h[:4] == b"PK\x07\x08":
-            o += 16
-        else:
-            return None if o < 200 else -o
-    return None
-
-
-def _pdf(v: View) -> int | None:
-    last, o = -1, 0
-    while (e := v.find(b"%%EOF", o, o + (64 << 20))) >= 0:
-        last = o = e + 5
-        tail = v(last, 4096).lstrip(b"\r\n")  # spätere Änderungen werden hinten angehängt
-        if not re.match(rb"(\d+ \d+ obj|xref|startxref|%)", tail):
-            break
-    return last + 1 if last > 0 else -(8 << 20)
-
-
-def _ole(v: View) -> int | None:
-    h = v(0, 80)
-    sector, fats = 1 << struct.unpack("<H", h[30:32])[0], struct.unpack("<I", h[44:48])[0]
-    if sector not in (512, 4096) or not 0 < fats < 20000:
-        return None
-    end = 0
-    for k in range(min(fats, 109)):
-        at = struct.unpack("<I", v(76 + 4 * k, 4))[0]
-        table = np.frombuffer(v((at + 1) * sector, sector), "<u4")
-        used = np.flatnonzero(table != 0xFFFFFFFF)
-        if len(used):
-            end = k * sector // 4 + int(used[-1]) + 1
-    return (end + 1) * sector if fats <= 109 and end else -(fats * sector // 4 * sector)
-
-
-def _sqlite(v: View) -> int | None:
-    h = v(0, 32)
-    page, count = struct.unpack(">H", h[16:18])[0], struct.unpack(">I", h[28:32])[0]
-    page = 65536 if page == 1 else page
-    return page * count if page >= 512 and count else None
-
-
-def _psd(v: View) -> int | None:
-    h = v(0, 30)
-    ch, height, width, depth = struct.unpack(">HIIH", h[12:24])
-    if h[4:6] != b"\0\1" or not 0 < ch < 57 or not 0 < height < 30001 or not 0 < width < 30001:
-        return None
-    o = 26
-    for _ in range(3):
-        o += 4 + struct.unpack(">I", v(o, 4))[0]
-    kind = v(o, 2)
-    if kind == b"\0\1":
-        n = height * ch
-        return o + 2 + 2 * n + int(np.frombuffer(v(o + 2, 2 * n), ">u2").astype(np.int64).sum())
-    return o + 2 + height * ch * ((width * depth + 7) // 8) if kind == b"\0\0" else None
-
-
-def _seven(v: View) -> int | None:
-    a, b = struct.unpack("<QQ", v(12, 16))
-    return 32 + a + b if a + b < 1 << 40 else None
-
-
-def _mp3(v: View) -> int | None:
-    n = v(6, 4)
-    o = 10 + (n[0] << 21 | n[1] << 14 | n[2] << 7 | n[3])
-    start, rates = o, (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)
-    while o < 1 << 30:
-        h = v(o, 4)
-        if len(h) < 4 or h[0] != 0xFF or h[1] & 0xFE != 0xFA or not rates[h[2] >> 4] or (h[2] >> 2 & 3) == 3:
-            break
-        o += 144000 * rates[h[2] >> 4] // (44100, 48000, 32000)[h[2] >> 2 & 3] + (h[2] >> 1 & 1)
-    return o if o > start + 2000 else None
-
-
-def _bmp(v: View) -> int | None:
-    n, _, data, head = struct.unpack("<IIII", v(2, 16))
-    return n if 54 <= data < 4096 and head in (40, 52, 56, 108, 124) and data < n < 1 << 30 else None
-
-
-KINDS: tuple[tuple[str, int, bytes, Callable[[View], int | None]], ...] = (
-    ("jpg", 0, b"\xff\xd8\xff", _jpeg),
-    ("png", 0, b"\x89PNG\r\n\x1a\n", _png),
-    ("gif", 0, b"GIF8", _gif),
-    ("pdf", 0, b"%PDF-", _pdf),
-    ("zip", 0, b"PK\x03\x04", _zip),
-    ("mp4", 4, b"ftyp", _boxes),
-    ("wav", 0, b"RIFF", _riff),
-    ("doc", 0, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", _ole),
-    ("sqlite", 0, b"SQLite format 3\0", _sqlite),
-    ("psd", 0, b"8BPS", _psd),
-    ("7z", 0, b"7z\xbc\xaf\x27\x1c", _seven),
-    ("mp3", 0, b"ID3", _mp3),
-    ("bmp", 0, b"BM", _bmp),
-)
-
-
-FAMILY = {
-    **dict.fromkeys("docx xlsx pptx odt ods odp epub jar apk".split(), "zip"),
-    **dict.fromkeys(("m4a", "mov", "heic"), "mp4"),
-    **dict.fromkeys(("avi", "webp"), "wav"),
-    # genauere Endung -> Art, an deren Dateianfang sie zunächst erkannt wird
-    **dict.fromkeys(("xls", "ppt"), "doc"),
-}
-
-
-# enthalten oft andere Dateien, etwa Bilder
-COMPOUND = set("docx xlsx pptx odt ods odp zip pdf psd jar apk epub".split())
-
-
-def _extension(ext: str, v: View) -> str:
-    if ext == "zip":
-        d = v(0, 6000)
-        for mark, e in (
-            (b"word/", "docx"),
-            (b"xl/", "xlsx"),
-            (b"ppt/", "pptx"),
-            (b"opendocument.text", "odt"),
-            (b"opendocument.spreadsheet", "ods"),
-            (b"opendocument.presentation", "odp"),
-            (b"epub+zip", "epub"),
-            (b"META-INF/MANIFEST", "jar"),
-            (b"AndroidManifest", "apk"),
-        ):
-            if mark in d:
-                return e
-    if ext == "wav":
-        return {b"WAVE": "wav", b"AVI ": "avi", b"WEBP": "webp"}.get(v(8, 4), "wav")
-    if ext == "mp4":
-        brand = v(8, 4)
-        return (
-            "m4a"
-            if brand.startswith(b"M4A")
-            else "mov"
-            if brand == b"qt  "
-            else "heic"
-            if brand in (b"heic", b"mif1")
-            else "mp4"
-        )
-    if ext == "doc":
-        d = v(0, 1 << 16)
-        return "xls" if b"W\0o\0r\0k\0b\0o\0o\0k" in d else "ppt" if b"P\0o\0w\0e\0r\0P\0o\0i\0n\0t" in d else "doc"
-    return ext
-
-
-def search(
-    reader: Reader,
-    areas: list[tuple[int, int]] | None = None,
-    *,
-    kinds: set[str] | None = None,
-    step: int = 512,
-    tick: Callable[[], None] = lambda: None,
-    on_step: Callable[[int, int], None] = lambda done, total: None,
-) -> Iterator[Find]:
-    """Bereiche nach Dateianfängen absuchen. areas: (Anfang, Länge), z. B. nur die freien Bereiche. kinds: nur diese
-    Endungen; "zip" schließt docx usw. ein
-    """
-    areas = [(0, reader.size)] if areas is None else areas
-    total, done = sum(n for _, n in areas), 0
-    wanted = [k for k in KINDS if kinds is None or k[0] in kinds or any(FAMILY.get(x) == k[0] for x in kinds)]
-    for start, length in areas:
-        at, end, resume = start // step * step, min(start + length, reader.size), 0
-        while at < end:
-            tick()
-            n = min(WINDOW, end - at)
-            reader.fetch(at, n)
-            data, _ = reader.get(at, n)
-            a = np.frombuffer(data[: len(data) // step * step], np.uint8).reshape(-1, step)
-            hits = []
-            for ext, shift, magic, measure in wanted:
-                m = np.frombuffer(magic, np.uint8)
-                hits += [
-                    (at + row * step, ext, measure)
-                    for row in np.flatnonzero((a[:, shift : shift + len(m)] == m).all(1)).tolist()
-                ]
-            for offset, ext, measure in sorted(hits, key=lambda h: h[0]):
-                if offset < resume:
-                    continue  # liegt in einem schon gefundenen, sicher vermessenen Fund
-                v = View(reader, offset)
-                try:
-                    size = measure(v)
-                except (struct.error, IndexError, ValueError):
-                    size = None
-                if size is None or abs(size) < 64:
-                    continue
-                found = Find(offset, min(abs(size), reader.size - offset), _extension(ext, v), size > 0)
-                if kinds is not None and not {ext, found.ext} & kinds:
-                    continue
-                if found.sure and found.ext in COMPOUND:
-                    resume = max(resume, offset + found.size)  # eingebettete Bilder nicht einzeln melden
-                yield found
-            at += n
+    def run(self) -> Iterator[Find]:
+        """Funde, sobald sie feststehen. Einer mit unsicherer Länge kann später noch einmal kommen, dann vollständig."""
+        total, done = sum(n for _, n in self.areas), 0
+        for at, n in self.reader.zones.windows(self.areas, WINDOW, thorough=self.thorough):
+            self.tick()
+            data, _ = self.reader.get(at, n)
+            skip = -at % SECTOR
+            rows = np.frombuffer(data[skip : skip + (len(data) - skip) // SECTOR * SECTOR], np.uint8).reshape(
+                -1, SECTOR
+            )
+            if self.watch and len(rows):
+                self.watch(at + skip, rows, rows[:, :4].copy().view("<u4").ravel())
+            for row, kind in self.index.hits(rows) if len(rows) else ():
+                yield from self._look(at + skip + (row - kind.offset // SECTOR) * SECTOR, kind)
             done += n
-            on_step(done, total)
+            self.on_step(min(done, total), total)
+        yield from self._odd()
+        yield from self._again()
+        loose, self.loose = sorted(self.loose, key=lambda x: x[0].offset), []
+        for find, kind in loose:  # der Reihe nach: Jeder kann die folgenden als Fortsetzung enthalten
+            self.tick()
+            if not self._inside(find.offset):
+                yield from self._accept(find, kind)
+                yield from self._again()
+        self.on_step(total, total)
+
+    # -- Fundstellen
+    def _look(self, offset: int, kind: Kind) -> Iterator[Find]:
+        if offset < 0 or self._inside(offset):
+            return
+        find = self._measure(offset, kind)
+        if find is None:
+            return
+        row = offset % BLOCK
+        self.rows[row] += find.sure
+        if not self._aligned(offset) and self.rows[row] < 3:
+            self.aside.append((find, kind))
+            return
+        yield from self._accept(find, kind)
+
+    def _accept(self, find: Find, kind: Kind) -> Iterator[Find]:
+        shape = find.shape
+        proven = 0 if not shape.sure else shape.size if shape.checked is None else shape.checked
+        if shape.loose:
+            shape.loose = False
+            self.loose.append((find, kind))
+            insort(self.starts, (find.offset, find.ext))
+            for a, n in find.parts:
+                insort(self.maybe, (a, a + min(n, max(proven, 1)), find.ext))
+            return
+        insort(self.starts, (find.offset, ""))
+        self._take(find, proven)  # nur was bestätigt ist, kann keine andere Datei enthalten
+        if proven < shape.size or shape.open_end:
+            self.open.append((find, kind))
+        yield find
+
+    def _take(self, find: Find, size: int) -> None:
+        at = 0
+        for a, n in find.parts:
+            if size > at:
+                insort(self.taken, (a, a + min(n, size - at)))
+            at += n
+
+    def _inside(self, offset: int) -> bool:
+        """Liegt die Stelle in einem bestätigten Fund? Dann ist es ein Bild aus einem Dokument oder Archiv."""
+        i = bisect_left(self.starts, (offset, ""))
+        if self.starts[i : i + 1] == [(offset, "")]:
+            return False
+        i = bisect_right(self.taken, (offset, 1 << 63)) - 1
+        return any(a <= offset < b for a, b in self.taken[max(0, i - 2) : i + 1])
+
+    def _odd(self) -> Iterator[Find]:
+        """Funde abseits der Clustergrenzen zählen, wenn ihr Aufbau vollständig ist oder mehrere dieselbe Lage haben, etwa
+        aus der Zeit vor einer anderen Partitionierung.
+        """
+        aside, self.aside = self.aside, []
+        for find, kind in aside:
+            if not self._inside(find.offset) and (find.sure or self.rows[find.offset % BLOCK] >= 3):
+                yield from self._accept(find, kind)
+
+    def _aligned(self, offset: int) -> bool:
+        """Könnte hier ein Cluster beginnen? Außerhalb bekannter Dateisysteme gilt das übliche Raster von 4 KB."""
+        rest, size = self.grid(offset)
+        return (offset - rest) % min(size or BLOCK, BLOCK) == 0
+
+    # -- Vermessen
+    def _measure(self, offset: int, kind: Kind) -> Find | None:
+        """Erst so, als läge die Datei am Stück, dann mit der Blockliste von ext2 und ext3, zuletzt in Stücken um das
+        herum, was vorhandenen Dateien gehört
+        """
+        find = self._try([(offset, self.reader.size - offset)], kind)
+        if find is None and len(kind.magic) < 3:  # so kurze Kennungen kommen überall zufällig vor
+            return None
+        if (parts := self._mapped(offset)) and (mapped := self._try(parts, kind)) and mapped.sure:
+            mapped.shape.checked, mapped.shape.open_end = None, False  # das Dateisystem selbst sagt, wo sie liegt
+            return mapped
+        free = find is not None and find.sure and not any(overlaps(self.used, a, a + n) for a, n in find.parts)
+        if free or not self.used:
+            return find
+        other = self._try(parts, kind) if (parts := self._around(offset, self.free)) else None
+        return other if other and (find is None or (other.sure, other.size) > (False, find.size)) else find
+
+    def _try(self, parts: Parts, kind: Kind) -> Find | None:
+        view = View(self.reader, parts)
+        try:
+            shape = kind.measure(view)
+        except BROKEN:  # bei einer langen Kennung stimmt der Anfang, und der Rest liegt woanders
+            shape = Shape(0, False) if len(kind.magic) > 3 else None
+        if shape is None:
+            return None
+        if not shape.size:
+            shape.size = self._quiet(view)
+        if shape.size > view.end:
+            shape.size, shape.sure = view.end, False
+        ext = shape.ext or kind.ext
+        if shape.size < 40 or (ext in QUIET if self.kinds is None else not {ext, kind.ext} & self.kinds):
+            return None
+        return Find(view.where(0, shape.size), shape, ext)
+
+    @staticmethod
+    def _quiet(view: View) -> int:
+        """Ohne erkennbares Ende: bis zum ersten leeren Stück"""
+        at = 0
+        while at < min(LONGEST, view.end):
+            data = view(at, 1 << 18)
+            whole = np.frombuffer(data[: len(data) // BLOCK * BLOCK], np.uint8).reshape(-1, BLOCK)
+            if len(empty := np.flatnonzero(~whole.any(1))):
+                at += int(empty[0]) * BLOCK
+                break
+            at += len(data)
+        return min(at, LONGEST, view.end)
+
+    @staticmethod
+    def _around(offset: int, free: list[Gap]) -> Parts:
+        """Von offset an nur durch freie Bereiche"""
+        i = bisect_right(free, (offset, 1 << 63)) - 1
+        if i < 0 or free[i][1] <= offset:
+            return []
+        return [(offset, free[i][1] - offset), *((a, b - a) for a, b in free[i + 1 : i + MANY])]
+
+    def _mapped(self, offset: int) -> Parts:
+        """ext2 und ext3 legen nach zwölf Blöcken eine Liste der weiteren mitten zwischen die Daten. Sie verrät sich an
+        aufsteigenden Nummern und sagt zugleich, wo es weitergeht.
+        """
+        for size in (4096, 2048, 1024):
+            at = offset + 12 * size
+            table = self._numbers(at, size)
+            # die Nummern zählen ab dem Anfang des Dateisystems, und die erste meint den Block gleich dahinter
+            if table is None or int(table[0]) * size > at + size:
+                continue
+            place = lambda block, base=at + size, first=int(table[0]), size=size: base + (block - first) * size
+            blocks, lists, more = [table], [], place(int(table[-1])) + size
+            if len(table) == size // 4:  # die Liste ist voll: Es folgen eine Liste von Listen und deren erste
+                upper = self._numbers(more, size, upper=True)
+                lists = [place(int(b)) for b in upper] if upper is not None else []
+            for spot in lists:
+                if (part := self._numbers(spot, size)) is None:
+                    break
+                blocks.append(part)
+            parts = [(offset, 12 * size)]
+            for block in np.concatenate(blocks).tolist():
+                a = place(block)
+                if a < 0 or a + size > self.reader.size:
+                    break
+                if sum(parts[-1]) == a:
+                    parts[-1] = (parts[-1][0], parts[-1][1] + size)
+                else:
+                    parts.append((a, size))
+            return parts
+        return []
+
+    def _numbers(self, at: int, size: int, *, upper: bool = False) -> np.ndarray | None:
+        """Liste von Blocknummern, die überwiegend um eins steigen, am Ende höchstens Nullen. upper: Es ist eine Liste von
+        Listen
+        """
+        if at + size > self.reader.size:
+            return None
+        self.reader.fetch(at, size, Effort.QUICK)
+        data, gaps = self.reader.get(at, size)
+        if gaps:
+            return None
+        table = np.frombuffer(data, "<u4").astype(np.int64)
+        used = int(np.count_nonzero(table))
+        if not used or table[used:].any() or not table[:used].all():
+            return None
+        steps = np.diff(table[:used])
+        if upper:  # Liste von Listen: Dazwischen liegen deren Blöcke und manchmal Verwaltungsdaten
+            return (
+                table[:used] if (steps > 0).all() and 2 * np.count_nonzero(steps == size // 4 + 1) >= used - 1 else None
+            )
+        return table[:used] if used == 1 or np.count_nonzero(steps == 1) > 0.8 * len(steps) else None
+
+    # -- zweiter Anlauf
+    def _again(self) -> Iterator[Find]:
+        """Wo das Ende nicht feststeht, liegt oft eine andere Datei mittendrin. Alle Funde sind jetzt bekannt und lassen
+        sich überspringen.
+        """
+        waiting, self.open, rest = sorted(self.open, key=lambda x: x[0].offset), [], []
+        for find, kind in waiting:
+            if find.sure and not find.shape.open_end and not _broken(find, self.starts):
+                self._take(find, find.size)
+            else:
+                rest.append((find, kind))
+        for find, kind in reversed(rest):  # was weiter innen liegt, zuerst
+            self.tick()
+            if self._inside(find.offset):
+                continue
+            whole = self._try(parts, kind) if (parts := self._around(find.offset, self._rest(find))) else None
+            least = find.size if find.shape.open_end else find.shape.checked or 0
+            if whole and whole.sure and (not find.sure or whole.size >= least) and whole.parts != find.parts:
+                self._take(whole, whole.size)
+                yield whole
+                continue
+            stop = _broken(find, self.starts)
+            if stop and len(find.parts) == 1:
+                find.shape.size, find.shape.sure = stop - find.offset, False
+                find.parts = [(find.offset, find.size)]
+                yield find
+            self._take(find, find.size)
+
+    def _rest(self, find: Find) -> list[Gap]:
+        """Freie Bereiche ab diesem Fund ohne das, was schon zu anderen gehört, höchstens MANY"""
+        begin = find.offset
+        rest, size = self.grid(begin)
+        if not size:
+            rest, size = self.usual = self.usual or self._learned()
+        i, j = bisect_right(self.taken, (begin, 0)), bisect_right(self.maybe, (begin, 0, ""))
+        near = [x for x in self.taken[max(0, i - 3) : i + MANY] if x[0] != begin and x[1] > begin]
+        near += [(a, b) for a, b, ext in self.maybe[max(0, j - 3) : j + MANY] if ext != find.ext and b > begin]
+        near.sort()
+        k = max(0, bisect_right(self.free, (begin, 1 << 63)) - 1)
+        free = self.free[k : k + MANY]
+        end = min([b for _, b in free[-1:]] + [a for a, _ in near[MANY - 5 :][-1:]], default=begin)
+        # der Rest des letzten Clusters gehört niemandem
+        taken = normalize((a, b + (rest - b) % size) for a, b in near)
+        return subtract(clip(free, begin, end, relative=False), taken)
+
+    def _learned(self) -> tuple[int, int]:
+        """Raster der Cluster, wie es die Funde nahelegen (Verschiebung, Größe)"""
+        starts = [a for a, _ in self.taken]
+        for k in range(17, 9, -1):
+            size = 1 << k
+            rest, count = Counter(a % size for a in starts).most_common(1)[0] if starts else (0, 0)
+            if count >= max(8, 0.9 * len(starts)):
+                return rest, size
+        return 0, BLOCK
+
+
+def _broken(find: Find, begins: list[tuple[int, str]]) -> int:
+    """Hier beginnt mitten darin ein anderer Fund, 0: nirgends"""
+    for k, (a, n) in enumerate(find.parts):
+        i = bisect_left(begins, (a + (not k), ""))
+        while i < len(begins) and begins[i][0] < a + n:
+            if begins[i][1] != find.ext:
+                return begins[i][0]
+            i += 1  # dieselbe Art, vielleicht nur die Fortsetzung
+    return 0
 
 
 def as_file(f: Find, tr: Callable[[str], str]) -> tuple[str, Node, Layout]:
     """Fund als Datei für die gewöhnliche Rettung beschreiben. tr: Session.tr, denn beim Fortsetzen muss derselbe Fund
     wieder genauso heißen
     """
-    name = f"{f.offset // BLOCK:010d}{'' if f.sure else tr(' (Länge geschätzt)')}.{f.ext}"
+    number, when = f"{f.offset // SECTOR:011d}", ""
+    if f.shape.time:
+        when = time.strftime("%Y-%m-%d %H.%M.%S", time.localtime(f.shape.time))
+    title = " ".join(f.shape.title.split())[:80].replace("/", "_")
+    name = " ".join(x for x in (when, title) if x)
+    name = f"{name} ({number})" if name else number
+    name = f"{name}{'' if f.sure else tr(' (Länge geschätzt)')}.{f.ext}"
+    folder = "/".join(x for x in (tr("Ohne Verzeichnis"), f.ext, when[:4]) if x)
+    extents, at = [], 0
+    for source, n in f.parts:
+        extents.append(Extent(at, source, n))
+        at += n
     return (
-        f"{tr('Ohne Verzeichnis')}/{f.ext}/{name}",
-        Node(-f.offset - 1, name, False, f.size, key=FOUND),
-        Layout(f.size, [Extent(0, f.offset, f.size)]),
+        f"{folder}/{name}",
+        Node(-f.offset - 1, name, False, f.size, mtime=f.shape.time, key=FOUND),
+        Layout(f.size, extents),
     )
+
+
+__all__ = ["EXTENSIONS", "SAME", "Find", "Search", "Shape", "as_file"]

@@ -43,6 +43,10 @@ class ExFat(FileSystem):
         self._bitmap: tuple[int, int] | None = None
         self.listdir(self.root())  # füllt Bezeichnung und Belegungskarte
 
+    @property
+    def origin(self) -> int:
+        return self.heap
+
     def _at(self, c: int) -> int:
         return self.heap + (c - 2) * self.cluster
 

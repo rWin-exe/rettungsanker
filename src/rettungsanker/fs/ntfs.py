@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import struct
 from bisect import bisect_right
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from typing import NamedTuple
 
 from ..core import gaps as gp
 from ..core.reader import Reader
@@ -25,6 +26,7 @@ STANDARD, ATTR_LIST, FILE_NAME, DATA, INDEX_ROOT, INDEX_ALLOC, BITMAP, REPARSE_P
     0xC0,
 )
 IN_USE, DIRECTORY = 1, 2
+RECORDS = (1024, 2048, 4096)  # mögliche Größen eines Dateieintrags
 LONGEST_LIST = 1 << 18  # größer wird eine Attributliste nie
 # Analysepunkte (Reparse Points) kennzeichnen Verknüpfungen, aber auch Cloud-Ordner wie OneDrive und ausgelagerte Inhalte. Welche Art es ist, sagt die Kennung.
 REPARSE, ALIAS = 0x400, 0x20000000  # Dateiattribut; Bit der Kennung: steht für einen anderen Ort, also eine Verknüpfung
@@ -145,6 +147,16 @@ def attributes(rec: bytes) -> list[Attr]:
     return out
 
 
+class Shape(NamedTuple):
+    """Was der Startsektor über das Dateisystem sagt"""
+
+    cluster: int
+    record: int  # Größe eines Dateieintrags
+    size: int
+    mft: int  # Cluster, in denen die Dateitabelle und die Kopie ihres Anfangs beginnen
+    mirror: int
+
+
 class Ntfs(FileSystem):
     kind = "NTFS"
     can_undelete = True
@@ -171,20 +183,50 @@ class Ntfs(FileSystem):
     def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:
         return cls._boot(reader, start, size, copies) is not None
 
-    def __init__(self, reader: Reader, start: int, size: int):
-        super().__init__(reader, start, size)
-        b = self._boot(reader, start, size)
-        if b is None:
-            raise RettungError(tr("Der NTFS-Startsektor und seine Kopie sind unlesbar."))
+    @classmethod
+    def _shape(cls, reader: Reader, start: int, size: int) -> Shape | None:
+        if (b := cls._boot(reader, start, size)) is None:
+            return cls.guess(reader, start, size)
         sector, per = struct.unpack_from("<H", b, 11)[0], b[13]
-        self.cluster = sector * (per if per <= 128 else 1 << (256 - per))
+        cluster = sector * (per if per <= 128 else 1 << (256 - per))
         sectors, mft, mirror = struct.unpack_from("<QQQ", b, 40)
+        n = struct.unpack_from("<b", b, 64)[0]
         # kann bei abgebrochenen Abbildern über das Ende hinausreichen
         whole = (sectors + 1) * sector if sectors else size
+        return Shape(cluster, 1 << -n if n < 0 else n * cluster, whole, mft, mirror)
+
+    @classmethod
+    def guess(cls, reader: Reader, start: int, size: int) -> Shape | None:
+        """Ohne Startsektor und seine Kopie: Der Anfang der Dateitabelle hat eine Kopie an einer von zwei üblichen Stellen.
+        Beide nennen ihre eigene Lage in Clustern; stimmt sie, dann stimmt auch die Clustergröße.
+        """
+        from . import try_meta
+
+        for cluster in (4096, 512, 1024, 2048, 8192, 16384, 32768, 65536):
+            for lcn in (2, (size - 512) // cluster // 2):
+                raw = try_meta(reader, start + lcn * cluster, 8192)
+                if raw is None or raw[:4] != b"FILE" or (record := struct.unpack_from("<I", raw, 28)[0]) not in RECORDS:
+                    continue
+                both = [cls._own_runs(raw[i * record : (i + 1) * record]) for i in (0, 1)]
+                mft, mirror = (r[0][2] if r else None for r in both)
+                if mft is not None and mirror is not None and lcn in (mft, mirror):
+                    return Shape(cluster, record, size, mft, mirror)
+        return None
+
+    @staticmethod
+    def _own_runs(raw: bytes) -> list[Run]:
+        """Wo der Inhalt einer Verwaltungsdatei liegt"""
+        rec = fixup(raw) if raw[:4] == b"FILE" else None
+        return next((a.runs for a in attributes(rec) if a.type == DATA and not a.name), []) if rec else []
+
+    def __init__(self, reader: Reader, start: int, size: int):
+        super().__init__(reader, start, size)
+        shape = self._shape(reader, start, size)
+        if shape is None:
+            raise RettungError(tr("Der NTFS-Startsektor und seine Kopie sind unlesbar."))
+        self.cluster, self.record_size, whole, mft, mirror = shape
         self.volume_size, self.clusters = min(size, whole), whole // self.cluster
-        n = struct.unpack_from("<b", b, 64)[0]
-        self.record_size = 1 << -n if n < 0 else n * self.cluster
-        if self.record_size not in (1024, 2048, 4096):
+        if self.record_size not in RECORDS:
             raise RettungError(tr("Unerwartete Größe der NTFS-Dateieinträge."))
         self._mft: list[Run] = []
         for lcn in (mft, mirror):  # Eintrag 0 steht zusätzlich in der Kopie $MFTMirr
@@ -200,6 +242,9 @@ class Ntfs(FileSystem):
         if not self._mft:
             raise RettungError(tr("Der Anfang der NTFS-Dateitabelle (MFT) und seine Kopie sind unlesbar."))
         self.records = self._mft_size // self.record_size
+        self._prepare()
+
+    def _prepare(self) -> None:
         self._found: dict[int, list[Node]] | None = None  # Ergebnis von deep_scan: Ordner -> Einträge
         self._lost = self._total = 0  # dabei unlesbare Bytes der MFT und gefundene Einträge
         self._parents: dict[int, tuple[int, str]] = {}
@@ -210,7 +255,23 @@ class Ntfs(FileSystem):
         parts = sorted((a for a in attrs if a.type == DATA and not a.name and a.content is None), key=lambda a: a.vcn)
         runs = [r for a in parts for r in a.runs]
         self._mft_size = min(parts[0].size, self._covered(runs)) if parts else 0
+        self._mft_valid = parts[0].init if parts else 0
         return runs
+
+    def table_areas(self) -> list[tuple[int, int]]:
+        """Bereiche (Anfang, Ende) der heutigen Dateitabelle. Hinter dem beschriebenen Teil kann noch die eines früheren
+        Dateisystems stehen.
+        """
+        out = []
+        for vcn, count, lcn in self._mft:
+            n = min(count * self.cluster, self._mft_valid - vcn * self.cluster)
+            if lcn is not None and n > 0:
+                out.append((self.start + lcn * self.cluster, self.start + lcn * self.cluster + n))
+        return out
+
+    def leftovers(self) -> list[tuple[int, int]]:
+        whole = gp.normalize((a, a + n) for a, n in self._tables())
+        return gp.subtract(whole, gp.normalize(self.table_areas()))
 
     def _covered(self, runs: list[Run]) -> int:
         """Bis zu dieser Stelle (Bytes) reicht die Zuordnung. Mehr zu lesen gibt es nicht, auch wenn eine verfälschte
@@ -506,10 +567,18 @@ class Ntfs(FileSystem):
         raw = a.content if a.content is not None else self.bitmap(spots, -(-count // 8), doubt)
         return [(self.start + at * self.cluster, n * self.cluster) for at, n in areas(bits(raw, count))]
 
-    def deep_scan(self, tick: Tick = lambda: None) -> int:
-        spots = [
+    def _tables(self) -> list[tuple[int, int]]:
+        """Bereiche (Anfang, Länge), in denen Dateieinträge stehen"""
+        return [
             (self.start + lcn * self.cluster, count * self.cluster) for _, count, lcn in self._mft if lcn is not None
         ]
+
+    def _numbers(self) -> Iterable[int]:
+        """Nummern aller Dateieinträge"""
+        return range(self.records)
+
+    def deep_scan(self, tick: Tick = lambda: None) -> int:
+        spots = self._tables()
         for at, n in spots:
             self.reader.insist(at, n)
         lost = sum(gp.total(self.reader.gaps(at, n)) for at, n in spots)
@@ -519,7 +588,7 @@ class Ntfs(FileSystem):
         parents: dict[int, tuple[int, str]] = {}
         deleted: list[tuple[int, Node]] = []
         total = 0
-        for n in range(self.records):
+        for n in self._numbers():
             if n % 256 == 0:
                 tick()
             try:

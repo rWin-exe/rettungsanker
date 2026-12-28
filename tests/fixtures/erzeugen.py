@@ -326,13 +326,40 @@ def exfat(tmp: Path) -> Path:
     return img
 
 
+SCHNELL = {  # so formatiert man ein gefülltes Laufwerk versehentlich neu
+    "ntfs": ("mkntfs", "-Q", "-F", "-q", "-c", "4096", "-L", "NEU"),
+    "fat32": ("mkfs.vfat", "-F", "32", "-s", "1", "-n", "NEU"),
+    "exfat": ("mkfs.exfat", "-L", "NEU"),
+}
+
+
+def neu_formatiert(tmp: Path, kind: str) -> Path:
+    """Das Abbild schnell neu formatieren und nur festhalten, was sich dabei ändert: Lage und Inhalt je 4 KB"""
+    img, before = tmp / f"{kind}_neu.img", hilfe.image(kind)
+    img.write_bytes(before)
+    run(*SCHNELL[kind], str(img))
+    after, out = img.read_bytes(), HERE / f"{kind}_neu.diff.xz"
+    changes = [a for a in range(0, len(before), 4096) if before[a : a + 4096] != after[a : a + 4096]]
+    parts = b"".join(struct.pack("<Q", a) + after[a : a + 4096].ljust(4096, b"\0") for a in changes)
+    out.write_bytes(lzma.compress(parts, preset=6))
+    return out
+
+
 def main() -> None:
+    """Ohne Angabe entsteht alles, mit "neu" nur die neu formatierten Fassungen der vorhandenen Abbilder."""
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
-        for img in (ntfs(tmp), ext(tmp, "ext4", 4096, 12288), ext(tmp, "ext2", 1024, 8192), fat32(tmp), exfat(tmp)):
-            out = HERE / f"{img.name}.xz"
-            out.write_bytes(lzma.compress(img.read_bytes(), preset=6))
-            print(f"{out.name}: {out.stat().st_size / 1000:.0f} KB")
+        images = (
+            (ntfs(tmp), ext(tmp, "ext4", 4096, 12288), ext(tmp, "ext2", 1024, 8192), fat32(tmp), exfat(tmp))
+            if sys.argv[1:] != ["neu"]
+            else ()
+        )
+        for img in images:
+            (HERE / f"{img.name}.xz").write_bytes(lzma.compress(img.read_bytes(), preset=6))
+        for kind in SCHNELL:
+            neu_formatiert(tmp, kind)
+    for out in sorted(HERE.glob("*.xz")):
+        print(f"{out.name}: {out.stat().st_size / 1000:.0f} KB")
     shutil.rmtree(HERE / "__pycache__", ignore_errors=True)
 
 

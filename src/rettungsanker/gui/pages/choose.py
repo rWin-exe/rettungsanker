@@ -78,7 +78,9 @@ class DiagnosisPage(Page):
             choice(
                 "edit-find-symbolic",
                 tr("Gelöschte oder verlorene Dateien suchen"),
-                tr("Findet Bilder, Dokumente, Musik und Archive auch ohne Ordner und Namen."),
+                tr(
+                    "Findet Bilder, Filme, Dokumente, Musik und Archive auch ohne Ordner und Namen, dazu frühere Dateisysteme."
+                ),
                 flow.search,
                 best=not readable and advice.mode != "abbild",
             )

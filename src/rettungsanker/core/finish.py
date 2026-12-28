@@ -18,16 +18,16 @@ from heapq import nsmallest
 from pathlib import Path
 
 from ..errors import RettungError, TargetError
-from ..fs.base import find_gaps
-from ..language import os_error, tr
+from ..fs.base import FOUND, find_gaps
+from ..language import files, os_error, tr
 from . import gaps as gp
 from .merge import Item, evidence, fill_exact, fill_proven
 from .reader import Reader
 from .rescue import DONE, PARTIAL, load_layout
-from .session import REPAIRED, WORK, Session
+from .session import DAMAGED, REPAIRED, WORK, Session
 from .source import readable
 from .store import set_time, sync
-from .workshop import LIMIT, Fixed, Similar, Workshop, capacity, work
+from .workshop import LIMIT, Checked, Fixed, Similar, Workshop, capacity, check, work
 
 SEARCHABLE = 64 << 20
 DONORS = 8  # so viele ähnliche Fotos kommen als Ersatz für einen Dateikopf in Frage
@@ -97,8 +97,20 @@ def existing(folders: Iterable[Path]) -> list[Path]:
     return folders
 
 
+def uncertain(session: Session) -> list[tuple[int, str, str]]:
+    """Vollständig gelesene Dateien, deren Inhalt trotzdem nicht feststeht und noch nicht geprüft ist: Funde der Suche,
+    gelöschte und solche aus früheren Dateisystemen. -> (Nummer, Pfad, Datei)
+    """
+    lost = {n for n, p in enumerate(session.get("partitionen") or ()) if len(p) > 3 and p[3] is not None}
+    marks = [f'%"key": "{FOUND}"%', '%"deleted": true%', *(f'%"partition": {n}}}' for n in lost)]
+    return session.db.execute(
+        f"SELECT id, pfad, ausgabe FROM dateien WHERE zustand = ? AND ausgabe IS NOT NULL AND id NOT IN (SELECT id FROM geprueft) AND ({' OR '.join('knoten LIKE ?' for _ in marks)}) ORDER BY id",
+        (DONE, *marks),
+    ).fetchall()
+
+
 class Finisher:
-    work = staticmethod(work)
+    work, check = staticmethod(work), staticmethod(check)
 
     def __init__(
         self,
@@ -123,7 +135,7 @@ class Finisher:
 
     def _damaged(self) -> list[tuple[int, str, Path, float | None, str]]:
         rows = self.db.execute(
-            "SELECT id, pfad, ausgabe, mtime, lage FROM dateien WHERE zustand = ? AND ausgabe IS NOT NULL ORDER BY groesse",
+            "SELECT id, pfad, ausgabe, mtime, lage FROM dateien WHERE zustand = ? AND fehlt > 0 AND ausgabe IS NOT NULL ORDER BY groesse",
             (PARTIAL,),
         )
         return [(i, p, Path(o), m, lay) for i, p, o, m, lay in rows if Path(o).is_file()]
@@ -166,6 +178,7 @@ class Finisher:
     def run(self, extra: Iterable[Path] = ()) -> None:
         """extra: weitere Ordner mit möglichen Kopien (z. B. eine alte Sicherung); sie werden nur gelesen."""
         extra = existing(extra)
+        self._check()
         damaged = self._damaged()
         self.items = {i: Item(o, o.stat().st_size, self.gaps(lay)) for i, _, o, _, lay in damaged}
         for ident, old, rating, state in self.db.execute(
@@ -205,6 +218,37 @@ class Finisher:
             shutil.rmtree(self.folder, ignore_errors=True)
             self.db.commit()
         self.session.set("nachbereitet", True)
+
+    def _check(self) -> None:
+        """Lesbar heißt nicht heil: Der Platz einer gelöschten, früheren oder ohne Verzeichnis gefundenen Datei kann
+        inzwischen anders benutzt sein. Was nicht mehr zusammenpasst, gehört nicht zu den vollständigen.
+        """
+        todo = [(i, p, o) for i, p, o in uncertain(self.session) if Path(o).is_file()]
+        if not todo:
+            return
+        workers, memory = capacity()
+        jobs = (((i, p, o), (p, o, memory)) for i, p, o in todo)
+        shop: Workshop[tuple[int, str, str], Checked] = Workshop(workers, self.check)
+        spoilt = 0
+        try:
+            for k, ((ident, path, out), r) in enumerate(shop.run(jobs, self.tick), 1):
+                self.step(tr("Inhalt prüfen"), k, len(todo))
+                if not isinstance(r, str) and r.trouble:
+                    spoilt += 1
+                    target = self.session.bring(Path(out), DAMAGED, path)
+                    self.db.execute(
+                        "UPDATE dateien SET zustand = ?, ausgabe = ?, bewertung = ? WHERE id = ?",
+                        (PARTIAL, str(target), Outcome("", [r.trouble], 0.0, False).text(), ident),
+                    )
+                else:
+                    self.db.execute("INSERT OR IGNORE INTO geprueft VALUES (?)", (ident,))
+                self.db.commit()
+        finally:
+            shop.stop()
+        if spoilt:
+            self.session.log(
+                tr("Inhalt nicht mehr heil: {}. Sie liegen jetzt bei den beschädigten.", files(spoilt)), "warnung"
+            )
 
     def _copies(self, sizes: set[int], extra: list[Path]) -> list[Item]:
         """Alle Dateien, die eine Kopie einer beschädigten sein könnten (gleiche Größe)."""
@@ -328,7 +372,7 @@ class Finisher:
                     continue
                 count += 1
 
-        shop: Workshop[_Job] = Workshop(workers, self.work)
+        shop: Workshop[_Job, Fixed] = Workshop(workers, self.work)
         try:
             for job, r in shop.run(jobs(), self.tick):
                 count += 1

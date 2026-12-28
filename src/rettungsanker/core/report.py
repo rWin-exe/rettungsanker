@@ -23,7 +23,7 @@ MEANING = {
     "vollständig": "Byte für Byte wie auf dem alten Laufwerk",
     "ergänzt": "Lücken aus einer identischen Kopie gefüllt",
     "repariert": "benutzbar, aber ein Teil ist berechnet oder fehlt sichtbar",
-    "beschädigt": "Lücken, für die es keine Reparatur gab",
+    "beschädigt": "Teile fehlen oder sind überschrieben, eine Reparatur gab es nicht",
     "nicht gefunden": "Der Dateieintrag war unlesbar",
     FAILED: "Der Grund steht bei der Datei",
     ONLINE: "Platzhalter: Der Inhalt liegt in der Cloud, nicht auf diesem Laufwerk",
@@ -88,7 +88,8 @@ def lines(session: Session) -> list[Line]:
                     )
             else:
                 kind, file = "beschädigt", fixed or file
-                notes.insert(0, tr("{} fehlen", percent(missing / max(1, n))))
+                if missing:
+                    notes.insert(0, tr("{} fehlen", percent(missing / max(1, n))))
         else:
             kind = state
         out.append(Line(path, kind, n, missing, "; ".join(notes), file))
@@ -121,7 +122,7 @@ def overview(session: Session) -> Overview:
         sum(n for s, n, _ in states if s in ("vollständig", "ergänzt", "repariert")),
         sum(n for s, n, _ in states if s != ONLINE),
         unrepaired(session),
-        [x.path for x in items if x.state in ("beschädigt", "repariert", "nicht gefunden")],
+        [x.path for x in items if x.missing and x.state in ("beschädigt", "repariert") or x.state == "nicht gefunden"],
     )
 
 

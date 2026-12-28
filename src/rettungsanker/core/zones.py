@@ -207,7 +207,7 @@ class Zones:
         return int(self.map.view(block, 1)[0]) < FIRST_BAD
 
     # -- Fensterweise
-    def windows(self, areas: Areas, step: int) -> Iterator[tuple[int, int]]:
+    def windows(self, areas: Areas, step: int, *, thorough: bool = False) -> Iterator[tuple[int, int]]:
         """Bereiche (Bytes) in Fenstern lesen und liefern. Lässt sich in einem gar nichts lesen, geht es dahinter weiter;
         was dabei übersprungen wurde, kommt zum Schluss an die Reihe, wenn es sich lohnt.
         """
@@ -228,7 +228,11 @@ class Zones:
             if before >= 0:
                 yield from self._back(before, end, step, later)
         blocks = [(a // BLOCK, -(-(a + n) // BLOCK) - a // BLOCK) for a, n in later]
-        self.judge(blocks)
+        if thorough:
+            for first, count in blocks:
+                self.map.reopen(first, count)
+        else:
+            self.judge(blocks)
         for a, n in later:
             for at in range(a, a + n, step):
                 m = min(step, a + n - at)

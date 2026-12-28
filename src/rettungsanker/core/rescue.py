@@ -16,10 +16,10 @@ from typing import BinaryIO
 
 from .. import language
 from ..errors import NotStored, RettungError, TargetError, Unreadable
-from ..fs import open_fs
 from ..fs.base import FOUND, ONLINE, Extent, FileSystem, Layout, Node, Unit, find_gaps, read_file
 from ..language import os_error, tr
 from . import gaps as gp
+from . import parts
 from .blockmap import DEAD, Run
 from .reader import Effort, Reader
 from .session import COMPLETE, DAMAGED, Session, numbered
@@ -128,15 +128,17 @@ class FileRescue:
         *,
         policy: Policy | None = None,
         on_progress: Callable[[Progress], None] = lambda p: None,
+        occupied: Callable[[], list[tuple[int, int]]] = lambda: [],
     ):
         """fs: die geöffnete Partition. None genügt, wenn nur Funde der Suche oder Dateien früherer Durchgänge an der
-        Reihe sind.
+        Reihe sind. occupied: was alle heutigen Partitionen belegen (Anfang, Länge)
         """
+        self.occupied = occupied
         self.session, self.reader, self.fs, self.policy = session, reader, fs, policy or Policy()
         self.progress, self._notify, self._next = Progress(), on_progress, 0.0
         self.db = session.db
-        # (Anfang, Größe, Ergebnisordner), in der Reihenfolge der Rettung
-        self._parts: list[tuple[int, int, str]] = session.get("partitionen") or []
+        # [Anfang, Größe, Ergebnisordner, Nummer unter den Funden der Suche], in der Reihenfolge der Rettung
+        self._parts: list[list] = [[*p, None][:4] for p in session.get("partitionen") or ()]
         self._systems: dict[int, FileSystem] = {}
         # belegte Bereiche je Partition, für die Beurteilung gelöschter Dateien
         self._busy: dict[int, list[gp.Gap]] = {}
@@ -153,10 +155,17 @@ class FileRescue:
         sonst vermischte sich Gleichnamiges.
         """
         assert self.fs is not None
-        for i, (start, _, _) in enumerate(self._parts):
-            if start == self.fs.start:
+        for i, (start, _, _, number) in enumerate(self._parts):
+            if (start, number) == (self.fs.start, self.fs.found):
                 return i
-        self._parts.append((self.fs.start, self.fs.volume_size, name if self._parts else ""))
+        self._parts.append(
+            [
+                self.fs.start,
+                self.fs.volume_size,
+                name if self._parts or self.fs.found is not None else "",
+                self.fs.found,
+            ]
+        )
         self.session.set("partitionen", self._parts)
         return len(self._parts) - 1
 
@@ -165,8 +174,11 @@ class FileRescue:
         an derselben Stelle eine fremde Datei.
         """
         if part not in self._systems:
-            start, size, _ = self._parts[part]
-            self._systems[part] = self.fs if self.fs and start == self.fs.start else open_fs(self.reader, start, size)
+            start, size, _, number = self._parts[part]
+            here = self.fs and (start, number) == (self.fs.start, self.fs.found)
+            self._systems[part] = (
+                self.fs if self.fs and here else parts.open_marked(self.session, self.reader, [start, size, number])
+            )
         return self._systems[part]
 
     # -- Auswahl
@@ -245,16 +257,72 @@ class FileRescue:
 
     def add_finds(self, finds: Iterable[tuple[str, Node, Layout]]) -> int:
         """Ohne Verzeichnis gefundene Dateien vormerken; ihre Lage ist schon bekannt. Jeder Fund zählt sofort, auch wenn
-        die Suche angehalten wird.
+        die Suche angehalten wird. Kommt derselbe noch einmal, jetzt genauer vermessen, ersetzt er den ersten. -> neue
         """
-        before = self.db.execute("SELECT count(*) FROM dateien").fetchone()[0]
-        for p, n, x in finds:
-            self.db.execute(
-                "INSERT OR IGNORE INTO dateien (pfad, knoten, groesse, zustand, lage) VALUES (?, ?, ?, ?, ?)",
-                (p, _node_json(n), n.size, OPEN, _layout_json(x)),
-            )
+        known, new = {i: (row, state) for i, row, state, _ in self._finds()}, 0
+        for path, node, layout in finds:
+            row, state = known.get(node.id, (0, OPEN))
+            values = path, _node_json(node), node.size, node.mtime, _layout_json(layout)
+            if not row:
+                cursor = self.db.execute(
+                    "INSERT OR IGNORE INTO dateien (pfad, knoten, groesse, mtime, lage, zustand) VALUES (?, ?, ?, ?, ?, ?)",
+                    (*values, OPEN),
+                )
+                known[node.id] = cursor.lastrowid or 0, OPEN
+                new += cursor.rowcount
+            elif state == OPEN:
+                self.db.execute(
+                    "UPDATE OR IGNORE dateien SET pfad = ?, knoten = ?, groesse = ?, mtime = ?, lage = ? WHERE id = ?",
+                    (*values, row),
+                )
         self.db.commit()
-        return self.db.execute("SELECT count(*) FROM dateien").fetchone()[0] - before
+        return new
+
+    def _finds(self) -> list[tuple[int, int, str, int]]:
+        """Funde der Suche: (Kennung, Zeile, Zustand, Größe)"""
+        out = []
+        for row, text, state, size in self.db.execute("SELECT id, knoten, zustand, groesse FROM dateien ORDER BY id"):
+            if FOUND in text:
+                with contextlib.suppress(RettungError):
+                    node, _ = _node(text)
+                    if node.key == FOUND:
+                        out.append((node.id, row, state, size))
+        return out
+
+    def give_names(self, fs: FileSystem, folder: str, files: Iterable[tuple[str, Node]], name: str = "") -> int:
+        """Funden ihren Namen zurückgeben: Beginnt eine bekannte frühere oder gelöschte Datei an derselben Stelle und passt
+        die Größe, dann ist sie es. folder: Ordner davor im Ergebnis. -> so viele
+        """
+        places = {-i - 1: (row, size) for i, row, state, size in self._finds() if state == OPEN}
+        before, self.fs, count = self.fs, fs, 0
+        try:
+            part = self._part(name)
+            for path, node in files:
+                self.reader.tick()
+                if not node.size:
+                    continue
+                try:
+                    layout = fs.layout(node)
+                except (RettungError, Unreadable):
+                    continue
+                first = next((e.source for e in layout.extents if e.file == 0), -1)
+                row, size = places.get(first, (0, 0))
+                if not row or not size <= layout.size + BLOCK or layout.size > size + max(1 << 16, size // 20):
+                    continue
+                path = "/".join(x for x in (self._parts[part][2], folder, path) if x)
+                if (free := self._vacant("dateien", "knoten", path, node, part)) is None:
+                    self.db.execute("DELETE FROM dateien WHERE id = ?", (row,))  # schon ausgewählt
+                else:
+                    self.db.execute(
+                        "UPDATE dateien SET pfad = ?, knoten = ?, groesse = ?, mtime = ?, lage = ? WHERE id = ?",
+                        (free, _node_json(node, part), layout.size, node.mtime, _layout_json(layout), row),
+                    )
+                del places[first]
+                count += 1
+        finally:
+            self.fs = before
+        self.db.commit()
+        return count
 
     # -- Ablauf
     def run(self) -> None:
@@ -342,7 +410,7 @@ class FileRescue:
                     self.db.execute("UPDATE dateien SET hinweis = ? WHERE id = ?", (more, ident))
             self.db.commit()
         for row in self._rows():
-            if row[2] == PARTIAL:
+            if row[2] == PARTIAL and row[7]:
                 self._file(row, Effort.WHOLE)
         self._settle()
 
@@ -381,7 +449,7 @@ class FileRescue:
             self._reopen()
         self._phase(tr("Gezieltes Nachlesen"), self.progress.round + 1)
         while time.monotonic() < end:
-            rows = [r for r in self._rows() if r[1] in wanted and r[2] in (PARTIAL, LOST)]
+            rows = [r for r in self._rows() if r[1] in wanted and (r[2] == LOST or r[2] == PARTIAL and r[7])]
             began, requests = time.monotonic(), self.reader.requests
             with self.reader.another_round():
                 for row in rows:
@@ -407,7 +475,7 @@ class FileRescue:
         for row in self._rows():
             if row[2] in (OPEN, LOST):
                 self._file(row, Effort.QUICK)
-            elif retry and row[2] == PARTIAL:
+            elif retry and row[2] == PARTIAL and row[7]:  # sonst ist alles gelesen und nur der Inhalt nicht mehr heil
                 self._file(row, Effort.AGAIN)
         self._settle()
         self._enter_zones()
@@ -436,7 +504,7 @@ class FileRescue:
                 "UPDATE dateien SET lage = ?, groesse = ?, mtime = ? WHERE id = ?",
                 (_layout_json(layout), layout.size, node.mtime, ident),
             )
-        if node.deleted:
+        if node.deleted or (node.key != FOUND and self._parts[part][3] is not None):
             layout.note = "; ".join(x for x in (layout.note, self._reused(layout, part)) if x)
         self._new += state in (OPEN, LOST)
         # Beim Wiederholen ändert sich an einer Datei meist gar nichts oder nur wenig. Sie jedes Mal ganz zu schreiben, belastet das Ziel und kostet Zeit, die dem Lesen fehlt.
@@ -489,11 +557,14 @@ class FileRescue:
         )
 
     def _reused(self, layout: Layout, part: int) -> str:
-        """Hat das Dateisystem den Platz einer gelöschten Datei inzwischen neu vergeben? Dann ist ihr Inhalt dort
+        """Ist der Platz einer gelöschten oder früheren Datei inzwischen neu vergeben? Dann ist ihr Inhalt dort
         überschrieben.
         """
         if part not in self._busy:
-            self._busy[part] = gp.normalize((a, a + n) for a, n in self._system(part).used(doubt=False) or ())
+            lost = self._parts[part][3] is not None  # dann zählt, was die heutigen Partitionen belegen
+            self._busy[part] = gp.normalize(
+                (a, a + n) for a, n in (self.occupied() if lost else self._system(part).used(doubt=False) or ())
+            )
         hit = sum(gp.total(gp.clip(self._busy[part], a, a + n)) for a, n in layout.ranges())
         return (
             tr(

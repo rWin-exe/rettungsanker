@@ -23,7 +23,9 @@ __all__ = [
 ]
 
 
-def _candidates(reader: Reader, start: int, size: int, *, copies: bool = True) -> Iterator[type[FileSystem]]:
+def _candidates(
+    reader: Reader, start: int, size: int, *, copies: bool = True, guess: bool = True
+) -> Iterator[type[FileSystem]]:
     """Dateisysteme, die hier beginnen könnten, das wahrscheinlichste zuerst.
 
     Formatieren überschreibt nur den Anfang einer Partition. Die Sicherungskopien des früheren Dateisystems stehen oft
@@ -43,12 +45,19 @@ def _candidates(reader: Reader, start: int, size: int, *, copies: bool = True) -
             found = True
             yield cls
     if copies and not found:
-        yield from (cls for cls in (ExFat, Fat, Ntfs, Ext) if cls.detect(reader, start, size))
+        for cls in (ExFat, Fat, Ntfs, Ext):
+            if cls.detect(reader, start, size):
+                found = True
+                yield cls
+        if guess and not found and Ntfs.guess(reader, start, size):
+            yield Ntfs
 
 
-def probe(reader: Reader, start: int, size: int, *, copies: bool = True) -> str | None:
-    """Art des Dateisystems ab start bestimmen (mit copies auch über Sicherungskopien) oder None."""
-    return next((cls.kind for cls in _candidates(reader, start, size, copies=copies)), None)
+def probe(reader: Reader, start: int, size: int, *, copies: bool = True, guess: bool = True) -> str | None:
+    """Art des Dateisystems ab start bestimmen oder None. copies: auch über Sicherungskopien; guess: notfalls auch über
+    Verwaltungsdaten an den üblichen Stellen, was einige Lesezugriffe mehr kostet
+    """
+    return next((cls.kind for cls in _candidates(reader, start, size, copies=copies, guess=guess)), None)
 
 
 FOREIGN = (

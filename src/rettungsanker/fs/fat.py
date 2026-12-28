@@ -104,6 +104,10 @@ class Fat(FileSystem):
         if self.label == "NO NAME":
             self.label = ""
 
+    @property
+    def origin(self) -> int:
+        return self.data_at
+
     def _own_label(self) -> str:
         """Bezeichnung aus dem Hauptordner. Wird ein Stick später umbenannt, steht sie nur dort."""
         at, size = (self._at(self.root_cluster), self.cluster) if self.bits == 32 else (self.root_at, 4096)

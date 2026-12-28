@@ -190,6 +190,16 @@ class ResultPage(Page):
                     best=True,
                 )
             )
+        if result.former:
+            out.append(
+                choice(
+                    "document-open-recent-symbolic",
+                    tr("Frühere Dateisysteme ansehen"),
+                    tr("Ordner und Namen aus der Zeit vor dem Formatieren oder Löschen: {} gefunden", result.former),
+                    lambda: flow.select(former=True),
+                    best=not result.unfinished,
+                )
+            )
         if o.unrepaired:
             out.append(
                 choice(

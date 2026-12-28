@@ -272,14 +272,17 @@ class Flow:
 
     def close_recovery(self) -> None:
         r, self.recovery = self.recovery, None
-        page, self._selection = self._selection, None
         self.context, self.findings, self.stopper = "", None, None
         self.worker.forget()
-        if page:
-            self.removed(page)
+        self._drop_selection()
         if r:
             r.stop()
             self.worker.clean_up(r.close)
+
+    def _drop_selection(self) -> None:
+        page, self._selection = self._selection, None
+        if page:
+            self.removed(page)
 
     def shutdown(self, then: Callable[[], object]) -> None:
         """Anhalten, Stand sichern und dann then aufrufen, spätestens nach 20 Sekunden: Ein totes Laufwerk soll das
@@ -300,8 +303,12 @@ class Flow:
         GLib.timeout_add_seconds(20, finish)
 
     # -- Auswählen
-    def select(self) -> None:
-        """Zur Auswahl, auch zurück zu einer früheren samt ihren Haken"""
+    def select(self, *, former: bool = False) -> None:
+        """Zur Auswahl, auch zurück zu einer früheren samt ihren Haken. former: Es geht um frühere Dateisysteme, die eine
+        Suche gefunden hat.
+        """
+        if former:  # die Auswahl von vorhin kennt sie noch nicht
+            self._drop_selection()
         if (page := self._selection) in self.history:
             self.view.pop_to_page(page)
             return
@@ -318,12 +325,18 @@ class Flow:
             else:
                 self._nothing_happened(tr("Auf keiner Partition ist ein Dateisystem lesbar."))
 
-        if self.findings:
+        def read() -> list[Opened]:
+            found = r.partitions()
+            if fs := next((x.fs for x in found if x.volume.former and x.fs), None) if former else None:
+                r.use(fs)
+            return found
+
+        if self.findings and not former:
             choose(self.findings.partitions)
             return
-        # fortgesetzte Rettung: Die Partitionen hat noch niemand angesehen
+        # fortgesetzte Rettung oder gerade gefunden: Die Partitionen hat noch niemand angesehen
         self.show(WaitPage(self, tr("Partitionen werden gelesen …"), "", self.stop))
-        self._run(r.partitions, choose, self._nothing_happened)
+        self._run(read, choose, self._nothing_happened)
 
     def find_deleted(self, fs: FileSystem) -> None:
         r = self.recovery
