@@ -178,6 +178,18 @@ class Finisher:
         raw, fixed = self.items[ident], Path(self.old[ident][0])
         return fixed.stat().st_size == raw.size and evidence(raw, Item(fixed, raw.size, [])) >= 0
 
+    def _misled(self, rating: dict) -> bool:
+        """Stammt eine frühere Fassung aus einer Datei, deren Inhalt nicht feststeht? Bis Version 1.6.1 zählten auch
+        gelöschte, deren Platz schon einer anderen gehörte.
+        """
+        notes = rating.get("hinweise")
+        if rating.get("verfahren") != "Kopie" or rating.get("belegt") or not isinstance(notes, list):
+            return False
+        doubtful = self.db.execute(
+            "SELECT pfad FROM dateien WHERE id IN (SELECT id FROM zweifel) OR zustand = ? AND fehlt = 0", (PARTIAL,)
+        )
+        return any(path in note for (path,) in doubtful for note in notes if isinstance(note, str))
+
     # -- Ablauf
     def run(self, extra: Iterable[Path] = ()) -> None:
         """extra: weitere Ordner mit möglichen Kopien (z. B. eine alte Sicherung); sie werden nur gelesen."""
@@ -207,6 +219,8 @@ class Finisher:
                     ),
                     "warnung",
                 )
+                self._discard(ident)
+            elif self._misled(values):
                 self._discard(ident)
             elif ident in self.items and self._rest(ident) == 0:
                 if self._agrees(ident):

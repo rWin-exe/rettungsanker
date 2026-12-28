@@ -24,6 +24,7 @@ from rettungsanker.carve import Search
 from rettungsanker.carve.check import examine
 from rettungsanker.core import parts, recovery, report
 from rettungsanker.core.blockmap import OK, UNTRIED
+from rettungsanker.core.finish import Finisher, Outcome
 from rettungsanker.core.imager import Imager
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery
@@ -477,11 +478,33 @@ class Ergaenzen(Haertefall):
                 s.db.execute("UPDATE dateien SET id = CASE pfad WHEN 'weg.raw' THEN 2 ELSE 1 END")
                 s.db.execute(doubt)
                 s.db.commit()
-                from rettungsanker.core.finish import Finisher
-
                 Finisher(s, r).run()
                 (fixed,) = s.db.execute("SELECT repariert FROM dateien WHERE pfad = 'foto.raw'").fetchone()
                 self.assertFalse(fixed and Path(fixed).read_bytes().startswith(b"Einkauf"), "fremder Inhalt")
+
+    def test_frueher_falsch_ergaenztes(self):
+        """Version 1.6.1 füllte Lücken auch aus Überschriebenem. „nachbereiten“ nimmt solche Fassungen wieder heraus."""
+        photo = random.Random(1).randbytes(12 * BLOCK)
+        spoilt = b"Einkaufsliste: Milch, Brot. " * 100 + photo[2800:]
+        s, r = self.rescued({"foto.raw": photo, "Gelöscht/foto.raw": spoilt}, [("foto.raw", 0)])
+        s.db.execute(
+            """UPDATE dateien SET knoten = replace(knoten, '"deleted": false', '"deleted": true') WHERE id = 2"""
+        )
+        s.db.execute("DELETE FROM zweifel")
+        fixed = s.bring(
+            Path(shutil.copy(s.folder / "1_Vollständig/Gelöscht/foto.raw", self.tmp)), "2_Repariert", "foto.raw"
+        )
+        rating = Outcome("Kopie", ["vollständig ergänzt aus: Gelöscht/foto.raw"], 0.0, True).text(fixed)
+        s.db.execute("UPDATE dateien SET repariert = ?, bewertung = ? WHERE pfad = 'foto.raw'", (str(fixed), rating))
+        s.set("version", "1.6.1")
+        shutil.copytree(s.folder, self.tmp / "neu")
+        with Session(self.tmp / "neu") as again:
+            reader = Reader(None, again.folder, again.db, r.size)
+            Finisher(again, reader).run()
+            got = {x.path: (x.state, x.file) for x in report.lines(again)}
+            reader.close()
+        self.assertFalse((self.tmp / "neu" / "2_Repariert" / "foto.raw").exists(), "darin stand fremder Inhalt")
+        self.assertEqual([got[p][0] for p in ("foto.raw", "Gelöscht/foto.raw")], ["beschädigt", "ungewiss"])
 
     def test_unbekannte_belegung(self):
         """Lässt sich nicht feststellen, ob der Platz einer gelöschten Datei neu vergeben ist, dann ist sie ungewiss, und

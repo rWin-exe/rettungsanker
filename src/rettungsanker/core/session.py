@@ -200,6 +200,11 @@ class Session(Record):
             shutil.rmtree(folder / WORK, ignore_errors=True)
             if old:
                 self._replace_halves()
+                # ob der Platz einer gelöschten Datei neu vergeben war, spielte bis Version 1.6.1 keine Rolle
+                self.db.execute(
+                    "INSERT OR IGNORE INTO zweifel SELECT id FROM dateien WHERE zustand = 'vollständig' AND knoten LIKE '%\"deleted\": true%' AND id NOT IN (SELECT id FROM geprueft)"
+                )
+                self.db.commit()
             if self.torn:
                 self._retrace()
         except BaseException:

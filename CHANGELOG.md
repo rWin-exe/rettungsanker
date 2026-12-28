@@ -4,7 +4,7 @@
 
 **Bitte aktualisieren:** Bei neu formatierten Datenträgern zeigten frühere Versionen den alten Inhalt oder gar nichts, und von großen Fotos ging hinter einer Lücke fast alles verloren. Nach einem Stromausfall konnten halbe Dateien unter richtigem Namen in `1_Vollständig` liegen. Außerdem führte der Startbefehl Python-Dateien aus dem Ordner aus, in dem man gerade stand; zwischen geretteten Dateien ist das gefährlich.
 
-Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos über etwa 12 MB hat, sollte `nachbereiten` noch einmal laufen lassen: Es ersetzt schlechtere Fassungen durch bessere.
+Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos über etwa 12 MB oder gelöschte Dateien hat, sollte `nachbereiten` noch einmal laufen lassen: Es ersetzt schlechtere Fassungen durch bessere und prüft Gelöschtes am Inhalt.
 
 ### Fertige Pakete
 
@@ -56,7 +56,7 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 
 ### Behoben
 
-- **Ergänzt aus Überschriebenem:** Lücken wurden auch aus gelöschten Dateien gefüllt, deren Platz schon einer anderen gehörte. Das Ergebnis hieß „ergänzt“ und enthielt fremden Inhalt.
+- **Ergänzt aus Überschriebenem:** Lücken wurden auch aus gelöschten Dateien gefüllt, deren Platz schon einer anderen gehörte. Das Ergebnis hieß „ergänzt“ und enthielt fremden Inhalt. `nachbereiten` nimmt solche Fassungen aus früheren Rettungen heraus und versucht es neu.
 - **Ein verfälschtes Bit** in einer Größenangabe beendete die ganze Rettung, bei jedem `weiter` wieder. Solche Dateien enden jetzt hinter ihrem letzten Inhalt und heißen „ungewiss“.
 - **Laufwerke, die an einer kaputten Stelle jedes Mal neu starten,** hielten die Rettung dort für immer fest.
 - **Lücken aus einem Mapfile** galten als heile Nullen, wenn das Programm gleich nach dem Start mit `--karte` beendet wurde und die Rettung dann weiterging.
@@ -100,7 +100,7 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 
 - Viele Ideen stammen von [TestDisk und PhotoRec](https://www.cgsecurity.org/) und [GNU ddrescue](https://www.gnu.org/software/ddrescue/); der Quelltext ist eigener.
 - Oberfläche und Befehlszeile sind in überschaubare Teile zerlegt; gemeinsame Abläufe stehen nur noch im Kern.
-- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 390, dazu eine Prüfung jedes Pakets in seiner Distribution.
+- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 391, dazu eine Prüfung jedes Pakets in seiner Distribution.
 - Suche, Prüfung und Reparatur sind an rund 7.000 Dateien aus fremden Programmen erprobt.
 
 ## 1.6.1 – 28. Dezember 2026
