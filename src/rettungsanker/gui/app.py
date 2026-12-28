@@ -785,10 +785,10 @@ class Main(Gtk.Box):
             elif (r.job and r.source is not None) or r.session.db.execute("SELECT count(*) FROM dateien").fetchone()[0]:
                 open_ = r.session.db.execute("SELECT count(*) FROM dateien WHERE zustand = 'offen'").fetchone()[0]
                 self.result_page(stopped=bool(open_ or r.job) and r.source is not None)
-                if r.hint:
-                    self.tell(tr("Ohne Laufwerk geöffnet"), tr("{} Du kannst mit dem bereits Gelesenen weiterarbeiten.", r.hint))
             else:
                 self._opened(r, self._waiting(tr("Laufwerk wird untersucht"), ""))
+            if r.hint:
+                self.tell(tr("Ohne Laufwerk geöffnet"), tr("{} Du kannst mit dem bereits Gelesenen weiterarbeiten.", r.hint))
         self.worker.submit(work, done, self._failed)
 
     # -- Einzelne Dateien reparieren
