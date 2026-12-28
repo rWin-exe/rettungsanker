@@ -31,8 +31,8 @@
 
 ### Behoben
 
-- **Ein Name hielt die ganze Rettung auf:** Hießen auf dem Laufwerk eine Datei und ein Ordner so, dass sie auf dem Ziel zusammenfallen, brach die Rettung ab, bei jedem `weiter` wieder. Auf exFAT genügten schon `BUILD` und `build`. Jetzt wird durchgezählt. Auch Zeichen, die das Ziel nicht kennt, und Ziele aus mehreren Teilen (mergerfs) halten nichts mehr auf.
-- **Seltene Abstürze des Fensters,** auch mitten in einer Rettung: Python räumte Teile davon im falschen Thread auf.
+- **Ein Name hielt die ganze Rettung auf:** Hießen auf dem Laufwerk eine Datei und ein Ordner so, dass sie auf dem Ziel zusammenfallen, brach die Rettung ab, bei jedem `weiter` wieder. Auf exFAT genügten schon `BUILD` und `build`. Jetzt wird durchgezählt. Auch Zeichen, die das Ziel nicht kennt, Ziele aus mehreren Teilen (mergerfs) und Ergebnisordner, die jemand durch eine Verknüpfung ersetzt hat, halten nichts mehr auf.
+- **Mögliche Abstürze des Fensters,** auch mitten in einer Rettung: Python räumte Teile davon im falschen Thread auf.
 - `abbild --datei` nach dem Anhalten: `weiter` las zu Ende, schrieb die Datei aber nie.
 - Suchen ohne lesbares Dateisystem ließen sich weder fortsetzen noch nachlesen.
 - `dateien` ohne `--partition` wählte heimlich wieder die größte Partition.

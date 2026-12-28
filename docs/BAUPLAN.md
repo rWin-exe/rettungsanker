@@ -33,7 +33,8 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
   und FreeBSD aus, dazu den Rechenkern unter AddressSanitizer und UndefinedBehaviorSanitizer sowie den Paketbau in einem frischen venv. Stil,
   Formatierung (ruff, clang-format) und Typen (mypy) prüft sie ebenfalls.
 - Die Oberfläche in einem echten Fenster ohne Bildschirm: alle Abläufe von der Übung bis zum Schließen mitten in einer Rettung, mit
-  GTK 4.14/libadwaita 1.5 (Ubuntu 24.04) und GTK 4.24/libadwaita 1.10 (Debian sid). Warnungen von GTK gibt es dabei keine.
+  GTK 4.14/libadwaita 1.5 (Ubuntu 24.04), GTK 4.22/libadwaita 1.9 (Ubuntu 26.04) und GTK 4.24/libadwaita 1.10 (Debian sid). Warnungen von
+  GTK gibt es dabei keine. Dazu ein Zufallsbediener, der einige Tausend Mal irgendwo klickt und danach prüft, ob alles zusammenpasst.
 - Echte Blockgeräte mit Lesefehlern, die der Kernel meldet (`tests/test_geraet.py`): Loop-Gerät unter Linux, md unter FreeBSD 15.2. Geprüft sind
   der ganze Ablauf, das Hilfsprogramm, der Schreibschutz und die Ablehnung eingehängter Laufwerke.
 - Stromausfall am Ziel: ext4 mitten im Schreiben ohne Journal abgewürgt, eingehängt, fortgesetzt (30-mal), dazu harte Abschüsse und ein mitten im Schreiben abgezogenes Ziel mit ext4 und exFAT. Danach lag jede Datei genau einmal da und war bitgleich; Version 1.6.1 hinterließ dabei je Rettung rund 20 halbe unter richtigem Namen.
