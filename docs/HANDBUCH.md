@@ -125,7 +125,7 @@ Was genau passiert ist, steht im Rettungsordner in `protokoll.log`.
 
 ## Installieren und aktualisieren
 
-Welche Datei zu welchem System gehört, steht in der [Übersicht](../README.md#installation). Eine neue Version installierst du genauso über die alte; angefangene Rettungen gehen mit ihr weiter. Für ARM-Prozessoren gibt es eigene Dateien (`arm64` oder `aarch64`, bei Gentoo die mit `-2` am Ende). Ob eine Datei unversehrt angekommen ist, zeigt `sha256sum -c SHA256SUMS --ignore-missing`.
+Welche Datei zu welchem System gehört, steht in der [Übersicht](../README.md#installation). Eine neue Version installierst du genauso über die alte; angefangene Rettungen gehen mit ihr weiter. Hattest du das Programm bisher mit `install.sh` eingerichtet, führe in seinem Ordner vorher `./install.sh --entfernen` aus, sonst startet weiter die alte Fassung. Für ARM-Prozessoren gibt es eigene Dateien (`arm64` oder `aarch64`, bei Gentoo die mit `-2` am Ende). Ob eine Datei unversehrt angekommen ist, zeigt `sha256sum -c SHA256SUMS --ignore-missing`.
 
 Die Pakete legen das Programm nach `/opt/rettungsanker` (FreeBSD: `/usr/local/lib/rettungsanker`). Dort kann es nur der Administrator ändern, auch das kleine Hilfsprogramm, das nach der Passwortabfrage Laufwerke zum Lesen öffnet. Bei einer Installation im eigenen Benutzerordner fehlt dieser Schutz.
 
@@ -147,4 +147,11 @@ Gemeint ist Slackware-current; Slackware 15.0 hat ein zu altes Python. Fehlt etw
 
 ### Assistent
 
-Der Assistent (`….run`) installiert nur für dich oder für alle. Fehlende Programme holt er auf Wunsch über die Paketverwaltung. Klappt das nicht, sagt Rettungsanker beim Start, welcher Befehl fehlt. Entfernen lässt es sich im Anwendungsmenü über das Menü des Eintrags oder mit `./Rettungsanker-Setup-….run --uninstall`.
+Heruntergeladene Dateien darf Linux nicht einfach ausführen, das musst du einmal erlauben:
+
+```sh
+chmod +x Rettungsanker-Setup-*.run
+./Rettungsanker-Setup-*.run
+```
+
+Der Assistent installiert nur für dich oder für alle. Fehlende Programme holt er auf Wunsch über die Paketverwaltung. Klappt das nicht, sagt Rettungsanker beim Start, welcher Befehl fehlt. Entfernen lässt es sich mit einem Rechtsklick auf den Eintrag im Anwendungsmenü oder mit `./Rettungsanker-Setup-….run --uninstall`.

@@ -125,7 +125,7 @@ What exactly happened is recorded in `recovery.log` in the recovery folder.
 
 ## Installing and updating
 
-Which file belongs to which system is listed in the [overview](../README.en.md#installation). Install a new version over the old one in the same way; recoveries you have started continue with it. There are separate files for ARM processors (`arm64` or `aarch64`, for Gentoo the ones ending in `-2`). `sha256sum -c SHA256SUMS --ignore-missing` shows whether a file has arrived intact.
+Which file belongs to which system is listed in the [overview](../README.en.md#installation). Install a new version over the old one in the same way; recoveries you have started continue with it. If you had set up the program with `install.sh` so far, run `./install.sh --uninstall` in its folder first, otherwise the old version keeps starting. There are separate files for ARM processors (`arm64` or `aarch64`, for Gentoo the ones ending in `-2`). `sha256sum -c SHA256SUMS --ignore-missing` shows whether a file has arrived intact.
 
 The packages put the program into `/opt/rettungsanker` (FreeBSD: `/usr/local/lib/rettungsanker`). Only the administrator can change it there, including the small helper program that opens drives for reading after you enter your password. An installation in your own user folder lacks this protection.
 
@@ -147,4 +147,11 @@ This means Slackware-current; the Python of Slackware 15.0 is too old. If someth
 
 ### Wizard
 
-The wizard (`….run`) installs for you only or for everyone. If you like, it gets missing programs through the package manager. If that does not work, Rettungsanker names the missing command when it starts. You can remove it through the menu of its entry in the application menu or with `./Rettungsanker-Setup-….run --uninstall`.
+Linux does not simply run downloaded files, you have to allow it once:
+
+```sh
+chmod +x Rettungsanker-Setup-*.run
+./Rettungsanker-Setup-*.run
+```
+
+The wizard installs for you only or for everyone. If you like, it gets missing programs through the package manager. If that does not work, Rettungsanker names the missing command when it starts. You can remove it with a right click on its entry in the application menu or with `./Rettungsanker-Setup-….run --uninstall`.

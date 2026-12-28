@@ -2,6 +2,7 @@ name: Pakete
 
 on:
   push:
+    branches: ["**"] # nicht bei Tags, denn dazu gibt es den Lauf für die Veröffentlichung
   pull_request:
   release:
     types: [published]
@@ -11,7 +12,7 @@ permissions:
 
 concurrency:
   group: pakete-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'release' }}
 
 env:
   # Installwerk mit den Formen pisi, gpkg und slackware. Für den Assistenten braucht es ein fertiges Programm je System,
