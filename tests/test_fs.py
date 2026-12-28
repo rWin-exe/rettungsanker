@@ -1,10 +1,12 @@
 """Dateisysteme an echten, mit fremden Werkzeugen erzeugten Abbildern – heil und beschädigt."""
+
 import lzma
 import random
 import shutil
 import sqlite3
 import subprocess
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 
@@ -16,9 +18,14 @@ from rettungsanker.core.reader import Reader
 from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
 from rettungsanker.errors import RettungError, Unreadable
 from rettungsanker.fs import load_file, open_fs, probe
+from rettungsanker.fs.base import areas, bits
 from rettungsanker.fs.partition import find_volumes
 
-EXTRA = {"loch.bin": b"Anfang".ljust(200000, b"\0") + b"Mitte" + bytes(99995), "stueck_a.bin": zerstueckelt()[0], "stueck_b.bin": zerstueckelt()[1]}
+EXTRA = {
+    "loch.bin": b"Anfang".ljust(200000, b"\0") + b"Mitte" + bytes(99995),
+    "stueck_a.bin": zerstueckelt()[0],
+    "stueck_b.bin": zerstueckelt()[1],
+}
 
 
 class Basis(unittest.TestCase):
@@ -73,7 +80,7 @@ class Heil(Basis):
         self.assertEqual((fs.kind, fs.label), (kind, label))
         want = inhalt() | extra
         files, damaged = self.walk(fs)
-        files.pop("Papierkorb/gelöscht.bin", None)               # steht nach dem Löschen noch in der Ordnerliste
+        files.pop("Papierkorb/gelöscht.bin", None)  # steht nach dem Löschen noch in der Ordnerliste
         self.assertEqual(damaged, 0)
         self.assertEqual(sorted(files), sorted(want))
         for path, node in files.items():
@@ -118,6 +125,49 @@ class Heil(Basis):
                 for a, n in fs.layout(node).ranges():
                     self.assertTrue(any(x <= a and a + n <= x + m for x, m in used), (name, path))
 
+    def test_belegungskarte_grosser_laufwerke(self):
+        """Ausgewertet wird stückweise. Auf einmal bräuchte NTFS bei 8 TB fast 20 GB Arbeitsspeicher."""
+        clusters = 1 << 28  # 1 TB
+        raw = bytes(1000) + b"\xff" * 1000 + bytes((20 << 20) - 2005) + b"\xff" * 10 + bytes((12 << 20) - 5)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assertEqual(list(areas(bits(raw, clusters))), [(8000, 8000), (((20 << 20) - 5) * 8, 80)])
+        self.assertLess(tracemalloc.get_traced_memory()[1], 60 << 20)
+
+    def test_unlesbare_belegungskarte(self):
+        """Beim Sichern gilt Fragliches als belegt, bei der Suche als frei. Früher war dann gar nichts mehr bekannt,
+        oder es blieb undurchsucht.
+        """
+
+        def covered(used):
+            return {b for a, n in used for b in range(a // BLOCK, (a + n - 1) // BLOCK + 1)}
+
+        for name in ("ntfs.img", "ext4.img", "fat32.img", "exfat.img"):
+            size = self.image(name).stat().st_size
+            r = self.reader(self.image(name))
+            fs = open_fs(r, 0, size)
+            before = set(self.spots(r))
+            whole = covered(fs.used())
+            table = set(self.spots(r)) - before  # Stücke, in denen die Belegungskarte steht
+            if name == "ntfs.img":  # der Dateieintrag der Karte selbst bleibt lesbar
+                table.discard(fs._record_offset(6) // BLOCK)
+            if name == "fat32.img":  # die Tabelle ist zugleich die Zuordnung: beide Kopien treffen
+                table = {
+                    (fs.fat_at + i * fs.fat_sectors * fs.sector + k * BLOCK) // BLOCK
+                    for i in range(2)
+                    for k in range(3)
+                }
+            self.assertTrue(table, name)
+            fs = open_fs(self.reader(self.image(name), table), 0, size)
+            most, least = covered(fs.used()), covered(fs.used(doubt=False))
+            self.assertLessEqual(whole, most, name)
+            self.assertLess(least, whole, name)
+
+    @staticmethod
+    def spots(reader):
+        """Alle bisher gelesenen Stücke"""
+        return [b for a, n in reader.map.runs(0, reader.map.blocks, lambda s: s == 255) for b in range(a, a + n)]
+
 
 class Beschaedigt(Basis):
     def test_zufaellige_schaeden(self):
@@ -133,7 +183,7 @@ class Beschaedigt(Basis):
                     try:
                         fs = open_fs(r, 0, r.size)
                     except (RettungError, Unreadable):
-                        continue                           # Startbereich getroffen: eine saubere Meldung ist in Ordnung
+                        continue  # Startbereich getroffen: eine saubere Meldung ist in Ordnung
                     files, _ = self.walk(fs)
                     good = 0
                     for p, node in files.items():
@@ -150,7 +200,7 @@ class Beschaedigt(Basis):
                         self.assertEqual(data, bytes(hidden), p)
                         good += not gaps
                     useful += good > 20
-            self.assertGreaterEqual(useful, 3, name)       # trifft es Startbereich oder Wurzelordner, kann alles fehlen
+            self.assertGreaterEqual(useful, 3, name)  # trifft es Startbereich oder Wurzelordner, kann alles fehlen
 
     def test_ntfs_vollsuche_ersetzt_kaputte_ordnerlisten(self):
         path = self.image("ntfs.img")
@@ -180,9 +230,14 @@ class Beschaedigt(Basis):
         self.assertEqual(self.content(fs, self.walk(fs)[0]["groß.bin"])[0], inhalt()["groß.bin"])
 
     def test_verschluesselte_und_fremde_werden_erklaert(self):
-        for offset, magic, word in ((3, b"-FVE-FS-", "BitLocker"), (0, b"LUKS\xba\xbe", "LUKS"), (0x10040, b"_BHRfS_M", "Btrfs"), (1024, b"H+\0\4", "Apple")):
+        for offset, magic, word in (
+            (3, b"-FVE-FS-", "BitLocker"),
+            (0, b"LUKS\xba\xbe", "LUKS"),
+            (0x10040, b"_BHRfS_M", "Btrfs"),
+            (1024, b"H+\0\4", "Apple"),
+        ):
             d = bytearray(1 << 20)
-            d[offset:offset + len(magic)] = magic
+            d[offset : offset + len(magic)] = magic
             (self.tmp / f"{word}.img").write_bytes(d)
             with self.assertRaisesRegex(RettungError, word):
                 open_fs(self.reader(self.tmp / f"{word}.img"), 0, len(d))
@@ -198,8 +253,10 @@ class Partitionen(Basis):
         p = self.tmp / f"platte_{table}.img"
         if not p.exists():
             body = self.image("ntfs.img").read_bytes()
-            if not shutil.which("sfdisk"):                          # gibt es nur unter Linux
-                p.write_bytes(gpt.table(len(body) // 512, body) if table == "gpt" else gpt.old_table(len(body) // 512, body))
+            if not shutil.which("sfdisk"):  # gibt es nur unter Linux
+                p.write_bytes(
+                    gpt.table(len(body) // 512, body) if table == "gpt" else gpt.old_table(len(body) // 512, body)
+                )
                 return p
             p.write_bytes(bytes(1 << 20) + body + bytes(3 << 20))
             spec = f"label: {table}\nstart=2048, size={len(body) // 512}, type={'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7' if table == 'gpt' else '7'}\n"

@@ -1,0 +1,41 @@
+# Installationsassistent und Archiv zum Entpacken, für alle Systeme ohne passendes Paket und ohne Administratorrechte.
+
+[app]
+name = "Rettungsanker"
+id = "de.rettungsanker.Rettungsanker"
+version = "{env:RETTUNGSANKER_VERSION}"
+publisher = "Rettungsanker"
+website = "https://github.com/rWin-exe/rettungsanker"
+icon = "symbol.png"
+main = "rettungsanker"
+
+[app.description]
+en = "Recovers files from failing drives and repairs damaged files."
+de = "Rettet Dateien von defekten Laufwerken und repariert beschädigte Dateien."
+
+[install]
+scope = "ask"
+
+[[files]]
+from = "dist/frei-{env:SYSTEM}-{arch}"
+
+[environment]
+commands = ["rettungsanker"]
+
+# Python, numpy und GTK kommen aus der Paketverwaltung. Klappt das nicht, sagt das Programm beim Start, was fehlt.
+[[options]]
+id = "pakete"
+selected = true
+label.en = "Also install what the system still lacks, with its package manager"
+label.de = "Auch installieren, was dem System noch fehlt, über seine Paketverwaltung"
+
+[[commands]]
+run = "install.sh"
+args = ["--holen"]
+option = "pakete"
+optional = true
+
+[design]
+languages = ["de", "en"]
+accent = "#1a5fb4"
+banner = "banner.png"

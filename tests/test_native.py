@@ -1,7 +1,11 @@
 """Rechenkern: jede Funktion gegen unabhängig erzeugte Daten."""
+
 import io
 import os
 import random
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -28,13 +32,14 @@ class Deflate(unittest.TestCase):
     def test_wiedereinstieg_nach_luecke(self):
         """Vertrauenswürdige Stücke stimmen Byte für Byte, Verweise zeigen auf die richtigen verlorenen Stellen."""
         from rettungsanker.repair import deflate
+
         raw = hilfe.text(120000).encode()
         for blocks in ([12, 40], [30], [20, 21, 50], [60]):
             z, gaps = hilfe.punch(zlib.compress(raw, 6), blocks)
             parts, want, end = deflate.pieces(z, gaps), np.frombuffer(raw, np.uint8), len(raw)
             self.assertTrue(deflate.reaches_end(parts, z))
-            self.assertEqual(parts[0].values.astype(np.uint8).tobytes(), raw[:len(parts[0].values)])
-            for p in reversed(parts):                                # von hinten her ist die Lage bekannt, solange nichts fehlt
+            self.assertEqual(parts[0].values.astype(np.uint8).tobytes(), raw[: len(parts[0].values)])
+            for p in reversed(parts):  # von hinten her ist die Lage bekannt, solange nichts fehlt
                 start, known = end - len(p.values), p.values >= 0
                 if p.trusted:
                     self.assertTrue((p.values[known] == want[start:end][known]).all(), blocks)
@@ -51,12 +56,56 @@ class Deflate(unittest.TestCase):
             native.inflate(rng.randbytes(n), [(0, n // 2)] if n > 1 else [], 0)
 
 
+LARGE = """
+import io, resource, sys
+import numpy as np
+from PIL import Image
+from rettungsanker.repair.jpeg import JpegFile
+picture = Image.fromarray(np.random.default_rng(1).integers(0, 255, (2400, 3200, 3), np.uint8))
+f = io.BytesIO()
+picture.save(f, "JPEG", quality=92, subsampling=2)
+data = f.getvalue()
+j = JpegFile.parse(data, [])
+j.chunks([])                                                        # Rechenkern laden
+used = int(open("/proc/self/statm").read().split()[0]) * resource.getpagesize()
+resource.setrlimit(resource.RLIMIT_AS, (used + (300 << 20),) * 2)
+at = len(data) // 10
+found = j.chunks([(at, at + 4096)])
+print(len(data), sum(len(c.coef) for c in found), j.mcus * j.per_mcu)
+"""
+
+
 class Jpeg(unittest.TestCase):
+    @unittest.skipUnless(Path("/proc/self/statm").exists(), "braucht /proc")
+    def test_grosse_fotos_brauchen_wenig_speicher(self):
+        """Der Wiedereinstieg brauchte das 190-Fache der Dateigröße. Bei großen Fotos reichte der Speicher nicht, und
+        alles hinter der Lücke galt als verloren.
+        """
+        r = subprocess.run(
+            [sys.executable, "-c", LARGE],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env={**os.environ, "PYTHONPATH": str(hilfe.ROOT / "src")},
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        size, found, blocks = map(int, r.stdout.split())
+        self.assertGreater(size, 5_000_000)
+        self.assertGreater(found, 0.99 * blocks)
+
     def test_zerlegen_und_verlustfrei_schreiben(self):
         from rettungsanker.repair.jpeg import JpegFile
+
         rng = np.random.default_rng(2)
         y, x = np.mgrid[0:203, 0:317]
-        rgb = np.stack([(np.sin(x / 19 + k) * 60 + np.cos(y / 13) * 50 + 128 + rng.normal(0, 6, x.shape)) for k in range(3)], -1).clip(0, 255).astype(np.uint8)
+        rgb = (
+            np.stack(
+                [(np.sin(x / 19 + k) * 60 + np.cos(y / 13) * 50 + 128 + rng.normal(0, 6, x.shape)) for k in range(3)],
+                -1,
+            )
+            .clip(0, 255)
+            .astype(np.uint8)
+        )
         for mode, sub in (("RGB", 0), ("RGB", 2), ("L", 0)):
             buf = io.BytesIO()
             Image.fromarray(rgb).convert(mode).save(buf, "JPEG", quality=88, subsampling=sub)
@@ -90,23 +139,19 @@ class PngFilter(unittest.TestCase):
         got, known = native.png_unfilter(self.raw(img, 3, kinds), 3)
         self.assertTrue((got == img).all() and known.all())
 
-    def test_zeile_darueber(self):
-        img = np.repeat(np.repeat(np.arange(12, dtype=np.uint8).reshape(3, 4) * 20, 5, 0), 30, 1)
-        raw = self.raw(img, 3, [2] * 15)
-        for y in range(14, 0, -1):
-            self.assertTrue((native.png_row_above(img[y], raw[y, 1:], 2, 3) == img[y - 1]).all())
-
 
 class Sonstiges(unittest.TestCase):
     def test_packbits(self):
-        self.assertEqual(native.packbits_decode(bytes([2, 1, 2, 3, 254, 9, 128, 0, 7]), 7).tolist(), [1, 2, 3, 9, 9, 9, 7])
+        self.assertEqual(
+            native.packbits_decode(bytes([2, 1, 2, 3, 254, 9, 128, 0, 7]), 7).tolist(), [1, 2, 3, 9, 9, 9, 7]
+        )
         rows = bytes([3, 1, 2, 3, 4]) + bytes([253, 8]) + bytes([1, 5, 6, 255, 7])
         self.assertEqual(native.packbits_rows(rows, 0, len(rows), 4, 9), [5, 7, 12])
 
     def test_mustersuche(self):
         data = random.Random(9).randbytes(200000)
         spots = [0, 17, 99999, 200000 - 16]
-        hits = native.find_patterns(data, [data[s:s + 16] for s in spots] + [b"nicht vorhanden!"])
+        hits = native.find_patterns(data, [data[s : s + 16] for s in spots] + [b"nicht vorhanden!"])
         self.assertEqual(sorted(hits), [(i, s) for i, s in enumerate(spots)])
 
     def test_zwischenspeicher_muss_dem_benutzer_gehoeren(self):
@@ -119,13 +164,35 @@ class Sonstiges(unittest.TestCase):
             own_tmp = tmp / f"rettungsanker-{os.getuid()}"
             own_tmp.mkdir(parents=True)
             own_tmp.chmod(0o777)
-            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(base)}), mock.patch.object(tempfile, "gettempdir", return_value=str(tmp)):
+            with (
+                mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(base)}),
+                mock.patch.object(tempfile, "gettempdir", return_value=str(tmp)),
+            ):
                 self.assertFalse(native._private_dir(shared))
                 with self.assertRaises(RettungError):
                     native._cache()
                 own_tmp.chmod(0o700)
                 self.assertTrue(native._private_dir(own_tmp))
                 self.assertEqual(native._cache(), own_tmp)
+
+    def test_fertiger_kern_passt_nicht_zum_system(self):
+        """Das Archiv zum Entpacken enthält einen Kern für glibc. Woanders wird er aus dem Quelltext übersetzt, und ohne
+        Quelltext steht in der Meldung, woran es liegt.
+        """
+        with tempfile.TemporaryDirectory() as name:
+            here, cache = Path(name) / "native", Path(name) / "cache"
+            here.mkdir()
+            shutil.copy(native.HERE / "rettung.c", here)
+            (here / "_rettung.so").write_bytes(b"\x7fELF fuer etwas anderes")
+            with (
+                mock.patch.object(native, "HERE", here),
+                mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}),
+            ):
+                self.assertEqual(native._load().rk_version(), native.VERSION)
+                self.assertEqual(len(list(cache.glob("rettungsanker/*.so"))), 1)
+                (here / "rettung.c").unlink()
+                with self.assertRaisesRegex(RettungError, "_rettung.so"):
+                    native._load()
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 Grundregel des ganzen Programms: Quellen werden ausschließlich lesend geöffnet.
 Keine Klasse in diesem Modul besitzt eine Schreibmethode.
 """
+
 from __future__ import annotations
 
 import errno
@@ -21,8 +22,10 @@ from ..language import os_error, tr
 
 BLOCK = 4096
 MAX_READ = 1 << 20
-MEDIA_SIZE = 0x80081272 if sys.platform == "linux" else 0x40086481   # BLKGETSIZE64 und das Gegenstück DIOCGMEDIASIZE von FreeBSD
-SECTOR_SIZES = ((0x127B, "I"),) if sys.platform == "linux" else ((0x40046480, "I"), (0x4008648B, "q"))   # BLKPBSZGET; DIOCGSECTORSIZE und DIOCGSTRIPESIZE
+# BLKGETSIZE64 und das Gegenstück DIOCGMEDIASIZE von FreeBSD
+MEDIA_SIZE = 0x80081272 if sys.platform == "linux" else 0x40086481
+# BLKPBSZGET; DIOCGSECTORSIZE und DIOCGSTRIPESIZE
+SECTOR_SIZES = ((0x127B, "I"),) if sys.platform == "linux" else ((0x40046480, "I"), (0x4008648B, "q"))
 _GONE = {errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.EBADF, errno.ESHUTDOWN}
 
 
@@ -42,7 +45,7 @@ class Source:
     identity = ""
     size = 0
     max_read = MAX_READ
-    sector_size = 512                                  # so viele Bytes fallen bei einem Schaden gemeinsam aus, soweit bekannt
+    sector_size = 512  # so viele Bytes fallen bei einem Schaden gemeinsam aus, soweit bekannt
 
     def read(self, offset: int, length: int) -> bytes:
         raise NotImplementedError
@@ -129,13 +132,21 @@ class DeviceSource(Source):
     inzwischen einen anderen Namen wie /dev/sdd trägt.
     """
 
-    FAST_ERROR = 0.05          # echte Lesefehler dauern länger; viele sofortige Fehler heißen: Gerät weg
+    FAST_ERROR = 0.05  # echte Lesefehler dauern länger; viele sofortige Fehler heißen: Gerät weg
     FAST_LIMIT = 10
 
-    def __init__(self, link: str, opener: Callable[[str], int], *, name: str = "", identity: str = "",
-                 revive: Callable[[str], None] | None = None):
+    def __init__(
+        self,
+        link: str,
+        opener: Callable[[str], int],
+        *,
+        name: str = "",
+        identity: str = "",
+        revive: Callable[[str], None] | None = None,
+    ):
         self.link, self._open, self._revive = link, opener, revive
-        self.on_return: Callable[[str], None] = lambda node: None   # das System hält ein wiedergekehrtes Laufwerk für neu: Schutz erneuern
+        # das System hält ein wiedergekehrtes Laufwerk für neu: Schutz erneuern
+        self.on_return: Callable[[str], None] = lambda node: None
         self.name, self.identity = name or link, identity or link
         self._buf = mmap.mmap(-1, MAX_READ)
         self._fd = -1
@@ -156,7 +167,9 @@ class DeviceSource(Source):
         self.sector_size = self._sector_size()
 
     def _sector_size(self) -> int:
-        """Physische Sektorgröße. Fast alle Festplatten seit 2011 speichern in 4096 Bytes, auch wenn sie sich mit 512 ansprechen lassen."""
+        """Physische Sektorgröße. Fast alle Festplatten seit 2011 speichern in 4096 Bytes, auch wenn sie sich mit 512
+        ansprechen lassen.
+        """
         size = 512
         for request, kind in SECTOR_SIZES:
             try:
@@ -178,7 +191,11 @@ class DeviceSource(Source):
             return "live" if os.path.exists(self.node) else "fehlt"
 
     def _present(self) -> bool:
-        return os.path.exists(self.link) and os.path.realpath(self.link) == self.node and self._state() in ("running", "live")
+        return (
+            os.path.exists(self.link)
+            and os.path.realpath(self.link) == self.node
+            and self._state() in ("running", "live")
+        )
 
     # -- Lesen
     def _raw(self, offset: int, length: int) -> bytes:
@@ -234,7 +251,7 @@ class DeviceSource(Source):
                 try:
                     self._connect()
                     back = self._device_size() == self.size and self._alive()
-                except (OSError, RettungError, SourceGone):    # es ist da, läuft aber noch an
+                except (OSError, RettungError, SourceGone):  # es ist da, läuft aber noch an
                     back = False
                 if back:
                     self.on_return(self.node)
@@ -257,14 +274,24 @@ class FaultySource(Source):
     Zugriffen verschwindet die Quelle einmal.
     """
 
-    def __init__(self, inner: Source, bad: set[int], *, recover: float = 0.0, seed: int = 1, delay: float = 0.0,
-                 fail_delay: float = 0.0, vanish: int | None = None, returns: bool = True):
+    def __init__(
+        self,
+        inner: Source,
+        bad: set[int],
+        *,
+        recover: float = 0.0,
+        seed: int = 1,
+        delay: float = 0.0,
+        fail_delay: float = 0.0,
+        vanish: int | None = None,
+        returns: bool = True,
+    ):
         self.inner, self.bad, self.recover = inner, set(bad), recover
         self.delay, self.fail_delay, self.vanish, self.returns = delay, fail_delay, vanish, returns
         self._rng = random.Random(seed)
         self._tried: set[int] = set()
         self.size, self.name, self.identity = inner.size, inner.name, inner.identity
-        self.reads = self.failures = 0
+        self.reads = 0
         self.log: list[tuple[int, int]] = []
 
     @classmethod
@@ -287,7 +314,6 @@ class FaultySource(Source):
                     self.bad.discard(b)
                     continue
                 self._tried.add(b)
-                self.failures += 1
                 time.sleep(self.fail_delay)
                 raise MediumError(offset, length, max(self.fail_delay, 1e-4))
         time.sleep(self.delay)

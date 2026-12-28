@@ -1,0 +1,268 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>de.rettungsanker.Rettungsanker</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT-0</project_license>
+  <name>Rettungsanker</name>
+  <summary>Recover files from failing drives and repair damaged files</summary>
+  <summary xml:lang="de">Dateien von defekten Laufwerken retten und beschädigte Dateien reparieren</summary>
+  <summary xml:lang="ar">استرداد الملفات من الأقراص المعطوبة وإصلاح الملفات التالفة</summary>
+  <summary xml:lang="bg">Спасяване на файлове от дефектни устройства и поправка на повредени файлове</summary>
+  <summary xml:lang="cs">Záchrana souborů z vadných disků a oprava poškozených souborů</summary>
+  <summary xml:lang="da">Red filer fra defekte drev og reparer beskadigede filer</summary>
+  <summary xml:lang="el">Ανακτήστε αρχεία από ελαττωματικές μονάδες και επιδιορθώστε κατεστραμμένα αρχεία</summary>
+  <summary xml:lang="es">Recuperar archivos de unidades defectuosas y reparar archivos dañados</summary>
+  <summary xml:lang="fa">بازیابی پرونده‌ها از درایوهای معیوب و تعمیر پرونده‌های آسیب‌دیده</summary>
+  <summary xml:lang="fi">Pelasta tiedostot vikaantuvilta asemilta ja korjaa vaurioituneet tiedostot</summary>
+  <summary xml:lang="fr">Récupérer les fichiers de disques défaillants et réparer les fichiers endommagés</summary>
+  <summary xml:lang="hu">Fájlok mentése meghibásodó meghajtókról és sérült fájlok javítása</summary>
+  <summary xml:lang="id">Pulihkan berkas dari drive yang bermasalah dan perbaiki berkas rusak</summary>
+  <summary xml:lang="it">Recupera file da unità difettose e ripara file danneggiati</summary>
+  <summary xml:lang="ja">故障しかけたドライブからファイルを救出し、破損したファイルを修復します</summary>
+  <summary xml:lang="ko">고장 나는 드라이브에서 파일을 복구하고 손상된 파일을 수리합니다</summary>
+  <summary xml:lang="nb">Redd filer fra defekte stasjoner og reparer skadde filer</summary>
+  <summary xml:lang="nl">Bestanden van defecte schijven herstellen en beschadigde bestanden repareren</summary>
+  <summary xml:lang="pl">Odzyskiwanie plików z uszkodzonych dysków i naprawa uszkodzonych plików</summary>
+  <summary xml:lang="pt_BR">Recupere arquivos de unidades com defeito e repare arquivos danificados</summary>
+  <summary xml:lang="ro">Recuperați fișiere de pe unități defecte și reparați fișiere deteriorate</summary>
+  <summary xml:lang="ru">Восстановление файлов с неисправных накопителей и исправление повреждённых файлов</summary>
+  <summary xml:lang="sk">Záchrana súborov z chybných diskov a oprava poškodených súborov</summary>
+  <summary xml:lang="sv">Rädda filer från trasiga enheter och reparera skadade filer</summary>
+  <summary xml:lang="th">กู้ไฟล์จากไดรฟ์ที่เสียและซ่อมไฟล์ที่เสียหาย</summary>
+  <summary xml:lang="tr">Arızalı sürücülerden dosya kurtarın ve hasarlı dosyaları onarın</summary>
+  <summary xml:lang="uk">Відновлення файлів з несправних накопичувачів і виправлення пошкоджених файлів</summary>
+  <summary xml:lang="vi">Khôi phục tệp từ ổ đĩa đang hỏng và sửa tệp bị hỏng</summary>
+  <summary xml:lang="zh_CN">从故障驱动器中恢复文件，并修复损坏的文件</summary>
+  <developer id="de.rettungsanker">
+    <name>Rettungsanker</name>
+  </developer>
+  <description>
+    <p>Rettungsanker rescues files from failing hard drives, SSDs, USB sticks and memory cards. An assistant leads through the recovery step by step. The old drive is only read and never changed.</p>
+    <p xml:lang="de">Rettungsanker rettet Dateien von defekten Festplatten, SSDs, USB-Sticks und Speicherkarten. Ein Assistent führt Schritt für Schritt durch die Rettung. Das alte Laufwerk wird nur gelesen und nie verändert.</p>
+    <p xml:lang="ar">يسترد Rettungsanker الملفات من الأقراص الصلبة المعطوبة وأقراص SSD وذواكر USB وبطاقات الذاكرة. يقودك مساعد خطوة بخطوة خلال الاسترداد. يُقرأ القرص القديم فقط ولا يُغيَّر أبدًا.</p>
+    <p xml:lang="bg">Rettungsanker спасява файлове от дефектни твърди дискове, SSD, USB флашки и карти памет. Помощник ви води стъпка по стъпка през спасяването. Старото устройство само се чете и никога не се променя.</p>
+    <p xml:lang="cs">Rettungsanker zachraňuje soubory z vadných pevných disků, SSD, USB flash disků a paměťových karet. Průvodce vede záchranou krok za krokem. Starý disk se pouze čte a nikdy se nemění.</p>
+    <p xml:lang="da">Rettungsanker redder filer fra defekte harddiske, SSD'er, USB-nøgler og hukommelseskort. En guide fører dig trin for trin gennem redningen. Det gamle drev bliver kun læst og aldrig ændret.</p>
+    <p xml:lang="el">Το Rettungsanker ανακτά αρχεία από ελαττωματικούς σκληρούς δίσκους, SSD, στικάκια USB και κάρτες μνήμης. Ένας βοηθός σας οδηγεί βήμα προς βήμα στην ανάκτηση. Η παλιά μονάδα μόνο διαβάζεται και δεν αλλάζει ποτέ.</p>
+    <p xml:lang="es">Rettungsanker rescata archivos de discos duros, SSD, memorias USB y tarjetas de memoria defectuosos. Un asistente guía la recuperación paso a paso. La unidad antigua solo se lee y nunca se modifica.</p>
+    <p xml:lang="fa">Rettungsanker پرونده‌ها را از دیسک‌های سخت، SSDها، حافظه‌های USB و کارت‌های حافظهٔ معیوب نجات می‌دهد. دستیاری شما را گام‌به‌گام در بازیابی راهنمایی می‌کند. درایو قدیمی فقط خوانده می‌شود و هرگز تغییر نمی‌کند.</p>
+    <p xml:lang="fi">Rettungsanker pelastaa tiedostoja vikaantuvilta kiintolevyiltä, SSD-levyiltä, USB-muisteilta ja muistikorteilta. Avustaja opastaa pelastuksessa vaihe vaiheelta. Vanhaa asemaa vain luetaan, eikä sitä koskaan muuteta.</p>
+    <p xml:lang="fr">Rettungsanker sauve les fichiers de disques durs, SSD, clés USB et cartes mémoire défaillants. Un assistant guide la récupération pas à pas. L’ancien disque est seulement lu et jamais modifié.</p>
+    <p xml:lang="hu">A Rettungsanker fájlokat ment meghibásodó merevlemezekről, SSD-kről, pendrive-okról és memóriakártyákról. Egy segéd lépésről lépésre végigvezet a mentésen. A régi meghajtót csak olvassa, és soha nem módosítja.</p>
+    <p xml:lang="id">Rettungsanker menyelamatkan berkas dari hard disk, SSD, flash disk USB, dan kartu memori yang bermasalah. Sebuah asisten memandu pemulihan langkah demi langkah. Drive lama hanya dibaca dan tidak pernah diubah.</p>
+    <p xml:lang="it">Rettungsanker salva i file da dischi rigidi, SSD, chiavette USB e schede di memoria difettosi. Un assistente guida il recupero passo dopo passo. La vecchia unità viene solo letta e mai modificata.</p>
+    <p xml:lang="ja">Rettungsanker は、故障しかけたハードディスク、SSD、USB メモリー、メモリーカードからファイルを救出します。アシスタントが救出の手順を一つずつ案内します。古いドライブは読み取るだけで、変更することはありません。</p>
+    <p xml:lang="ko">Rettungsanker는 고장 나는 하드 디스크, SSD, USB 메모리, 메모리 카드에서 파일을 복구합니다. 도우미가 복구 과정을 단계별로 안내합니다. 이전 드라이브는 읽기만 하며 절대로 변경하지 않습니다.</p>
+    <p xml:lang="nb">Rettungsanker redder filer fra defekte harddisker, SSD-er, USB-minner og minnekort. En veiviser leder deg gjennom redningen trinn for trinn. Den gamle stasjonen blir bare lest og aldri endret.</p>
+    <p xml:lang="nl">Rettungsanker herstelt bestanden van defecte harde schijven, SSD's, USB-sticks en geheugenkaarten. Een assistent leidt je stap voor stap door het herstel. De oude schijf wordt alleen gelezen en nooit veranderd.</p>
+    <p xml:lang="pl">Rettungsanker odzyskuje pliki z uszkodzonych dysków twardych, SSD, pendrive’ów i kart pamięci. Asystent prowadzi przez odzyskiwanie krok po kroku. Stary dysk jest tylko odczytywany i nigdy nie jest zmieniany.</p>
+    <p xml:lang="pt_BR">O Rettungsanker recupera arquivos de discos rígidos, SSDs, pendrives e cartões de memória com defeito. Um assistente conduz a recuperação passo a passo. A unidade antiga é apenas lida e nunca alterada.</p>
+    <p xml:lang="ro">Rettungsanker recuperează fișiere de pe discuri dure, SSD-uri, stick-uri USB și carduri de memorie defecte. Un asistent vă conduce pas cu pas prin recuperare. Unitatea veche este doar citită și niciodată modificată.</p>
+    <p xml:lang="ru">Rettungsanker спасает файлы с неисправных жёстких дисков, SSD, USB-флешек и карт памяти. Помощник шаг за шагом проведёт вас через восстановление. Старый накопитель только читается и никогда не изменяется.</p>
+    <p xml:lang="sk">Rettungsanker zachraňuje súbory z chybných pevných diskov, diskov SSD, USB kľúčov a pamäťových kariet. Sprievodca vás krok za krokom prevedie záchranou. Zo starého disku sa iba číta a nikdy sa nemení.</p>
+    <p xml:lang="sv">Rettungsanker räddar filer från trasiga hårddiskar, SSD-enheter, USB-minnen och minneskort. En guide leder dig genom räddningen steg för steg. Den gamla enheten läses bara och ändras aldrig.</p>
+    <p xml:lang="th">Rettungsanker กู้ไฟล์จากฮาร์ดดิสก์ SSD แฟลชไดรฟ์ USB และการ์ดหน่วยความจำที่เสีย มีตัวช่วยนำทางการกู้ทีละขั้น ไดรฟ์เก่าจะถูกอ่านเท่านั้นและไม่ถูกเปลี่ยนแปลงเลย</p>
+    <p xml:lang="tr">Rettungsanker arızalı sabit disklerden, SSD'lerden, USB belleklerden ve hafıza kartlarından dosya kurtarır. Bir yardımcı, kurtarma boyunca adım adım yol gösterir. Eski sürücü yalnızca okunur, hiçbir zaman değiştirilmez.</p>
+    <p xml:lang="uk">Rettungsanker рятує файли з несправних жорстких дисків, SSD, USB-флешок і карток пам’яті. Помічник крок за кроком проведе вас через відновлення. Старий накопичувач лише читається й ніколи не змінюється.</p>
+    <p xml:lang="vi">Rettungsanker cứu tệp từ ổ cứng, SSD, USB và thẻ nhớ đang hỏng. Trình trợ lý dẫn bạn qua việc khôi phục từng bước một. Ổ đĩa cũ chỉ được đọc và không bao giờ bị thay đổi.</p>
+    <p xml:lang="zh_CN">Rettungsanker 从故障硬盘、固态硬盘、U 盘和存储卡中恢复文件。向导会一步步引导完成恢复。旧驱动器只会被读取，绝不会被更改。</p>
+    <ul>
+      <li>Stop at any time and continue at the same place, even if the drive fails in between</li>
+      <li xml:lang="de">Jederzeit anhalten und an derselben Stelle weitermachen, auch wenn das Laufwerk zwischendurch ausfällt</li>
+      <li xml:lang="ar">يمكن الإيقاف في أي وقت والمتابعة من الموضع نفسه، حتى لو تعطل القرص أثناء ذلك</li>
+      <li xml:lang="bg">Спиране по всяко време и продължаване от същото място, дори ако междувременно устройството откаже</li>
+      <li xml:lang="cs">Kdykoli zastavit a pokračovat na stejném místě, i když disk mezitím selže</li>
+      <li xml:lang="da">Stands når som helst, og fortsæt samme sted, også hvis drevet svigter undervejs</li>
+      <li xml:lang="el">Διακόψτε οποιαδήποτε στιγμή και συνεχίστε από το ίδιο σημείο, ακόμη κι αν η μονάδα χαλάσει στο ενδιάμεσο</li>
+      <li xml:lang="es">Detener en cualquier momento y continuar en el mismo punto, aunque la unidad falle entretanto</li>
+      <li xml:lang="fa">هر زمان متوقف کنید و از همان‌جا ادامه دهید، حتی اگر درایو در این میان از کار بیفتد</li>
+      <li xml:lang="fi">Pysäytä milloin tahansa ja jatka samasta kohdasta, vaikka asema vikaantuisi välillä</li>
+      <li xml:lang="fr">Arrêtez à tout moment et reprenez au même endroit, même si le disque tombe en panne entre-temps</li>
+      <li xml:lang="hu">Bármikor leállítható, és ugyanott folytatható, akkor is, ha a meghajtó közben leáll</li>
+      <li xml:lang="id">Berhenti kapan saja dan lanjutkan di titik yang sama, bahkan jika drive gagal di tengah jalan</li>
+      <li xml:lang="it">Fermare in qualsiasi momento e continuare dallo stesso punto, anche se nel frattempo l’unità si guasta</li>
+      <li xml:lang="ja">いつでも停止して、同じ所から再開できます。途中でドライブが止まっても大丈夫です</li>
+      <li xml:lang="ko">드라이브가 도중에 멈추더라도 언제든지 중지하고 같은 곳부터 이어서 할 수 있습니다</li>
+      <li xml:lang="nb">Stopp når som helst og fortsett på samme sted, selv om stasjonen svikter underveis</li>
+      <li xml:lang="nl">Op elk moment stoppen en op dezelfde plek verdergaan, ook als de schijf tussendoor uitvalt</li>
+      <li xml:lang="pl">W każdej chwili można zatrzymać i kontynuować od tego samego miejsca, nawet gdy dysk po drodze zawiedzie</li>
+      <li xml:lang="pt_BR">Pare a qualquer momento e continue do mesmo ponto, mesmo que a unidade falhe no meio do caminho</li>
+      <li xml:lang="ro">Opriți oricând și continuați din același loc, chiar dacă unitatea cedează între timp</li>
+      <li xml:lang="ru">Остановка в любой момент и продолжение с того же места, даже если накопитель по пути откажет</li>
+      <li xml:lang="sk">Kedykoľvek môžete zastaviť a pokračovať na tom istom mieste, aj keď disk medzitým vypadne</li>
+      <li xml:lang="sv">Stoppa när som helst och fortsätt på samma ställe, även om enheten slutar fungera däremellan</li>
+      <li xml:lang="th">หยุดได้ทุกเมื่อแล้วทำต่อจากจุดเดิม แม้ไดรฟ์จะหยุดทำงานระหว่างนั้น</li>
+      <li xml:lang="tr">Sürücü arada arızalansa bile istediğiniz zaman durdurup aynı yerden sürdürün</li>
+      <li xml:lang="uk">Зупинення будь-коли та продовження з того самого місця, навіть якщо накопичувач тим часом відмовить</li>
+      <li xml:lang="vi">Dừng bất cứ lúc nào và làm tiếp từ chỗ đã dừng, kể cả khi ổ đĩa gặp sự cố giữa chừng</li>
+      <li xml:lang="zh_CN">随时停止并从中断处继续，即使驱动器中途出现故障</li>
+      <li>Find deleted files, former file systems and lost partitions</li>
+      <li xml:lang="de">Gelöschte Dateien, frühere Dateisysteme und verlorene Partitionen finden</li>
+      <li xml:lang="ar">العثور على الملفات المحذوفة وأنظمة الملفات السابقة والأقسام المفقودة</li>
+      <li xml:lang="bg">Намиране на изтрити файлове, по-ранни файлови системи и изгубени дялове</li>
+      <li xml:lang="cs">Najít smazané soubory, dřívější souborové systémy a ztracené oddíly</li>
+      <li xml:lang="da">Find slettede filer, tidligere filsystemer og mistede partitioner</li>
+      <li xml:lang="el">Βρείτε διαγραμμένα αρχεία, παλαιότερα συστήματα αρχείων και χαμένα διαμερίσματα</li>
+      <li xml:lang="es">Encontrar archivos eliminados, sistemas de archivos anteriores y particiones perdidas</li>
+      <li xml:lang="fa">پیدا کردن پرونده‌های حذف‌شده، سامانه‌های پروندهٔ پیشین و افرازهای گم‌شده</li>
+      <li xml:lang="fi">Löydä poistetut tiedostot, aiemmat tiedostojärjestelmät ja kadonneet osiot</li>
+      <li xml:lang="fr">Retrouver des fichiers supprimés, d’anciens systèmes de fichiers et des partitions perdues</li>
+      <li xml:lang="hu">Törölt fájlok, korábbi fájlrendszerek és elveszett partíciók megtalálása</li>
+      <li xml:lang="id">Temukan berkas terhapus, sistem berkas terdahulu, dan partisi yang hilang</li>
+      <li xml:lang="it">Trovare file eliminati, file system precedenti e partizioni perdute</li>
+      <li xml:lang="ja">削除されたファイル、以前のファイルシステム、失われたパーティションを見つけます</li>
+      <li xml:lang="ko">삭제된 파일, 이전 파일 시스템, 잃어버린 파티션 찾기</li>
+      <li xml:lang="nb">Finn slettede filer, tidligere filsystemer og tapte partisjoner</li>
+      <li xml:lang="nl">Verwijderde bestanden, eerdere bestandssystemen en verloren partities vinden</li>
+      <li xml:lang="pl">Odnajdywanie usuniętych plików, wcześniejszych systemów plików i utraconych partycji</li>
+      <li xml:lang="pt_BR">Encontre arquivos excluídos, sistemas de arquivos anteriores e partições perdidas</li>
+      <li xml:lang="ro">Găsiți fișiere șterse, sisteme de fișiere anterioare și partiții pierdute</li>
+      <li xml:lang="ru">Поиск удалённых файлов, прежних файловых систем и потерянных разделов</li>
+      <li xml:lang="sk">Nájsť vymazané súbory, staršie súborové systémy a stratené oddiely</li>
+      <li xml:lang="sv">Hitta raderade filer, tidigare filsystem och förlorade partitioner</li>
+      <li xml:lang="th">ค้นหาไฟล์ที่ถูกลบ ระบบไฟล์เดิม และพาร์ทิชันที่สูญหาย</li>
+      <li xml:lang="tr">Silinen dosyaları, önceki dosya sistemlerini ve kayıp bölümleri bulun</li>
+      <li xml:lang="uk">Пошук видалених файлів, колишніх файлових систем і втрачених розділів</li>
+      <li xml:lang="vi">Tìm tệp đã xóa, hệ thống tệp trước đây và phân vùng bị mất</li>
+      <li xml:lang="zh_CN">查找已删除的文件、以前的文件系统和丢失的分区</li>
+      <li>Repair damaged photos, documents, archives and videos</li>
+      <li xml:lang="de">Beschädigte Fotos, Dokumente, Archive und Videos reparieren</li>
+      <li xml:lang="ar">إصلاح الصور والمستندات والأرشيفات ومقاطع الفيديو التالفة</li>
+      <li xml:lang="bg">Поправка на повредени снимки, документи, архиви и видеоклипове</li>
+      <li xml:lang="cs">Opravit poškozené fotky, dokumenty, archivy a videa</li>
+      <li xml:lang="da">Reparer beskadigede fotos, dokumenter, arkiver og videoer</li>
+      <li xml:lang="el">Επιδιορθώστε κατεστραμμένες φωτογραφίες, έγγραφα, συμπιεσμένα αρχεία και βίντεο</li>
+      <li xml:lang="es">Reparar fotos, documentos, archivos comprimidos y vídeos dañados</li>
+      <li xml:lang="fa">تعمیر عکس‌ها، اسناد، بایگانی‌ها و ویدیوهای آسیب‌دیده</li>
+      <li xml:lang="fi">Korjaa vaurioituneita valokuvia, asiakirjoja, arkistoja ja videoita</li>
+      <li xml:lang="fr">Réparer des photos, documents, archives et vidéos endommagés</li>
+      <li xml:lang="hu">Sérült fényképek, dokumentumok, tömörített fájlok és videók javítása</li>
+      <li xml:lang="id">Perbaiki foto, dokumen, arsip, dan video yang rusak</li>
+      <li xml:lang="it">Riparare foto, documenti, archivi e video danneggiati</li>
+      <li xml:lang="ja">破損した写真、文書、アーカイブ、動画を修復します</li>
+      <li xml:lang="ko">손상된 사진, 문서, 압축 파일, 동영상 수리</li>
+      <li xml:lang="nb">Reparer skadde bilder, dokumenter, arkiver og videoer</li>
+      <li xml:lang="nl">Beschadigde foto's, documenten, archieven en video's repareren</li>
+      <li xml:lang="pl">Naprawa uszkodzonych zdjęć, dokumentów, archiwów i filmów</li>
+      <li xml:lang="pt_BR">Repare fotos, documentos, arquivos compactados e vídeos danificados</li>
+      <li xml:lang="ro">Reparați fotografii, documente, arhive și videoclipuri deteriorate</li>
+      <li xml:lang="ru">Исправление повреждённых фотографий, документов, архивов и видео</li>
+      <li xml:lang="sk">Opraviť poškodené fotografie, dokumenty, archívy a videá</li>
+      <li xml:lang="sv">Reparera skadade foton, dokument, arkiv och videor</li>
+      <li xml:lang="th">ซ่อมรูปถ่าย เอกสาร ไฟล์บีบอัด และวิดีโอที่เสียหาย</li>
+      <li xml:lang="tr">Hasarlı fotoğrafları, belgeleri, arşivleri ve videoları onarın</li>
+      <li xml:lang="uk">Виправлення пошкоджених фотографій, документів, архівів і відео</li>
+      <li xml:lang="vi">Sửa ảnh, tài liệu, tệp nén và video bị hỏng</li>
+      <li xml:lang="zh_CN">修复损坏的照片、文档、压缩包和视频</li>
+      <li>An honest report for every file: original, supplemented, repaired or damaged</li>
+      <li xml:lang="de">Ein ehrlicher Bericht für jede Datei: original, ergänzt, repariert oder beschädigt</li>
+      <li xml:lang="ar">تقرير صادق عن كل ملف: أصلي أو مسدود الفجوات أو مُصلَح أو تالف</li>
+      <li xml:lang="bg">Честен отчет за всеки файл: оригинален, допълнен, поправен или повреден</li>
+      <li xml:lang="cs">Poctivá zpráva o každém souboru: originál, doplněný, opravený nebo poškozený</li>
+      <li xml:lang="da">En ærlig rapport for hver fil: original, udfyldt, repareret eller beskadiget</li>
+      <li xml:lang="el">Μια ειλικρινής αναφορά για κάθε αρχείο: πρωτότυπο, συμπληρωμένο, επιδιορθωμένο ή κατεστραμμένο</li>
+      <li xml:lang="es">Un informe sincero de cada archivo: original, completado, reparado o dañado</li>
+      <li xml:lang="fa">گزارشی صادقانه برای هر پرونده: اصلی، پرشده، تعمیرشده یا آسیب‌دیده</li>
+      <li xml:lang="fi">Rehellinen raportti jokaisesta tiedostosta: alkuperäinen, täydennetty, korjattu tai vaurioitunut</li>
+      <li xml:lang="fr">Un rapport honnête pour chaque fichier : original, complété, réparé ou endommagé</li>
+      <li xml:lang="hu">Őszinte jelentés minden fájlról: eredeti, kiegészített, megjavított vagy sérült</li>
+      <li xml:lang="id">Laporan jujur untuk setiap berkas: asli, diisi, diperbaiki, atau rusak</li>
+      <li xml:lang="it">Un rapporto onesto per ogni file: originale, integrato, riparato o danneggiato</li>
+      <li xml:lang="ja">すべてのファイルについて正直なレポート: オリジナル、補完済み、修復済み、破損</li>
+      <li xml:lang="ko">모든 파일에 대한 솔직한 보고서: 원본, 보완, 수리, 손상</li>
+      <li xml:lang="nb">En ærlig rapport for hver fil: original, utfylt, reparert eller skadet</li>
+      <li xml:lang="nl">Een eerlijk rapport over elk bestand: origineel, aangevuld, gerepareerd of beschadigd</li>
+      <li xml:lang="pl">Uczciwy raport o każdym pliku: oryginalny, uzupełniony, naprawiony lub uszkodzony</li>
+      <li xml:lang="pt_BR">Um relatório honesto para cada arquivo: original, preenchido, reparado ou danificado</li>
+      <li xml:lang="ro">Un raport onest pentru fiecare fișier: original, completat, reparat sau deteriorat</li>
+      <li xml:lang="ru">Честный отчёт по каждому файлу: оригинал, дополнен, исправлен или повреждён</li>
+      <li xml:lang="sk">Poctivá správa o každom súbore: originál, doplnený, opravený alebo poškodený</li>
+      <li xml:lang="sv">En ärlig rapport för varje fil: original, ifylld, reparerad eller skadad</li>
+      <li xml:lang="th">รายงานตามจริงสำหรับทุกไฟล์: ต้นฉบับ เติมแล้ว ซ่อมแล้ว หรือเสียหาย</li>
+      <li xml:lang="tr">Her dosya için dürüst bir rapor: özgün, tamamlanmış, onarılmış veya hasarlı</li>
+      <li xml:lang="uk">Чесний звіт про кожен файл: оригінал, доповнений, виправлений або пошкоджений</li>
+      <li xml:lang="vi">Báo cáo trung thực cho từng tệp: nguyên bản, đã bù, đã sửa hoặc bị hỏng</li>
+      <li xml:lang="zh_CN">为每个文件提供如实的报告：原始、补全、修复或损坏</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">de.rettungsanker.Rettungsanker.desktop</launchable>
+  <provides>
+    <binary>rettungsanker</binary>
+  </provides>
+  <url type="homepage">https://github.com/rWin-exe/rettungsanker</url>
+  <url type="bugtracker">https://github.com/rWin-exe/rettungsanker/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The four tasks: recover, continue, repair and practise</caption>
+      <caption xml:lang="de">Die vier Aufgaben: retten, fortsetzen, reparieren und üben</caption>
+      <caption xml:lang="ar">المهام الأربع: الاسترداد والمتابعة والإصلاح والتدرّب</caption>
+      <caption xml:lang="bg">Четирите задачи: спасяване, продължаване, поправка и упражнение</caption>
+      <caption xml:lang="cs">Čtyři úlohy: zachránit, pokračovat, opravit a procvičit</caption>
+      <caption xml:lang="da">De fire opgaver: redde, fortsætte, reparere og øve</caption>
+      <caption xml:lang="el">Οι τέσσερις εργασίες: ανάκτηση, συνέχιση, επιδιόρθωση και εξάσκηση</caption>
+      <caption xml:lang="es">Las cuatro tareas: recuperar, continuar, reparar y practicar</caption>
+      <caption xml:lang="fa">چهار کار: بازیابی، ادامه، تعمیر و تمرین</caption>
+      <caption xml:lang="fi">Neljä tehtävää: pelastaminen, jatkaminen, korjaaminen ja harjoittelu</caption>
+      <caption xml:lang="fr">Les quatre tâches : récupérer, reprendre, réparer et s’entraîner</caption>
+      <caption xml:lang="hu">A négy feladat: mentés, folytatás, javítás és gyakorlás</caption>
+      <caption xml:lang="id">Empat tugas: memulihkan, melanjutkan, memperbaiki, dan berlatih</caption>
+      <caption xml:lang="it">Le quattro attività: recuperare, riprendere, riparare ed esercitarsi</caption>
+      <caption xml:lang="ja">4 つの作業: 救出、再開、修復、練習</caption>
+      <caption xml:lang="ko">네 가지 작업: 복구, 이어서 하기, 수리, 연습</caption>
+      <caption xml:lang="nb">De fire oppgavene: redde, fortsette, reparere og øve</caption>
+      <caption xml:lang="nl">De vier taken: herstellen, hervatten, repareren en oefenen</caption>
+      <caption xml:lang="pl">Cztery zadania: odzyskiwanie, wznawianie, naprawa i ćwiczenie</caption>
+      <caption xml:lang="pt_BR">As quatro tarefas: recuperar, continuar, reparar e praticar</caption>
+      <caption xml:lang="ro">Cele patru sarcini: recuperare, reluare, reparare și exersare</caption>
+      <caption xml:lang="ru">Четыре задачи: восстановить, продолжить, исправить и потренироваться</caption>
+      <caption xml:lang="sk">Štyri úlohy: záchrana, pokračovanie, oprava a cvičenie</caption>
+      <caption xml:lang="sv">De fyra uppgifterna: rädda, fortsätta, reparera och öva</caption>
+      <caption xml:lang="th">งานสี่อย่าง: กู้ ทำต่อ ซ่อม และฝึก</caption>
+      <caption xml:lang="tr">Dört görev: kurtarma, sürdürme, onarma ve alıştırma</caption>
+      <caption xml:lang="uk">Чотири завдання: відновити, продовжити, виправити й потренуватися</caption>
+      <caption xml:lang="vi">Bốn công việc: khôi phục, làm tiếp, sửa và tập dượt</caption>
+      <caption xml:lang="zh_CN">四项任务：恢复、继续、修复和练习</caption>
+      <image>https://raw.githubusercontent.com/rWin-exe/rettungsanker/v2.0.0/docs/bilder/start-en.png</image>
+      <image xml:lang="de">https://raw.githubusercontent.com/rWin-exe/rettungsanker/v2.0.0/docs/bilder/start.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Choosing the files and folders to recover</caption>
+      <caption xml:lang="de">Auswahl der Dateien und Ordner, die gerettet werden sollen</caption>
+      <caption xml:lang="ar">اختيار الملفات والمجلدات المراد استردادها</caption>
+      <caption xml:lang="bg">Избиране на файловете и папките за спасяване</caption>
+      <caption xml:lang="cs">Výběr souborů a složek k záchraně</caption>
+      <caption xml:lang="da">Valg af de filer og mapper, der skal reddes</caption>
+      <caption xml:lang="el">Επιλογή των αρχείων και φακέλων προς ανάκτηση</caption>
+      <caption xml:lang="es">Selección de los archivos y carpetas que se van a recuperar</caption>
+      <caption xml:lang="fa">گزینش پرونده‌ها و پوشه‌هایی که باید بازیابی شوند</caption>
+      <caption xml:lang="fi">Pelastettavien tiedostojen ja kansioiden valinta</caption>
+      <caption xml:lang="fr">Choix des fichiers et des dossiers à récupérer</caption>
+      <caption xml:lang="hu">A mentendő fájlok és mappák kiválasztása</caption>
+      <caption xml:lang="id">Memilih berkas dan folder yang akan dipulihkan</caption>
+      <caption xml:lang="it">Scelta dei file e delle cartelle da recuperare</caption>
+      <caption xml:lang="ja">救出するファイルとフォルダーの選択</caption>
+      <caption xml:lang="ko">복구할 파일과 폴더 선택</caption>
+      <caption xml:lang="nb">Valg av filene og mappene som skal reddes</caption>
+      <caption xml:lang="nl">De bestanden en mappen kiezen die hersteld moeten worden</caption>
+      <caption xml:lang="pl">Wybór plików i folderów do odzyskania</caption>
+      <caption xml:lang="pt_BR">Escolha dos arquivos e pastas a recuperar</caption>
+      <caption xml:lang="ro">Alegerea fișierelor și dosarelor de recuperat</caption>
+      <caption xml:lang="ru">Выбор файлов и папок для восстановления</caption>
+      <caption xml:lang="sk">Výber súborov a priečinkov na záchranu</caption>
+      <caption xml:lang="sv">Val av filer och mappar som ska räddas</caption>
+      <caption xml:lang="th">การเลือกไฟล์และโฟลเดอร์ที่จะกู้</caption>
+      <caption xml:lang="tr">Kurtarılacak dosya ve klasörlerin seçimi</caption>
+      <caption xml:lang="uk">Вибір файлів і тек для відновлення</caption>
+      <caption xml:lang="vi">Chọn tệp và thư mục cần khôi phục</caption>
+      <caption xml:lang="zh_CN">选择要恢复的文件和文件夹</caption>
+      <image>https://raw.githubusercontent.com/rWin-exe/rettungsanker/v2.0.0/docs/bilder/auswahl-en.png</image>
+      <image xml:lang="de">https://raw.githubusercontent.com/rWin-exe/rettungsanker/v2.0.0/docs/bilder/auswahl.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="2.0.0" date="2026-12-28">
+      <url type="details">https://github.com/rWin-exe/rettungsanker/releases/tag/v2.0.0</url>
+    </release>
+  </releases>
+</component>

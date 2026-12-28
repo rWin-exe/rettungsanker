@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Nur in Paketen: Damit steht im Passwortfenster, wofür das Passwort gebraucht wird. -->
+<policyconfig>
+  <vendor>Rettungsanker</vendor>
+  <vendor_url>https://github.com/rWin-exe/rettungsanker</vendor_url>
+  <icon_name>de.rettungsanker.Rettungsanker</icon_name>
+  <action id="de.rettungsanker.Rettungsanker.read-drives">
+    <description>Read drives</description>
+    <description xml:lang="de">Laufwerke lesen</description>
+    <description xml:lang="ar">قراءة الأقراص</description>
+    <description xml:lang="bg">Четене на устройства</description>
+    <description xml:lang="cs">Čtení disků</description>
+    <description xml:lang="da">Læs drev</description>
+    <description xml:lang="el">Ανάγνωση μονάδων</description>
+    <description xml:lang="es">Leer unidades</description>
+    <description xml:lang="fa">خواندن درایوها</description>
+    <description xml:lang="fi">Asemien lukeminen</description>
+    <description xml:lang="fr">Lire les disques</description>
+    <description xml:lang="hu">Meghajtók olvasása</description>
+    <description xml:lang="id">Baca drive</description>
+    <description xml:lang="it">Leggere le unità</description>
+    <description xml:lang="ja">ドライブの読み取り</description>
+    <description xml:lang="ko">드라이브 읽기</description>
+    <description xml:lang="nb">Lese stasjoner</description>
+    <description xml:lang="nl">Schijven lezen</description>
+    <description xml:lang="pl">Odczyt dysków</description>
+    <description xml:lang="pt_BR">Ler unidades</description>
+    <description xml:lang="ro">Citirea unităților</description>
+    <description xml:lang="ru">Чтение накопителей</description>
+    <description xml:lang="sk">Čítanie diskov</description>
+    <description xml:lang="sv">Läsa enheter</description>
+    <description xml:lang="th">อ่านไดรฟ์</description>
+    <description xml:lang="tr">Sürücüleri okuma</description>
+    <description xml:lang="uk">Читання накопичувачів</description>
+    <description xml:lang="vi">Đọc ổ đĩa</description>
+    <description xml:lang="zh_CN">读取驱动器</description>
+    <message>Rettungsanker needs the password to read drives. It never writes to the drive that is being recovered.</message>
+    <message xml:lang="de">Rettungsanker braucht das Passwort, um Laufwerke zu lesen. Auf das Laufwerk, das gerettet wird, schreibt es nie.</message>
+    <message xml:lang="ar">يحتاج Rettungsanker إلى كلمة السر لقراءة الأقراص. ولا يكتب أبدًا على القرص الذي يجري استرداده.</message>
+    <message xml:lang="bg">Rettungsanker се нуждае от паролата, за да чете устройства. Той никога не записва върху устройството, което се спасява.</message>
+    <message xml:lang="cs">Rettungsanker potřebuje heslo ke čtení disků. Na disk, ze kterého zachraňuje, nikdy nezapisuje.</message>
+    <message xml:lang="da">Rettungsanker skal bruge adgangskoden for at læse drev. Det skriver aldrig til det drev, der reddes.</message>
+    <message xml:lang="el">Το Rettungsanker χρειάζεται τον κωδικό πρόσβασης για να διαβάσει μονάδες. Δεν γράφει ποτέ στη μονάδα που ανακτάται.</message>
+    <message xml:lang="es">Rettungsanker necesita la contraseña para leer unidades. Nunca escribe en la unidad que se está recuperando.</message>
+    <message xml:lang="fa">Rettungsanker برای خواندن درایوها به گذرواژه نیاز دارد. هرگز روی درایوی که بازیابی می‌شود چیزی نمی‌نویسد.</message>
+    <message xml:lang="fi">Rettungsanker tarvitsee salasanan asemien lukemiseen. Se ei koskaan kirjoita pelastettavalle asemalle.</message>
+    <message xml:lang="fr">Rettungsanker a besoin du mot de passe pour lire les disques. Il n’écrit jamais sur le disque en cours de récupération.</message>
+    <message xml:lang="hu">A Rettungsankernek jelszó kell a meghajtók olvasásához. Arra a meghajtóra, amelyről ment, soha nem ír.</message>
+    <message xml:lang="id">Rettungsanker memerlukan kata sandi untuk membaca drive. Ia tidak pernah menulis ke drive yang sedang dipulihkan.</message>
+    <message xml:lang="it">Rettungsanker ha bisogno della password per leggere le unità. Non scrive mai sull’unità che viene recuperata.</message>
+    <message xml:lang="ja">ドライブを読み取るには、Rettungsanker にパスワードが必要です。救出中のドライブに書き込むことは一切ありません。</message>
+    <message xml:lang="ko">드라이브를 읽으려면 Rettungsanker에 암호가 필요합니다. 복구 중인 드라이브에는 절대로 쓰지 않습니다.</message>
+    <message xml:lang="nb">Rettungsanker trenger passordet for å lese stasjoner. Det skriver aldri til stasjonen som blir reddet.</message>
+    <message xml:lang="nl">Rettungsanker heeft het wachtwoord nodig om schijven te lezen. Naar de schijf die wordt hersteld, schrijft het nooit.</message>
+    <message xml:lang="pl">Rettungsanker potrzebuje hasła, aby czytać dyski. Na dysku, z którego odzyskuje dane, nigdy niczego nie zapisuje.</message>
+    <message xml:lang="pt_BR">O Rettungsanker precisa da senha para ler unidades. Ele nunca grava na unidade que está sendo recuperada.</message>
+    <message xml:lang="ro">Rettungsanker are nevoie de parolă pentru a citi unitățile. Nu scrie niciodată pe unitatea care este recuperată.</message>
+    <message xml:lang="ru">Программе Rettungsanker нужен пароль для чтения накопителей. На накопитель, с которого идёт восстановление, она никогда ничего не записывает.</message>
+    <message xml:lang="sk">Rettungsanker potrebuje heslo na čítanie diskov. Na disk, ktorý sa zachraňuje, nikdy nezapisuje.</message>
+    <message xml:lang="sv">Rettungsanker behöver lösenordet för att läsa enheter. Det skriver aldrig till den enhet som räddas.</message>
+    <message xml:lang="th">Rettungsanker ต้องใช้รหัสผ่านเพื่ออ่านไดรฟ์ และไม่เคยเขียนลงในไดรฟ์ที่กำลังกู้</message>
+    <message xml:lang="tr">Rettungsanker sürücüleri okumak için parolaya gerek duyar. Kurtarılan sürücüye hiçbir zaman yazmaz.</message>
+    <message xml:lang="uk">Програмі Rettungsanker потрібен пароль, щоб читати накопичувачі. На накопичувач, з якого відновлюються дані, вона ніколи нічого не записує.</message>
+    <message xml:lang="vi">Rettungsanker cần mật khẩu để đọc ổ đĩa. Nó không bao giờ ghi lên ổ đĩa đang được khôi phục.</message>
+    <message xml:lang="zh_CN">Rettungsanker 需要密码才能读取驱动器。它绝不会向正在恢复的驱动器写入数据。</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/opt/rettungsanker/src/rettungsanker/helper.py</annotate>
+  </action>
+</policyconfig>

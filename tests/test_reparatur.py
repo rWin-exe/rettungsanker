@@ -1,4 +1,5 @@
 """Reparaturmodule an künstlich beschädigten Dateien: Vergleich mit dem Original."""
+
 import io
 import random
 import shutil
@@ -15,20 +16,29 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from rettungsanker.repair import NotRepairable, handler_for, markup, repair, verify
+from rettungsanker.repair import pdf as repair_pdf
 
 
 def desktop(mode="RGB", size=(900, 560), seed=1):
     """Bildschirmfoto-ähnliches Bild: Verlauf, Fenster, Text"""
     r = random.Random(seed)
-    y, x = np.mgrid[:size[1], :size[0]]
+    y, x = np.mgrid[: size[1], : size[0]]
     base = np.stack([40 + x // 9, 80 + y // 6, 160 + (x + y) // 18], -1).clip(0, 255).astype(np.uint8)
     im = Image.fromarray(base).convert(mode)
     d = ImageDraw.Draw(im)
     for _ in range(9):
         a, b = r.randrange(size[0] - 260), r.randrange(size[1] - 160)
-        d.rectangle((a, b, a + r.randrange(120, 260), b + r.randrange(60, 160)), fill=(r.choice((245, 230, 32)),) * 3, outline=(20, 90, 200))
+        d.rectangle(
+            (a, b, a + r.randrange(120, 260), b + r.randrange(60, 160)),
+            fill=(r.choice((245, 230, 32)),) * 3,
+            outline=(20, 90, 200),
+        )
     for _ in range(60):
-        d.text((r.randrange(size[0] - 200), r.randrange(size[1] - 12)), " ".join(r.choice(hilfe.WORDS) for _ in range(5)), fill=(r.choice((0, 20, 255)),) * 3)
+        d.text(
+            (r.randrange(size[0] - 200), r.randrange(size[1] - 12)),
+            " ".join(r.choice(hilfe.WORDS) for _ in range(5)),
+            fill=(r.choice((0, 20, 255)),) * 3,
+        )
     return im
 
 
@@ -37,8 +47,8 @@ def photo(size=(1200, 800), seed=2):
     r = np.random.default_rng(seed)
     small = r.integers(0, 255, (9, 13, 3), np.uint8)
     im = np.asarray(Image.fromarray(small).resize(size, Image.BICUBIC)).astype(np.int16)
-    y, x = np.mgrid[:size[1], :size[0]]
-    im[(x - 700) ** 2 + (y - 380) ** 2 < 150 ** 2] = (220, 190, 60)
+    y, x = np.mgrid[: size[1], : size[0]]
+    im[(x - 700) ** 2 + (y - 380) ** 2 < 150**2] = (220, 190, 60)
     im[500:560, 100:900] = (30, 30, 40)
     return Image.fromarray((im + r.normal(0, 6, im.shape)).clip(0, 255).astype(np.uint8))
 
@@ -85,27 +95,59 @@ def psd(im, layers=0):
         name = f"Ebene {n}".encode()
         extra = struct.pack(">II", 0, 0) + bytes([len(name)]) + name
         extra += bytes(-len(extra) % 4)
-        records += struct.pack(">4iH", 0, 0, h, w, 3) + b"".join(struct.pack(">hI", c, len(d)) for c, d in channels) + b"8BIMnorm" + bytes([255, 0, 0, 0]) + struct.pack(">I", len(extra)) + extra
+        records += (
+            struct.pack(">4iH", 0, 0, h, w, 3)
+            + b"".join(struct.pack(">hI", c, len(d)) for c, d in channels)
+            + b"8BIMnorm"
+            + bytes([255, 0, 0, 0])
+            + struct.pack(">I", len(extra))
+            + extra
+        )
         body += b"".join(d for _, d in channels)
     info = struct.pack(">h", layers) + records + body if layers else b""
     info += bytes(-len(info) % 4)
     section = struct.pack(">I", len(info)) + info + bytes(4) if layers else b""
     parts = [plane(a[..., c]) for c in range(3)]
-    return b"8BPS\0\1" + bytes(6) + struct.pack(">HIIHH", 3, h, w, 8, 3) + bytes(4) + struct.pack(">I", 12) + b"8BIM\x0f\xa0\0\0\0\0\0\0" + struct.pack(">I", len(section)) + section + b"\0\1" + b"".join(t for t, _ in parts) + b"".join(d for _, d in parts)
+    return (
+        b"8BPS\0\1"
+        + bytes(6)
+        + struct.pack(">HIIHH", 3, h, w, 8, 3)
+        + bytes(4)
+        + struct.pack(">I", 12)
+        + b"8BIM\x0f\xa0\0\0\0\0\0\0"
+        + struct.pack(">I", len(section))
+        + section
+        + b"\0\1"
+        + b"".join(t for t, _ in parts)
+        + b"".join(d for _, d in parts)
+    )
 
 
 def pdf(streams, image=None):
     """Kleine PDF-Datei: je Datenstrom eine Seite"""
-    objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Count %d/Kids[%s]>>" % (len(streams), b" ".join(b"%d 0 R" % (4 + 2 * i) for i in range(len(streams)))), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Count %d/Kids[%s]>>"
+        % (len(streams), b" ".join(b"%d 0 R" % (4 + 2 * i) for i in range(len(streams)))),
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
     for s in streams:
         n = len(objects) + 1
         more = b"/XObject<</Bild %d 0 R>>" % (4 + 2 * len(streams)) if image is not None else b""
-        objects.append(b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 3 0 R>>%s>>/Contents %d 0 R>>" % (more, n + 1))
+        objects.append(
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 3 0 R>>%s>>/Contents %d 0 R>>"
+            % (more, n + 1)
+        )
         z = zlib.compress(s)
         objects.append(b"<</Length %d/Filter/FlateDecode>>stream\n" % len(z) + z + b"\nendstream")
     if image is not None:
         z = zlib.compress(image.tobytes())
-        objects.append(b"<</Type/XObject/Subtype/Image/Width %d/Height %d/BitsPerComponent 8/ColorSpace/DeviceRGB/Filter/FlateDecode/Length %d>>stream\n" % (image.shape[1], image.shape[0], len(z)) + z + b"\nendstream")
+        objects.append(
+            b"<</Type/XObject/Subtype/Image/Width %d/Height %d/BitsPerComponent 8/ColorSpace/DeviceRGB/Filter/FlateDecode/Length %d>>stream\n"
+            % (image.shape[1], image.shape[0], len(z))
+            + z
+            + b"\nendstream"
+        )
     out, at = bytearray(b"%PDF-1.4\n"), []
     for i, o in enumerate(objects, 1):
         at.append(len(out))
@@ -137,14 +179,19 @@ class Bilder(unittest.TestCase):
         block = len(d) // 4096 * 2 // 3
         x, gaps = hilfe.punch(d, [block])
         a, b = pixels(d), pixels(repair("bild.png", x, gaps).data)
-        self.assertTrue((a[:len(a) // 3] == b[:len(b) // 3]).all())
+        self.assertTrue((a[: len(a) // 3] == b[: len(b) // 3]).all())
 
     def test_png_ohne_filter(self):
         im = desktop(size=(640, 700))
         raw = b"".join(b"\0" + r.tobytes() for r in np.asarray(im))
         z = zlib.compress(raw, 9)
         chunk = lambda k, b: struct.pack(">I", len(b)) + k + b + struct.pack(">I", zlib.crc32(k + b))
-        d = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", *im.size, 8, 2, 0, 0, 0)) + chunk(b"IDAT", z) + chunk(b"IEND", b"")
+        d = (
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", *im.size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", z)
+            + chunk(b"IEND", b"")
+        )
         x, gaps = hilfe.punch(d, [len(d) // 8192])
         self.close("bild.png", d, x, gaps, 0.6)
 
@@ -159,16 +206,30 @@ class Bilder(unittest.TestCase):
         x, gaps = hilfe.punch(d, [len(d) // 8192])
         a, b = pixels(d), pixels(repair("foto.jpg", x, gaps).data)
         self.assertTrue((a[:300] == b[:300]).all())
-        self.assertLess(np.abs(a[-200:] - b[-200:]).mean(), 14)     # dahinter stimmt der Aufbau, die Grundhelligkeit ist geschätzt
+        # dahinter stimmt der Aufbau, die Grundhelligkeit ist geschätzt
+        self.assertLess(np.abs(a[-200:] - b[-200:]).mean(), 14)
 
     def test_jpeg_ohne_kopf(self):
-        """Fehlt der Kopf, darf kein Vorschaubild als Ergebnis gelten; der Kopf eines Schwesterbilds hilft, ein fremder nicht."""
+        """Fehlt der Kopf, darf kein Vorschaubild als Ergebnis gelten; der Kopf eines Schwesterbilds hilft, ein fremder
+        nicht.
+        """
+
         def shot(seed, quality=88):
             d, small = encode(photo(seed=seed), "JPEG", quality=quality), encode(photo((160, 100), seed), "JPEG")
             exif = b"Exif\0\0" + bytes(4000) + small
-            return d[:2] + b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif + bytes([0xFF, 0xFE]) + struct.pack(">H", 5002) + b"x" * 5000 + d[2:]
+            return (
+                d[:2]
+                + b"\xff\xe1"
+                + struct.pack(">H", len(exif) + 2)
+                + exif
+                + bytes([0xFF, 0xFE])
+                + struct.pack(">H", 5002)
+                + b"x" * 5000
+                + d[2:]
+            )
+
         a, b, other = shot(2), shot(7), encode(photo(seed=5), "JPEG", quality=35, optimize=True)
-        head = a.rindex(b"\xff\xda") // 4096                       # Beginn der eigentlichen Bilddaten
+        head = a.rindex(b"\xff\xda") // 4096  # Beginn der eigentlichen Bilddaten
         x, gaps = hilfe.punch(a, [0, *range(3, head + 1), head + 20])
         with self.assertRaises(NotRepairable):
             repair("a.jpg", x, gaps)
@@ -178,7 +239,8 @@ class Bilder(unittest.TestCase):
         self.assertIn("b.jpg", r.notes[1])
         p, q = pixels(a), pixels(r.data)
         self.assertEqual(p.shape, q.shape)
-        self.assertGreater(np.corrcoef(p.mean(2).ravel(), q.mean(2).ravel())[0, 1], 0.75)   # die Grundhelligkeit ist unbekannt
+        # die Grundhelligkeit ist unbekannt
+        self.assertGreater(np.corrcoef(p.mean(2).ravel(), q.mean(2).ravel())[0, 1], 0.75)
 
     def test_jpeg_druckfarben(self):
         im = photo((900, 600)).convert("CMYK")
@@ -202,7 +264,15 @@ class Bilder(unittest.TestCase):
     def test_psd_ohne_kopf(self):
         im = photo((700, 500))
         d = psd(im, 1)
-        d = d[:26] + struct.pack(">II", 0, 5000) + b"8BIM\x0f\xa0\0\0" + struct.pack(">I", 4988) + bytes(4988) + d[26 + 4 + 4 + 12:]   # Zusatzangaben füllen den ersten Block
+        # Zusatzangaben füllen den ersten Block
+        d = (
+            d[:26]
+            + struct.pack(">II", 0, 5000)
+            + b"8BIM\x0f\xa0\0\0"
+            + struct.pack(">I", 4988)
+            + bytes(4988)
+            + d[26 + 4 + 4 + 12 :]
+        )
         x, gaps = hilfe.punch(d, [0])
         r = repair("bild.psd", x, gaps)
         self.assertEqual(pixels(r.data).shape, (500, 700, 3))
@@ -213,12 +283,23 @@ class Dokumente(unittest.TestCase):
     def word(self, paragraphs=900):
         ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
         r = random.Random(3)
-        body = "".join(f'<w:p><w:pPr><w:pStyle w:val="Standard"/></w:pPr><w:r><w:t>Absatz {i}: {" ".join(r.choice(hilfe.WORDS) + str(r.randrange(99)) for _ in range(12))}</w:t></w:r></w:p>' for i in range(paragraphs))
+        body = "".join(
+            f'<w:p><w:pPr><w:pStyle w:val="Standard"/></w:pPr><w:r><w:t>Absatz {i}: {" ".join(r.choice(hilfe.WORDS) + str(r.randrange(99)) for _ in range(12))}</w:t></w:r></w:p>'
+            for i in range(paragraphs)
+        )
         f = io.BytesIO()
         with zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>')
-            z.writestr("word/styles.xml", f'<?xml version="1.0"?><w:styles {ns}><w:style w:type="paragraph" w:styleId="Standard"><w:name w:val="Normal"/></w:style></w:styles>')
-            z.writestr("word/document.xml", f'<?xml version="1.0"?><w:document {ns}><w:body>{body}</w:body></w:document>')
+            z.writestr(
+                "[Content_Types].xml",
+                '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>',
+            )
+            z.writestr(
+                "word/styles.xml",
+                f'<?xml version="1.0"?><w:styles {ns}><w:style w:type="paragraph" w:styleId="Standard"><w:name w:val="Normal"/></w:style></w:styles>',
+            )
+            z.writestr(
+                "word/document.xml", f'<?xml version="1.0"?><w:document {ns}><w:body>{body}</w:body></w:document>'
+            )
             z.writestr("docProps/core.xml", "<x/>")
         return f.getvalue()
 
@@ -233,7 +314,7 @@ class Dokumente(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(d)) as z:
             whole = z.read("word/document.xml").decode()
         n = next(i for i, (a, b) in enumerate(zip(text, whole)) if a != b)
-        self.assertGreater(n, len(whole) // 3)                      # bis zur Lücke wörtlich gleich
+        self.assertGreater(n, len(whole) // 3)  # bis zur Lücke wörtlich gleich
         self.assertGreater(text.count("<w:p>"), 300)
         self.assertIn("fehlt", text)
 
@@ -250,7 +331,11 @@ class Dokumente(unittest.TestCase):
         self.assertGreaterEqual(same, 5)
 
     def test_xml_wird_wohlgeformt(self):
-        xml = '<?xml version="1.0"?><a><b t="1">eins &amp; zwei</b>' + "".join(f'<c n="{i}"><d>Wert {i}</d></c>' for i in range(200)) + "</a>"
+        xml = (
+            '<?xml version="1.0"?><a><b t="1">eins &amp; zwei</b>'
+            + "".join(f'<c n="{i}"><d>Wert {i}</d></c>' for i in range(200))
+            + "</a>"
+        )
         r = random.Random(5)
         for _ in range(60):
             i, j = sorted(r.sample(range(30, len(xml)), 2))
@@ -260,12 +345,24 @@ class Dokumente(unittest.TestCase):
     def test_xml_ende_lag_in_der_luecke(self):
         """Unsichtbare Bereiche (hier eine Maske) dürfen nach der Lücke nicht den ganzen Rest verschlucken."""
         head, tail = '<svg><defs><mask id="m"><g><path d="M1"/>', '<rect width="9"/><g><path d="M2"/></g></svg>'
-        self.assertEqual(markup.heal([head, tail]).replace(" ", ""), '<svg><defs><maskid="m"><g><pathd="M1"/></g></mask></defs><rectwidth="9"/><g><pathd="M2"/></g></svg>')
-        inside = markup.heal(['<a><b>eins', ' zwei</b><c/></a>'])
+        self.assertEqual(
+            markup.heal([head, tail]).replace(" ", ""),
+            '<svg><defs><maskid="m"><g><pathd="M1"/></g></mask></defs><rectwidth="9"/><g><pathd="M2"/></g></svg>',
+        )
+        inside = markup.heal(["<a><b>eins", " zwei</b><c/></a>"])
         self.assertTrue(inside.startswith("<a><b>eins") and inside.count("<b>") == 1 and markup.well_formed(inside))
 
     def test_pdf_text(self):
-        pages = [b"BT\n/F1 12 Tf\n" + b"".join(b"1 0 0 1 60 %d Tm\n(Seite %d Zeile %d %s) Tj\n" % (800 - i, p, i, hilfe.text(6, seed=p * 1000 + i).encode("ascii", "ignore")) for i in range(700)) + b"ET\n" for p in range(4)]
+        pages = [
+            b"BT\n/F1 12 Tf\n"
+            + b"".join(
+                b"1 0 0 1 60 %d Tm\n(Seite %d Zeile %d %s) Tj\n"
+                % (800 - i, p, i, hilfe.text(6, seed=p * 1000 + i).encode("ascii", "ignore"))
+                for i in range(700)
+            )
+            + b"ET\n"
+            for p in range(4)
+        ]
         d = pdf(pages)
         x, gaps = hilfe.punch(d, [2])
         r = repair("text.pdf", x, gaps)
@@ -275,6 +372,60 @@ class Dokumente(unittest.TestCase):
                 p = Path(t, "a.pdf")
                 p.write_bytes(r.data)
                 self.assertEqual(subprocess.run(["qpdf", "--check", p], capture_output=True).returncode, 0)
+
+    def test_pdf_mit_anhang(self):
+        """Endet ein Verzeichnis mit einer Hex-Zeichenkette, folgen drei spitze Klammern. Der Anhang ging so verloren."""
+        d = pdf([b"".join(b"%d %d m\n" % (i, i * 7 % 800) for i in range(9000)), b"BT (Hallo) Tj ET\n"])
+        attached = b"Inhalt des Anhangs"
+        head = b"<</Type/EmbeddedFile/Length %d/Params<</Size 18/CheckSum<3F19EC>>>>>" % len(attached)
+        d = d.replace(b"/Type/Catalog/", b"/Type/Catalog/AF[90 0 R]/ID<3F19EC>/")
+        d = d.replace(b"xref\n0 ", b"90 0 obj\n" + head + b"stream\n" + attached + b"\nendstream\nendobj\nxref\n0 ", 1)
+        x, gaps = hilfe.punch(d, [2])
+        r = repair("anhang.pdf", x, gaps)
+        self.assertEqual(r.data.count(b"CheckSum<3F19EC>>>"), 1)
+        self.assertEqual(r.data.count(b"stream\n" + attached), 1)
+        self.assertNotEqual(verify.verify(r.data, "anhang.pdf").good, False)
+
+    def test_pdf_verschluesselt(self):
+        """Lag der Hinweis darauf in der Lücke, entstand eine Datei aus lauter unleserlichen Seiten."""
+        d = pdf([hilfe.text(3000, k).encode() for k in range(3)])
+        key = bytes(random.Random(5).randbytes(40000))
+        out, at = bytearray(d), 0
+        while (at := d.find(b"stream\n", at) + 7) > 6:
+            end = d.index(b"\nendstream", at)
+            out[at:end] = bytes(a ^ b for a, b in zip(d[at:end], key))
+            at = end + 12
+        self.assertGreater(len(out), 20000)
+        with self.assertRaisesRegex(NotRepairable, "Verschlüsselte"):
+            repair("geheim.pdf", *hilfe.punch(bytes(out), [2]))
+        for mark in (b"/Encrypt 9 0 R", b"/Encrypt<</V 1>>", b"/Filter/Standard/V 5"):
+            with self.assertRaisesRegex(NotRepairable, "Verschlüsselte"):
+                repair("geheim.pdf", *hilfe.punch(d + mark, [2]))
+
+    def test_pdf_seiteninhalt_an_der_luecke(self):
+        """Vor der Lücke darf keine Zeichenkette offen bleiben, und beginnt sie genau vor den Daten, zählen diese mit."""
+        self.assertEqual(
+            repair_pdf._closed(b"1 0 0 1 9 9 Tm\n[(a <b)3(c)] TJ\n[<00"), b"1 0 0 1 9 9 Tm\n[(a <b)3(c)] TJ\n"
+        )
+        self.assertEqual(repair_pdf._closed(b"(offen \n mit Umbruch"), b"")
+        d = pdf([b"".join(b"%d %d m\n" % (k * i % 700, i % 800) for i in range(9000)) for k in (3, 7)])
+        at = d.index(b"stream\n", d.index(b"6 0 obj"))
+        d = d[: at - 200] + b" " * (-(at) % 4096) + d[at - 200 :]  # so liegt das Wort „stream“ am Anfang eines Stücks
+        at = d.index(b"stream\n", d.index(b"6 0 obj"))
+        self.assertEqual(at % 4096, 0)
+        r = repair("a.pdf", *hilfe.punch(d, [at // 4096]))
+        self.assertEqual(r.data.count(b"\nstream\n"), 2)
+
+    def test_pdf_verlorene_teile_einer_seite(self):
+        """Die Liste der Seitenteile steht in der Seite oder für sich. Was verloren ist, nennt sie danach nicht mehr."""
+        for where in (b"/Contents[5 0 R 77 0 R 5 0 R]", b"/Contents 78 0 R"):
+            d = pdf([b"BT (Hallo) Tj ET\n", b"".join(b"%d %d m\n" % (i, i * 7 % 800) for i in range(9000))])
+            d = d.replace(b"/Contents 5 0 R", where).replace(
+                b"xref\n0 ", b"78 0 obj\n[77 0 R 5 0 R]\nendobj\nxref\n0 ", 1
+            )
+            r = repair("a.pdf", *hilfe.punch(d, [2]))
+            self.assertNotIn(b"77 0 R", r.data)
+            self.assertIn(b"[5 0 R" if b"78" not in where else b"\n[5 0 R]\n", r.data)
 
     def test_pdf_bild_und_seitenbaum(self):
         im = np.asarray(desktop(size=(500, 700)))
@@ -302,7 +453,9 @@ class Dokumente(unittest.TestCase):
             Path(t, "Ordner").mkdir()
             for n, b in files.items():
                 Path(t, n).write_bytes(b)
-            subprocess.run(["7z", "a", "-ms=off", "-bd", str(Path(t, "a.7z")), "Ordner"], cwd=t, check=True, capture_output=True)
+            subprocess.run(
+                ["7z", "a", "-ms=off", "-bd", str(Path(t, "a.7z")), "Ordner"], cwd=t, check=True, capture_output=True
+            )
             d = Path(t, "a.7z").read_bytes()
         x, gaps = hilfe.punch(d, [r.randrange(3, 20)])
         fixed = repair("a.7z", x, gaps)
@@ -316,7 +469,14 @@ class Dokumente(unittest.TestCase):
             repair("a.7z", damaged_end, gaps)
 
     def test_xml_datei(self):
-        d = ('<?xml version="1.0" encoding="utf-8"?>\n<doc><members>\n' + "".join(f'<member name="M:Ä{i}"><summary>{hilfe.text(8, i)}</summary><see cref="T{i}"/></member>\n' for i in range(400)) + "</members></doc>").encode()
+        d = (
+            '<?xml version="1.0" encoding="utf-8"?>\n<doc><members>\n'
+            + "".join(
+                f'<member name="M:Ä{i}"><summary>{hilfe.text(8, i)}</summary><see cref="T{i}"/></member>\n'
+                for i in range(400)
+            )
+            + "</members></doc>"
+        ).encode()
         for block in (0, 3, (len(d) - 1) // 4096):
             x, gaps = hilfe.punch(d, [block])
             r = repair("doku.xml", x, gaps).data
@@ -333,8 +493,22 @@ class Dokumente(unittest.TestCase):
 class Ton(unittest.TestCase):
     def test_wav(self):
         t = np.arange(44100 * 3) / 44100
-        s = np.stack([np.sin(2 * np.pi * 220 * t) * 9000 + np.sin(2 * np.pi * 331 * t) * 4000, np.sin(2 * np.pi * 110 * t) * 7000], 1).astype("<i2")
-        d = b"RIFF" + struct.pack("<I", 36 + s.nbytes) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16) + b"data" + struct.pack("<I", s.nbytes) + s.tobytes()
+        s = np.stack(
+            [
+                np.sin(2 * np.pi * 220 * t) * 9000 + np.sin(2 * np.pi * 331 * t) * 4000,
+                np.sin(2 * np.pi * 110 * t) * 7000,
+            ],
+            1,
+        ).astype("<i2")
+        d = (
+            b"RIFF"
+            + struct.pack("<I", 36 + s.nbytes)
+            + b"WAVEfmt "
+            + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16)
+            + b"data"
+            + struct.pack("<I", s.nbytes)
+            + s.tobytes()
+        )
         x, gaps = hilfe.punch(d, [20, 60])
         r = repair("ton.wav", x, gaps)
         b = np.frombuffer(r.data, "<i2", offset=44).reshape(-1, 2)
@@ -346,7 +520,25 @@ class Ton(unittest.TestCase):
     def test_m4a(self):
         with tempfile.TemporaryDirectory() as t:
             p, q = Path(t, "a.m4a"), Path(t, "b.m4a")
-            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=440:duration=20", "-ac", "1", "-c:a", "aac", "-b:a", "96k", p], check=True)
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=440:duration=20",
+                    "-ac",
+                    "1",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "96k",
+                    p,
+                ],
+                check=True,
+            )
             d = p.read_bytes()
             x, gaps = hilfe.punch(d, [0, 7, 8, 20])
             r = repair("a.m4a", x, gaps)

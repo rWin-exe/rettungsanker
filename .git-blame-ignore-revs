@@ -1,0 +1,4 @@
+# Rein mechanische Formatierung, für git blame ohne Belang.
+# Einschalten: git config blame.ignoreRevsFile .git-blame-ignore-revs
+5b948984d290b8b1649715d269ba4f183c191374
+3ef2745deb76d51caef08882ee516367b43014b0

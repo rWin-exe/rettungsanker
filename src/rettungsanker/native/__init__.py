@@ -1,8 +1,10 @@
 """Anbindung des Rechenkerns (rettung.c) über ctypes.
 
-Der Kern wird beim ersten Start übersetzt und im Zwischenspeicher des Benutzers abgelegt. Eine mitinstallierte,
-bereits übersetzte Bibliothek (_rettung.so neben dieser Datei) hat Vorrang.
+Liegt er fertig übersetzt neben dieser Datei (_rettung.so, so ist es in allen Paketen), wird er benutzt. Sonst oder wenn
+er für einen anderen Prozessor oder eine andere C-Bibliothek übersetzt ist, entsteht er beim ersten Start aus dem
+Quelltext und bleibt im Zwischenspeicher des Benutzers.
 """
+
 from __future__ import annotations
 
 import ctypes as C
@@ -19,27 +21,41 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import missing
 from ..errors import RettungError
 from ..language import tr
 
 HERE = Path(__file__).resolve().parent
-VERSION = 27
+VERSION = 29
 FLAGS = ["-O3", "-shared", "-fPIC", "-fvisibility=hidden", "-Wall", "-Wextra"]
 
 
 class _Segment(C.Structure):
-    _fields_ = [("start", C.c_int64), ("end", C.c_int64), ("count", C.c_int64), ("kind", C.c_int64), ("values", C.POINTER(C.c_int32))]
+    _fields_ = [
+        ("start", C.c_int64),
+        ("end", C.c_int64),
+        ("count", C.c_int64),
+        ("kind", C.c_int64),
+        ("values", C.POINTER(C.c_int32)),
+    ]
 
 
 class _Chunk(C.Structure):
-    _fields_ = [("kind", C.c_int64), ("marker", C.c_int64), ("blocks", C.c_int64), ("phase", C.c_int64), ("end", C.c_int64), ("coef", C.POINTER(C.c_int16))]
+    _fields_ = [
+        ("kind", C.c_int64),
+        ("marker", C.c_int64),
+        ("blocks", C.c_int64),
+        ("phase", C.c_int64),
+        ("end", C.c_int64),
+        ("coef", C.POINTER(C.c_int16)),
+    ]
 
 
 def build(target: Path) -> Path:
     """rettung.c übersetzen; das Ergebnis erscheint erst nach Erfolg unter dem endgültigen Namen."""
     cc = next((c for c in (os.environ.get("CC"), "cc", "gcc", "clang") if c and shutil.which(c)), None)
     if cc is None:
-        raise RettungError(tr("Zum ersten Start wird ein C-Compiler benötigt (Manjaro/Arch: sudo pacman -S gcc)."))
+        raise RettungError(missing.advice() or tr("Zum ersten Start wird ein C-Compiler benötigt, zum Beispiel gcc."))
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(suffix=".so", dir=target.parent)
     os.close(fd)
@@ -74,23 +90,33 @@ def _cache() -> Path:
             continue
         if _private_dir(folder):
             return folder
-    raise RettungError(tr("Der Zwischenspeicher für den Rechenkern ist nicht sicher ({}). Bitte XDG_CACHE_HOME prüfen.", base))
+    raise RettungError(
+        tr("Der Zwischenspeicher für den Rechenkern ist nicht sicher ({}). Bitte XDG_CACHE_HOME prüfen.", base)
+    )
 
 
-def _locate() -> Path:
-    shipped = HERE / "_rettung.so"
-    if shipped.exists():
-        return shipped
-    digest = hashlib.sha256((HERE / "rettung.c").read_bytes()).hexdigest()[:16]
+def _open(path: Path) -> C.CDLL:
+    k = C.CDLL(str(path))
+    if k.rk_version() != VERSION:
+        raise OSError(tr("Der Rechenkern passt nicht zu dieser Programmversion."))
+    return k
+
+
+def _load() -> C.CDLL:
+    source = HERE / "rettung.c"
+    try:
+        return _open(HERE / "_rettung.so")
+    except OSError as e:
+        if not source.exists():
+            raise RettungError(tr("Der Rechenkern läuft auf diesem System nicht: {}", e)) from e
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
     path = _cache() / f"rettung-{digest}.so"
-    return path if path.exists() else build(path)
+    return _open(path if path.exists() else build(path))
 
 
 @lru_cache(maxsize=1)
 def lib() -> C.CDLL:
-    k = C.CDLL(str(_locate()))
-    if k.rk_version() != VERSION:
-        raise RettungError(tr("Der Rechenkern passt nicht zu dieser Programmversion."))
+    k = _load()
     i64, i32, p = C.c_int64, C.c_int, C.c_void_p
     k.rk_inflate.argtypes = [p, i64, i64, p, i32, i64, C.POINTER(C.POINTER(_Segment))]
     k.rk_free_segments.argtypes = [C.POINTER(_Segment), i32]
@@ -106,8 +132,6 @@ def lib() -> C.CDLL:
     k.rk_png_base.restype = C.c_double
     k.rk_png_fill.argtypes = [p, p, i64, i32, i32, i32, i32, p, p, p, p, C.c_float, p, p, i32, i32, p, p]
     k.rk_png_fill.restype = i64
-    k.rk_png_row_above.argtypes = [p, p, i32, i32, i32, p]
-    k.rk_png_row_above.restype = None
     k.rk_packbits_rows.argtypes = [p, i64, i64, i32, i64, p]
     k.rk_packbits_rows.restype = i64
     k.rk_packbits_encode.argtypes = [p, i32, p]
@@ -135,41 +159,65 @@ class Segment:
 
     start: int
     end: int
-    kind: int            # 0 Anfang, 1 Rest des unterbrochenen Blocks, 2 neuer Block, 3 wie 1 (unbestätigt), 4 lückenlos, 9 verloren
+    # 0 Anfang, 1 Rest des unterbrochenen Blocks, 2 neuer Block, 3 wie 1 (unbestätigt), 4 lückenlos, 9 verloren
+    kind: int
     values: np.ndarray
 
 
-def inflate(data: bytes, gaps: Sequence[tuple[int, int]], start_bit: int = 0, max_values: int = 1 << 28) -> list[Segment]:
+def inflate(
+    data: bytes, gaps: Sequence[tuple[int, int]], start_bit: int = 0, max_values: int = 1 << 28
+) -> list[Segment]:
     """Deflate-Strom mit Lücken entpacken (start_bit=16 überspringt den zlib-Kopf)."""
     out, g = C.POINTER(_Segment)(), _gaps(gaps)
     n = lib().rk_inflate(data, len(data), start_bit, _ptr(g), len(g), max_values, C.byref(out))
     if n < 0:
         raise MemoryError(tr("zu wenig Arbeitsspeicher beim Entpacken"))
     try:
-        return [Segment(s.start, s.end, s.kind, np.ctypeslib.as_array(s.values, (s.count,)).copy() if s.count else np.empty(0, np.int32)) for s in out[:n]]
+        return [
+            Segment(
+                s.start,
+                s.end,
+                s.kind,
+                np.ctypeslib.as_array(s.values, (s.count,)).copy() if s.count else np.empty(0, np.int32),
+            )
+            for s in out[:n]
+        ]
     finally:
         lib().rk_free_segments(out, n)
 
 
 @dataclass(slots=True)
 class JpegChunk:
-    synced: bool         # ab bekannter Stelle gelesen (sonst nach einer Lücke eingestiegen)
-    marker: int          # -1 Scananfang, 0..7 nach RSTn, -2 nach Lücke
-    end: int             # -1 Lücke/Datenende, 0..7 RSTn, 99 Bildende
+    synced: bool  # ab bekannter Stelle gelesen (sonst nach einer Lücke eingestiegen)
+    marker: int  # -1 Scananfang, 0..7 nach RSTn, -2 nach Lücke
+    end: int  # -1 Lücke/Datenende, 0..7 RSTn, 99 Bildende
     phase: int
-    coef: np.ndarray     # (Blöcke, 64), natürliche Ordnung, DC aufsummiert
+    coef: np.ndarray  # (Blöcke, 64), natürliche Ordnung, DC aufsummiert
 
 
-def jpeg_decode(scan: bytes, tables: bytes, comp: Sequence[int], td: Sequence[int], ta: Sequence[int],
-                gaps: Sequence[tuple[int, int]], max_blocks: int) -> list[JpegChunk]:
+def jpeg_decode(
+    scan: bytes,
+    tables: bytes,
+    comp: Sequence[int],
+    td: Sequence[int],
+    ta: Sequence[int],
+    gaps: Sequence[tuple[int, int]],
+    max_blocks: int,
+) -> list[JpegChunk]:
     out, g = C.POINTER(_Chunk)(), _gaps(gaps)
     pad = lambda x: np.array(list(x) + [0] * (4 - len(x)), np.int32)
     c, d, a = np.array(comp, np.int32), pad(td), pad(ta)
-    n = lib().rk_jpeg_decode(scan, len(scan), tables, _ptr(c), len(c), _ptr(d), _ptr(a), _ptr(g), len(g), max_blocks, C.byref(out))
+    n = lib().rk_jpeg_decode(
+        scan, len(scan), tables, _ptr(c), len(c), _ptr(d), _ptr(a), _ptr(g), len(g), max_blocks, C.byref(out)
+    )
     if n < 0:
         raise MemoryError(tr("JPEG lässt sich nicht zerlegen"))
     try:
-        return [JpegChunk(k.kind == 0, k.marker, k.end, k.phase, np.ctypeslib.as_array(k.coef, (k.blocks, 64)).copy()) for k in out[:n] if k.blocks]
+        return [
+            JpegChunk(k.kind == 0, k.marker, k.end, k.phase, np.ctypeslib.as_array(k.coef, (k.blocks, 64)).copy())
+            for k in out[:n]
+            if k.blocks
+        ]
     finally:
         lib().rk_free_jchunks(out, n)
 
@@ -183,12 +231,14 @@ def jpeg_encode(coef: np.ndarray, comp: Sequence[int], table: Sequence[int]) -> 
     if size < 0:
         raise MemoryError(tr("JPEG lässt sich nicht schreiben"))
     try:
-        return dht.raw[:n.value], C.string_at(scan, size)
+        return dht.raw[: n.value], C.string_at(scan, size)
     finally:
         lib().rk_free(scan)
 
 
-def png_unfilter(raw: np.ndarray, bpp: int, fixed: Mapping[int, np.ndarray] | None = None) -> tuple[np.ndarray, np.ndarray]:
+def png_unfilter(
+    raw: np.ndarray, bpp: int, fixed: Mapping[int, np.ndarray] | None = None
+) -> tuple[np.ndarray, np.ndarray]:
     """raw (Zeilen, 1 + Breite), negativ = unbekannt -> (Bild, bekannt). fixed: vorgegebene Zeilen."""
     r = np.ascontiguousarray(raw, np.int32)
     rows, stride = r.shape
@@ -198,7 +248,16 @@ def png_unfilter(raw: np.ndarray, bpp: int, fixed: Mapping[int, np.ndarray] | No
         mask, guess = np.zeros(rows, np.uint8), np.zeros((rows, stride - 1), np.uint8)
         for y, row in fixed.items():
             mask[y], guess[y] = 1, row
-    lib().rk_png_unfilter(_ptr(r), rows, stride, bpp, _ptr(image), _ptr(known), None if mask is None else _ptr(mask), None if guess is None else _ptr(guess))
+    lib().rk_png_unfilter(
+        _ptr(r),
+        rows,
+        stride,
+        bpp,
+        _ptr(image),
+        _ptr(known),
+        None if mask is None else _ptr(mask),
+        None if guess is None else _ptr(guess),
+    )
     return image, known.astype(bool)
 
 
@@ -218,7 +277,15 @@ def png_price(model: np.ndarray, image: np.ndarray, bpp: int) -> float:
     return lib().rk_png_price(_ptr(_model(model)), _ptr(a), a.shape[0], a.shape[1], bpp)
 
 
-def png_base(raw: np.ndarray, bpp: int, model: np.ndarray, top: np.ndarray | None, far: np.ndarray | None, after: np.ndarray | None, opaque: bool = False) -> tuple[np.ndarray, float]:
+def png_base(
+    raw: np.ndarray,
+    bpp: int,
+    model: np.ndarray,
+    top: np.ndarray | None,
+    far: np.ndarray | None,
+    after: np.ndarray | None,
+    opaque: bool = False,
+) -> tuple[np.ndarray, float]:
     """Verlorene Zeile über raw (Zeilen, 1 + Breite) bestimmen; far: Modell für den Abstand zu top. -> (Zeile, Kosten)"""
     r, m = np.ascontiguousarray(raw, np.int32), _model(model)
     w = r.shape[1] - 1
@@ -228,33 +295,79 @@ def png_base(raw: np.ndarray, bpp: int, model: np.ndarray, top: np.ndarray | Non
     if any(a is not None and a.shape != (w,) for a in rows) or w % bpp:
         raise ValueError(tr("Falsche Zeilenlänge"))
     f, out = None if far is None else _model(far), np.zeros(w, np.uint8)
-    cost = lib().rk_png_base(_ptr(r), len(r), w, bpp, _ptr(m), *(None if a is None else _ptr(a) for a in (rows[0], f, rows[1])), opaque, _ptr(out))
+    cost = lib().rk_png_base(
+        _ptr(r),
+        len(r),
+        w,
+        bpp,
+        _ptr(m),
+        *(None if a is None else _ptr(a) for a in (rows[0], f, rows[1])),
+        opaque,
+        _ptr(out),
+    )
     if cost < 0:
         raise MemoryError
     return out, cost
 
 
-def png_fill(raw: np.ndarray, ident: np.ndarray, count: int, bpp: int, first: int, last: int, image: np.ndarray, level: np.ndarray, model: np.ndarray,
-             far: np.ndarray | None, reach: float, usual: np.ndarray, usual_kind: np.ndarray, opaque: bool, passes: int = 24) -> tuple[np.ndarray, np.ndarray]:
+def png_fill(
+    raw: np.ndarray,
+    ident: np.ndarray,
+    count: int,
+    bpp: int,
+    first: int,
+    last: int,
+    image: np.ndarray,
+    level: np.ndarray,
+    model: np.ndarray,
+    far: np.ndarray | None,
+    reach: float,
+    usual: np.ndarray,
+    usual_kind: np.ndarray,
+    opaque: bool,
+    passes: int = 24,
+) -> tuple[np.ndarray, np.ndarray]:
     """Zeilen first..last-1 fortrechnen (ändert image und level). -> (Wert jeder verlorenen Stelle, entschieden?)"""
     r, d, m = np.ascontiguousarray(raw, np.int32), np.ascontiguousarray(ident, np.int32), _model(model)
     u, k = np.ascontiguousarray(usual, np.float32), np.ascontiguousarray(usual_kind, np.float32)
     for a in (image, level):
         if a.shape != (r.shape[0], r.shape[1] - 1) or a.dtype != np.uint8 or not a.flags.c_contiguous:
             raise ValueError(tr("Falsche Feldgröße"))
-    if r.shape != d.shape or u.shape != (256,) or k.shape != (5,) or not 0 <= first <= last <= len(r) or (d.size and d.max() >= max(1, count)) or passes < 2:
+    if (
+        r.shape != d.shape
+        or u.shape != (256,)
+        or k.shape != (5,)
+        or not 0 <= first <= last <= len(r)
+        or (d.size and d.max() >= max(1, count))
+        or passes < 2
+    ):
         raise ValueError(tr("Falsche Angaben"))
     value, sure = np.zeros(max(1, count), np.uint8), np.zeros(max(1, count), np.uint8)
-    if lib().rk_png_fill(_ptr(r), _ptr(d), count, r.shape[1], bpp, first, last, _ptr(image), _ptr(level), _ptr(m), None if far is None else _ptr(_model(far)), reach, _ptr(u), _ptr(k), opaque, passes, _ptr(value), _ptr(sure)) < 0:
+    if (
+        lib().rk_png_fill(
+            _ptr(r),
+            _ptr(d),
+            count,
+            r.shape[1],
+            bpp,
+            first,
+            last,
+            _ptr(image),
+            _ptr(level),
+            _ptr(m),
+            None if far is None else _ptr(_model(far)),
+            reach,
+            _ptr(u),
+            _ptr(k),
+            opaque,
+            passes,
+            _ptr(value),
+            _ptr(sure),
+        )
+        < 0
+    ):
         raise MemoryError
     return value[:count], sure[:count].astype(bool)
-
-
-def png_row_above(row: np.ndarray, raw: np.ndarray, kind: int, bpp: int) -> np.ndarray:
-    cur, r = np.ascontiguousarray(row, np.uint8), np.ascontiguousarray(raw, np.int32)
-    out = np.zeros(len(cur), np.uint8)
-    lib().rk_png_row_above(_ptr(cur), _ptr(r), int(kind), bpp, len(cur), _ptr(out))
-    return out
 
 
 def packbits_rows(data: bytes, pos: int, end: int, width: int, max_rows: int) -> list[int]:
@@ -267,7 +380,7 @@ def packbits_rows(data: bytes, pos: int, end: int, width: int, max_rows: int) ->
 def packbits_encode(row: np.ndarray) -> bytes:
     a = np.ascontiguousarray(row, np.uint8)
     out = np.zeros(len(a) + len(a) // 128 + 2, np.uint8)
-    return out[:lib().rk_packbits_encode(_ptr(a), len(a), _ptr(out))].tobytes()
+    return out[: lib().rk_packbits_encode(_ptr(a), len(a), _ptr(out))].tobytes()
 
 
 def packbits_decode(data: bytes, width: int) -> np.ndarray:
@@ -276,7 +389,9 @@ def packbits_decode(data: bytes, width: int) -> np.ndarray:
     return out
 
 
-def find_patterns(data: bytes, patterns: Sequence[bytes], per_pattern: int = 50, max_hits: int = 1 << 20) -> list[tuple[int, int]]:
+def find_patterns(
+    data: bytes, patterns: Sequence[bytes], per_pattern: int = 50, max_hits: int = 1 << 20
+) -> list[tuple[int, int]]:
     """Alle Fundstellen (Musternummer, Position) von 16-Byte-Mustern."""
     if not patterns or len(data) < 16:
         return []

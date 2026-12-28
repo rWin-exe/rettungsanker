@@ -1,4 +1,5 @@
 #!/bin/sh
 # Startet Rettungsanker direkt aus diesem Ordner. Ohne Angaben öffnet sich die Oberfläche.
+# -P: Sonst führte Python aus, was im aktuellen Ordner zufällig numpy.py heißt, zum Beispiel unter geretteten Dateien.
 ordner=$(dirname "$(readlink -f "$0")")
-PYTHONPATH="$ordner/src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m rettungsanker "$@"
+PYTHONPATH="$ordner/src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -P -m rettungsanker "$@"

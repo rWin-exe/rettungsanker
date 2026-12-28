@@ -16,7 +16,7 @@ dynamic = ["version"]
 dependencies = ["numpy>=1.26", "Pillow>=10"]
 
 [project.optional-dependencies]
-oberflaeche = ["PyGObject>=3.42"]
+oberflaeche = ["PyGObject>=3.46"]
 
 [project.urls]
 Quelltext = "https://github.com/rWin-exe/rettungsanker"
@@ -31,6 +31,8 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
+"rettungsanker" = ["languages/*.json"]
+"rettungsanker.gui" = ["symbole/*.svg"]
 "rettungsanker.native" = ["rettung.c"]
 
 [tool.setuptools.data-files]
@@ -40,9 +42,23 @@ where = ["src"]
 [tool.setuptools.dynamic]
 version = {attr = "rettungsanker.__version__"}
 
+[tool.mypy]
+files = ["src/rettungsanker"]
+python_version = "3.12"                                  # ältere Angaben verstehen die Typen von numpy nicht mehr; lauffähig bleibt alles ab 3.11
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["gi.*"]
+ignore_missing_imports = true
+
 [tool.ruff]
-line-length = 210
+line-length = 120
 target-version = "py311"
+
+[tool.ruff.format]
+exclude = ["src/rettungsanker/english.py"]               # eine Tabelle: ein Text je Zeile, so lang er eben ist
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "BLE", "SIM115", "RUF100"]

@@ -1,4 +1,5 @@
 """WAV: Aussetzer klanglich überbrücken (Vorhersage aus beiden Richtungen, weich überblendet)."""
+
 from __future__ import annotations
 
 import struct
@@ -33,7 +34,7 @@ def _extend(x: np.ndarray, n: int) -> np.ndarray:
     peak, coef = np.abs(y).max() * 1.1, _burg(y * np.linspace(0.3, 1.0, len(y)), order)[::-1]
     out = np.concatenate([y[-order:], np.zeros(n)])
     for i in range(order, order + n):
-        out[i] = -np.dot(coef, out[i - order:i])
+        out[i] = -np.dot(coef, out[i - order : i])
     return np.clip(out[order:], -peak, peak) + mean
 
 
@@ -45,7 +46,7 @@ def bridge(left: np.ndarray, right: np.ndarray, n: int, rate: int) -> np.ndarray
     b = _extend(right[::-1], n)[::-1] if len(right) else None
     fade = np.cos(np.linspace(0, np.pi / 2, n)) ** 2
     y = a * fade if b is None else b * (1 - fade) if a is None else a * fade + b * (1 - fade)
-    if n > rate * 0.026:                                      # längere Lücken klingen besser, wenn sie zur Mitte leiser werden
+    if n > rate * 0.026:  # längere Lücken klingen besser, wenn sie zur Mitte leiser werden
         y = y * (1 - 0.85 * np.sin(np.linspace(0, np.pi, n)) ** 2)
     return y
 
@@ -55,15 +56,22 @@ def _header(data: bytes, gaps: list[Gap]) -> tuple[int, int, int, int, int, int,
     if not overlaps(gaps, 0, 44) and data[:4] == b"RIFF" and data[8:12] == b"WAVE":
         o, fmt = 12, None
         while o + 8 <= len(data) and not overlaps(gaps, o, o + 8):
-            kind, n = data[o:o + 4], struct.unpack_from("<I", data, o + 4)[0]
+            kind, n = data[o : o + 4], struct.unpack_from("<I", data, o + 4)[0]
             if kind == b"fmt " and not overlaps(gaps, o, o + 8 + n):
                 fmt = struct.unpack_from("<HHIIHH", data, o + 8)
                 if fmt[0] == 0xFFFE and n >= 40:
                     fmt = (struct.unpack_from("<H", data, o + 32)[0], *fmt[1:])
             if kind == b"data" and fmt:
-                return o + 8, min(o + 8 + n, len(data)), fmt[0], fmt[1], fmt[2], fmt[5], data[:o + 8], False
+                return o + 8, min(o + 8 + n, len(data)), fmt[0], fmt[1], fmt[2], fmt[5], data[: o + 8], False
             o += 8 + n + (n & 1)
-    head = b"RIFF" + struct.pack("<I", len(data) - 8) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16) + b"data" + struct.pack("<I", len(data) - 44)
+    head = (
+        b"RIFF"
+        + struct.pack("<I", len(data) - 8)
+        + b"WAVEfmt "
+        + struct.pack("<IHHIIHH", 16, 1, 2, 44100, 176400, 4, 16)
+        + b"data"
+        + struct.pack("<I", len(data) - 44)
+    )
     return 44, len(data), 1, 2, 44100, 16, head, True
 
 
@@ -74,9 +82,11 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
     if frame == 0 or (dtype is None and (kind, bits) != (1, 24)):
         raise NotRepairable(tr("Dieses WAV-Format wird nicht unterstützt."))
     n = (end - start) // frame
-    if dtype is None:                                         # 24 Bit: auf 32 Bit erweitern
+    if dtype is None:  # 24 Bit: auf 32 Bit erweitern
         raw = np.frombuffer(data, np.uint8, n * frame, start).reshape(n, channels, 3)
-        s = (raw[..., 0].astype(np.int32) << 8 | raw[..., 1].astype(np.int32) << 16 | raw[..., 2].astype(np.int32) << 24) >> 8
+        s = (
+            raw[..., 0].astype(np.int32) << 8 | raw[..., 1].astype(np.int32) << 16 | raw[..., 2].astype(np.int32) << 24
+        ) >> 8
     else:
         s = np.frombuffer(data, dtype, n * channels, start).reshape(n, channels).copy()
     holes = normalize(((a - start) // frame, -(-(b - start) // frame)) for a, b in gaps)
@@ -97,7 +107,9 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
     else:
         body = s.tobytes()
     lost = sum(b - a for a, b in holes)
-    notes = [tr("{} Aussetzer (zusammen {} s von {} s) überbrückt", len(holes), f"{lost / rate:.1f}", f"{n / rate:.0f}")]
+    notes = [
+        tr("{} Aussetzer (zusammen {} s von {} s) überbrückt", len(holes), f"{lost / rate:.1f}", f"{n / rate:.0f}")
+    ]
     if rebuilt:
         notes.append(tr("Dateikopf fehlte: 44,1 kHz, Stereo, 16 Bit angenommen"))
-    return Result(head + body + data[start + n * frame:], "Audio (WAV)", notes, lost / max(1, n))
+    return Result(head + body + data[start + n * frame :], "Audio (WAV)", notes, lost / max(1, n))

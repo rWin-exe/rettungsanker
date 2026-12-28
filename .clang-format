@@ -1,0 +1,18 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 120
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+InsertBraces: true
+RemoveBracesLLVM: false
+IndentCaseLabels: false
+SpacesBeforeTrailingComments: 2
+AlignTrailingComments: { Kind: Never }
+ReflowComments: false
+SortIncludes: Never
+BreakBeforeBraces: Attach
+BinPackArguments: true
+AlignAfterOpenBracket: Align

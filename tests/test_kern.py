@@ -1,15 +1,17 @@
 """Kern der Rettung gegen ein künstlich beschädigtes Laufwerk. Start: python -m unittest discover -s tests"""
+
 import hashlib
 import random
 import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 import hilfe  # noqa: F401 – richtet den Suchpfad ein
 
-from rettungsanker.core.blockmap import BlockMap
-from rettungsanker.core.reader import Reader, SpeedModel
+from rettungsanker.core.blockmap import CHUNK, BlockMap
+from rettungsanker.core.reader import Effort, Reader, SpeedModel
 from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
 from rettungsanker.errors import Cancelled, RettungError, Unreadable
 
@@ -18,7 +20,7 @@ class Kern(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.path = Path(self.dir.name)
-        self.data = random.Random(7).randbytes(600 * BLOCK + 512)      # absichtlich kein Vielfaches von 4 KB
+        self.data = random.Random(7).randbytes(600 * BLOCK + 512)  # absichtlich kein Vielfaches von 4 KB
         self.image = self.path / "quelle.img"
         self.image.write_bytes(self.data)
         self.bad = set(random.Random(5).sample(range(601), 50))
@@ -33,7 +35,7 @@ class Kern(unittest.TestCase):
         got, gaps = reader.get(0, len(self.data))
         self.assertEqual({b for a, e in gaps for b in range(a // BLOCK, -(-e // BLOCK))}, bad)
         for b in set(range(601)) - bad:
-            self.assertEqual(got[b * BLOCK:(b + 1) * BLOCK], self.data[b * BLOCK:(b + 1) * BLOCK])
+            self.assertEqual(got[b * BLOCK : (b + 1) * BLOCK], self.data[b * BLOCK : (b + 1) * BLOCK])
 
     def test_alle_heilen_stuecke_und_quelle_unveraendert(self):
         r = self.reader(FaultySource(ImageSource(self.image), self.bad))
@@ -47,7 +49,7 @@ class Kern(unittest.TestCase):
         r = self.reader(source)
         r.fetch(0, len(self.data))
         for _ in range(3):
-            r.fetch(0, len(self.data), retry=True)
+            r.fetch(0, len(self.data), Effort.AGAIN)
         self.assertLess(r.map.bad, 25)
         self.check(r, source.bad)
 
@@ -62,6 +64,7 @@ class Kern(unittest.TestCase):
         def stop():
             if next(calls) > 60:
                 raise Cancelled
+
         r = self.reader(FaultySource(ImageSource(self.image), self.bad), tick=stop)
         with self.assertRaises(Cancelled):
             r.fetch(0, len(self.data))
@@ -84,7 +87,7 @@ class Kern(unittest.TestCase):
         rows = db.execute("SELECT stueck, platz, anzahl FROM plaetze").fetchall()
         self.assertLessEqual(len(rows), 3)
         self.assertEqual(sum(n for _, _, n in rows), 601)
-        with db:                                           # so legte Version 1.0.0 es ab: ein Eintrag je Stück, ohne Anzahl
+        with db:  # so legte Version 1.0.0 es ab: ein Eintrag je Stück, ohne Anzahl
             db.execute("DROP TABLE plaetze")
             db.execute("CREATE TABLE plaetze (stueck INTEGER PRIMARY KEY, platz INTEGER)")
             db.executemany("INSERT INTO plaetze VALUES (?, ?)", [(a + i, s + i) for a, s, n in rows for i in range(n)])
@@ -108,12 +111,14 @@ class Kern(unittest.TestCase):
         for _ in range(200):
             a = rng.randrange(len(self.data))
             n = rng.randrange(1, 90000)
-            self.assertEqual(r.get(a, n), (self.data[a:a + n], []))
+            self.assertEqual(r.get(a, n), (self.data[a : a + n], []))
 
     def test_leere_bereiche_brauchen_keinen_platz(self):
         rng, data = random.Random(8), bytearray()
-        for _ in range(60):                                # Inhalt und Nullen im Wechsel, mal kurz, mal lang
-            data += rng.randbytes(rng.choice((1, 3, 20, 300)) * BLOCK) + bytes(rng.choice((1, 5, 15, 16, 17, 400)) * BLOCK)
+        for _ in range(60):  # Inhalt und Nullen im Wechsel, mal kurz, mal lang
+            data += rng.randbytes(rng.choice((1, 3, 20, 300)) * BLOCK) + bytes(
+                rng.choice((1, 5, 15, 16, 17, 400)) * BLOCK
+            )
         data += b"Ende"
         self.image.write_bytes(data)
         self.data = bytes(data)
@@ -122,17 +127,17 @@ class Kern(unittest.TestCase):
         r.fetch(0, len(data))
         self.assertEqual(r.get(0, len(data)), (self.data, []))
         r.close()
-        filled = sum(any(data[i:i + BLOCK]) for i in range(0, len(data), BLOCK)) * BLOCK
+        filled = sum(any(data[i : i + BLOCK]) for i in range(0, len(data), BLOCK)) * BLOCK
         self.assertLess((self.path / "bloecke.dat").stat().st_size, filled * 1.1)
         r = self.reader(None)
         self.assertEqual(r.get(0, len(data)), (self.data, []))
         for _ in range(200):
             a, n = rng.randrange(len(data)), rng.randrange(1, 90000)
-            self.assertEqual(r.get(a, n), (self.data[a:a + n], []))
+            self.assertEqual(r.get(a, n), (self.data[a : a + n], []))
 
     def test_verwaltungsdaten_melden_luecken(self):
         r = self.reader(FaultySource(ImageSource(self.image), {3}))
-        self.assertEqual(r.meta(BLOCK, 100), self.data[BLOCK:BLOCK + 100])
+        self.assertEqual(r.meta(BLOCK, 100), self.data[BLOCK : BLOCK + 100])
         with self.assertRaises(Unreadable):
             r.meta(3 * BLOCK, 10)
 
@@ -140,12 +145,57 @@ class Kern(unittest.TestCase):
         m = SpeedModel()
         m.fail_rate = 1e-6
         self.assertGreaterEqual(m.best(256), 64)
-        m.fail_rate, m.t_fail = 0.09, 2.5                  # gemessen an der SSD aus der ersten Rettung
+        m.fail_rate, m.t_fail = 0.09, 2.5  # gemessen an der SSD aus der ersten Rettung
         self.assertEqual(m.best(256), 1)
+
+    def test_karte_zum_anzeigen(self):
+        """Die Anzeige rechnet im Fenster. Bei 2 TB mit verstreuten Schäden stand es dafür alle 1,5 Sekunden fast 0,7
+        Sekunden still.
+        """
+        m = BlockMap(3 * CHUNK + 100)
+        m.mark_ok(0, CHUNK)
+        m.mark_bad_range(CHUNK, CHUNK // 2)
+        m.mark_ok(3 * CHUNK, 100)
+        self.assertEqual(m.summary(4).tolist(), [[1, 0, 0], [0, 0.5, 0.5], [0, 0, 1], [1, 0, 0]])  # je ein Abschnitt
+        fine = m.summary((3 * CHUNK + 100) // 4)
+        self.assertEqual(fine[:1024].tolist(), [[1, 0, 0]] * 1024)
+        self.assertEqual(fine[1024:1536].tolist(), [[0, 1, 0]] * 512)
+        for got, want in zip(m.summary(1)[0], (CHUNK + 100, CHUNK // 2, CHUNK // 2 + CHUNK)):
+            self.assertAlmostEqual(float(got), want / m.blocks, 6)
+        self.assertEqual(BlockMap(1).summary(3).tolist(), [[0, 0, 1]] * 3)
+        large = BlockMap(int(2e12) // BLOCK)
+        for c in range(0, large.blocks // CHUNK, 7):
+            large.mark_bad(c * CHUNK + 5)
+        start = time.perf_counter()
+        parts = large.summary(630)
+        self.assertLess(time.perf_counter() - start, 0.05)
+        self.assertAlmostEqual(float(parts[:, 1].mean()), 1 / 7 / CHUNK, 6)
+
+    def test_mapfile_aller_ddrescue_versionen(self):
+        """Kopfzeilen, wie sie GNU ddrescue 1.17, 1.19, 1.22 und 1.30 wirklich schreiben. Den ersten beiden fehlt in der
+        Statuszeile die dritte Angabe.
+        """
+        for head in (
+            "# Rescue Logfile. Created by GNU ddrescue version 1.17\n# current_pos  current_status\n0x00010000     +\n",
+            "# Rescue Logfile. Created by GNU ddrescue version 1.19\n# Finished\n# current_pos  current_status\n0x00010000     +\n",
+            "# Mapfile. Created by GNU ddrescue version 1.22\n# Finished\n# current_pos  current_status  current_pass\n0x00010000     +               1\n",
+            "# Mapfile. Created by GNU ddrescue version 1.30\n# current_pos  current_status  current_pass\n0x00010000     ?               1\n",
+        ):
+            m = BlockMap(25)
+            m.from_ddrescue(
+                head
+                + "#      pos        size  status\n0x00000000  0x00010000  +\n0x00010000  0x00001000  -\n0x00011000  0x000076A0  +\n",
+                BLOCK,
+                0x186A0,
+            )
+            self.assertEqual((m.ok, m.bad, m.missing(0, 25)), (24, 1, [(16, 1)]), head)
 
     def test_mapfile_pruefen_und_lesen(self):
         m = BlockMap(64)
-        m.from_ddrescue("# Kopf\n# current_pos status pass\n0x0 ? 1\n# pos size status\n0x0 0x20000 +\n0x20000 0x2000 -\n0x22000 0x1000 /\n0x23000 0x3000 *\n0x26000 0x2000 ?\n", 4096)
+        m.from_ddrescue(
+            "# Kopf\n# current_pos status pass\n0x0 ? 1\n# pos size status\n0x0 0x20000 +\n0x20000 0x2000 -\n0x22000 0x1000 /\n0x23000 0x3000 *\n0x26000 0x2000 ?\n",
+            4096,
+        )
         self.assertEqual((m.ok, m.bad, m.pending), (32, 2, 4))
         self.assertEqual(list(m.missing(0, 64)), [(32, 32)])
         # Ein riesiger Bereich wird begrenzt und in einem Zug gezählt, nicht Stück für Stück.

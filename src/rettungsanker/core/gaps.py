@@ -1,8 +1,9 @@
 """Rechnen mit Lücken: aufsteigende, halboffene Byte-Bereiche [Anfang, Ende)."""
+
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Sequence
 
 Gap = tuple[int, int]
 
@@ -68,24 +69,23 @@ def subtract(gaps: Sequence[Gap], filled: Iterable[Gap]) -> list[Gap]:
                 i += 1
                 continue
             rest = [(p, q) for p, q in ((x, min(a, y)), (max(b, x), y)) if q > p]
-            out[i:i + 1] = rest
+            out[i : i + 1] = rest
             i += len(rest) if rest and rest[-1][0] < b else (1 if len(rest) == 2 else 0)
             if rest and rest[-1][0] >= b:
                 break
     return out
 
 
+def as_blocks(areas: Iterable[tuple[int, int]], block: int) -> list[tuple[int, int]]:
+    """Byte-Bereiche (Anfang, Länge) in Stücken (erstes, Anzahl), aufsteigend. Teilen sich zwei Bereiche ein Stück, zählt es
+    nur einmal.
+    """
+    spans = normalize((a // block, -(-(a + n) // block)) for a, n in areas if n > 0)
+    return [(a, b - a) for a, b in spans]
+
+
 def from_blocks(blocks: Iterable[int], block: int, size: int) -> list[Gap]:
     return normalize((b * block, min((b + 1) * block, size)) for b in blocks)
-
-
-def to_blocks(gaps: Iterable[Gap], block: int) -> Iterator[int]:
-    """Nummern aller Blöcke, die von einer Lücke berührt werden (aufsteigend, ohne Doppelte)."""
-    last = -1
-    for a, b in gaps:
-        for n in range(max(a // block, last + 1), (b - 1) // block + 1):
-            yield n
-            last = n
 
 
 def find_zero_gaps(data: bytes, block: int = 4096, *, minimum: int = 1) -> list[Gap]:
@@ -95,7 +95,7 @@ def find_zero_gaps(data: bytes, block: int = 4096, *, minimum: int = 1) -> list[
     """
     zero, out = bytes(block), []
     for a in range(0, len(data), block):
-        part = data[a:a + block]
-        if part == zero[:len(part)]:
+        part = data[a : a + block]
+        if part == zero[: len(part)]:
             out.append((a, a + len(part)))
     return [g for g in normalize(out) if g[1] - g[0] >= minimum * block or g[1] == len(data)]

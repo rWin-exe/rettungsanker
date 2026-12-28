@@ -1,4 +1,5 @@
 """Ganzer Ablauf: defektes Laufwerk -> Auswahl -> Rettung -> Ergebnisordner; außerdem der Abbild-Modus."""
+
 import hashlib
 import random
 import unittest
@@ -25,6 +26,7 @@ class Ablauf(Basis):
         return Session(folder or self.tmp / f"rettung{Ablauf.counter}", create=create)
 
     def rescue(self, source, session, tick=lambda: None, **kw):
+        self.addCleanup(source.close)
         reader = Reader(source, session.folder, session.db, source.size, tick)
         fs = open_fs(reader, 0, reader.size)
         return FileRescue(session, reader, fs, **kw)
@@ -37,13 +39,18 @@ class Ablauf(Basis):
             r = self.rescue(source, s, policy=Policy(retries=2))
             order = []
             write = r._write
-            r._write = lambda i, p, layout, *a: (order.append((r.progress.round, layout.size)), write(i, p, layout, *a))
+            r._write = lambda i, p, layout, *a, **k: (
+                order.append((r.progress.round, layout.size)),
+                write(i, p, layout, *a, **k),
+            )
             r.select([("", r.fs.root())])
             r.run()
             sizes = [n for k, n in order if k == 1]
             self.assertEqual(sizes, sorted(sizes), "kleinste Datei zuerst")
             want, done = inhalt() | EXTRA, 0
-            for p, state, missing, out in s.db.execute("SELECT pfad, zustand, fehlt, ausgabe FROM dateien WHERE ausgabe IS NOT NULL"):
+            for p, state, missing, out in s.db.execute(
+                "SELECT pfad, zustand, fehlt, ausgabe FROM dateien WHERE ausgabe IS NOT NULL"
+            ):
                 if p not in want:
                     continue
                 data = Path(out).read_bytes()
@@ -68,6 +75,7 @@ class Ablauf(Basis):
             left[0] -= 1
             if left[0] < 0:
                 raise Cancelled
+
         s = self.session(folder=folder)
         with self.assertRaises(Cancelled):
             r = self.rescue(ImageSource(path), s, tick)
@@ -111,7 +119,9 @@ class Ablauf(Basis):
         path.write_bytes(data)
         bad = set(range(700, 760)) | set(random.Random(2).sample(range(3000), 15))
         with self.session() as s:
-            reader = Reader(FaultySource(ImageSource(path), bad), s.folder, s.db, len(data))
+            source = FaultySource(ImageSource(path), bad)
+            self.addCleanup(source.close)
+            reader = Reader(source, s.folder, s.db, len(data))
             Imager(reader).run()
             self.assertEqual({b for a, n in reader.map.missing(0, 3000) for b in range(a, a + n)}, bad)
             out = s.folder / "abbild.img"
@@ -129,11 +139,12 @@ class Ablauf(Basis):
         path = self.image("ntfs.img")
         with self.session() as s:
             source = FaultySource(ImageSource(path), set())
+            self.addCleanup(source.close)
             reader = Reader(source, s.folder, s.db, source.size)
             fs = open_fs(reader, 0, reader.size)
             Imager(reader, fs.used()).run()
             self.assertLess(reader.map.ok * BLOCK, 0.6 * reader.size)
-            reader.source = None                            # ab jetzt nur noch aus dem Speicher
+            reader.source = None  # ab jetzt nur noch aus dem Speicher
             files, damaged = self.walk(open_fs(reader, 0, reader.size))
             self.assertEqual(damaged, 0)
             self.assertEqual(self.content(fs, files["groß.bin"]), (inhalt()["groß.bin"], []))

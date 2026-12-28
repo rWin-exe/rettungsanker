@@ -1,4 +1,5 @@
 """Blockkarte: merkt sich für jedes 4-KB-Stück des Laufwerks, ob es gelesen, offen oder kaputt ist."""
+
 from __future__ import annotations
 
 import os
@@ -12,11 +13,12 @@ import numpy as np
 from ..errors import RettungError
 from ..language import os_error, tr
 
-UNTRIED = 0          # noch nie versucht
-CHUNK_FAILED = 1     # ein größerer Lesevorgang ist gescheitert, dieses Stück selbst ist noch nicht einzeln geprüft
-FIRST_BAD = 2        # 2..254: einzeln gescheitert, Wert - 1 = Zahl der Versuche
+UNTRIED = 0  # noch nie versucht
+CHUNK_FAILED = 1  # ein größerer Lesevorgang ist gescheitert, dieses Stück selbst ist noch nicht einzeln geprüft
+FIRST_BAD = 2  # 2..253: einzeln gescheitert, Wert - 1 = Zahl der Versuche
+DEAD = 254  # liegt in einer Zone, in der keine Stichprobe lesbar war, und wurde deshalb ausgelassen
 OK = 255
-CHUNK = 4096         # Stücke je Kartenabschnitt (16 MB)
+CHUNK = 4096  # Stücke je Kartenabschnitt (16 MB)
 
 Run = tuple[int, int]
 
@@ -25,9 +27,11 @@ class BlockMap:
     def __init__(self, blocks: int):
         self.blocks = blocks
         self._chunks: dict[int, np.ndarray] = {}
-        self._full: set[int] = set()                    # vollständig gelesene Abschnitte brauchen keinen Speicher
+        self._full: set[int] = set()  # vollständig gelesene Abschnitte brauchen keinen Speicher
         self._dirty: set[int] = set()
-        self.ok = self.bad = self.pending = 0           # laufende Zähler
+        self.ok = self.bad = self.pending = 0  # laufende Zähler
+        # dieselben je Abschnitt; ohne sie müsste jede Anzeige der Karte alle Stücke durchzählen
+        self._counts = np.zeros((-(-blocks // CHUNK), 3), np.int32)
 
     # -- Zugriff
     def _chunk(self, c: int) -> np.ndarray:
@@ -45,9 +49,9 @@ class BlockMap:
             c, o = divmod(first + pos, CHUNK)
             n = min(CHUNK - o, count - pos)
             if c in self._full:
-                out[pos:pos + n] = OK
+                out[pos : pos + n] = OK
             elif c in self._chunks:
-                out[pos:pos + n] = self._chunks[c][o:o + n]
+                out[pos : pos + n] = self._chunks[c][o : o + n]
             pos += n
         return out
 
@@ -57,18 +61,20 @@ class BlockMap:
             c, o = divmod(first, CHUNK)
             n = min(CHUNK - o, end - first)
             a = self._chunk(c)
-            part = a[o:o + n]
+            part = a[o : o + n]
             before = self._tally(part)
             change(part)
             after = self._tally(part)
-            self.ok += after[0] - before[0]
-            self.bad += after[1] - before[1]
-            self.pending += after[2] - before[2]
+            self._count(c, after[0] - before[0], after[1] - before[1], after[2] - before[2])
             self._dirty.add(c)
             if after[0] == n and bool((a == OK).all()):
+                self._full.add(c)  # erst eintragen, dann austragen: Die Anzeige liest nebenher
                 del self._chunks[c]
-                self._full.add(c)
             first += n
+
+    def _count(self, chunk: int, ok: int, bad: int, pending: int) -> None:
+        self.ok, self.bad, self.pending = self.ok + ok, self.bad + bad, self.pending + pending
+        self._counts[chunk] += (ok, bad, pending)
 
     @staticmethod
     def _tally(a: np.ndarray) -> tuple[int, int, int]:
@@ -80,24 +86,59 @@ class BlockMap:
     def mark_ok(self, first: int, count: int) -> None:
         def change(a: np.ndarray) -> None:
             a[:] = OK
+
         self._update(first, count, change)
 
     def mark_chunk_failed(self, first: int, count: int) -> None:
         def change(a: np.ndarray) -> None:
             a[a == UNTRIED] = CHUNK_FAILED
+
         self._update(first, count, change)
+
+    def mark_dead(self, first: int, count: int) -> None:
+        """Nicht Gelesenes auslassen: Hier ist nichts zu holen."""
+
+        def change(a: np.ndarray) -> None:
+            a[a != OK] = DEAD
+
+        self._update(first, count, change)
+
+    def reopen(self, first: int, count: int) -> None:
+        """Ausgelassenes doch noch lesen"""
+
+        def change(a: np.ndarray) -> None:
+            a[:] = UNTRIED
+
+        for a, n in list(self.runs(first, count, lambda s: s == DEAD)):
+            self._update(a, n, change)
 
     def mark_bad(self, block: int) -> None:
         self.mark_bad_range(block, 1)
 
     def mark_bad_range(self, first: int, count: int) -> None:
         """Einzelne Fehlversuche für einen ganzen Bereich zählen (schnell, auch bei großen Bereichen)."""
+
         def change(a: np.ndarray) -> None:
+            a[a == DEAD] = UNTRIED
             bad = a != OK
-            a[bad] = np.minimum(np.maximum(a[bad], FIRST_BAD - 1).astype(np.uint16) + 1, OK - 1).astype(np.uint8)
+            a[bad] = np.minimum(np.maximum(a[bad], FIRST_BAD - 1).astype(np.uint16) + 1, DEAD - 1).astype(np.uint8)
+
+        self._update(first, count, change)
+
+    def forget(self, first: int, count: int) -> None:
+        """Doch nicht gelesen"""
+
+        def change(a: np.ndarray) -> None:
+            a[:] = UNTRIED
+
         self._update(first, count, change)
 
     # -- Abfragen
+    def read(self) -> Iterator[tuple[int, int]]:
+        """Kartenabschnitte, in denen etwas gelesen ist: (Nummer, so viele Stücke)"""
+        for c in np.flatnonzero(self._counts[:, 0]).tolist():
+            yield c, int(self._counts[c, 0])
+
     def runs(self, first: int, count: int, test: Callable[[np.ndarray], np.ndarray]) -> Iterator[Run]:
         """Zusammenhängende Bereiche, für die test zutrifft (Anfang, Anzahl)."""
         open_at, pos, end = -1, first, min(first + count, self.blocks)
@@ -127,37 +168,62 @@ class BlockMap:
     def untried(self, first: int, count: int) -> list[Run]:
         return list(self.runs(first, count, lambda a: a == UNTRIED))
 
+    def open(self, first: int, count: int) -> list[Run]:
+        """Was noch niemand einzeln versucht hat"""
+        return list(self.runs(first, count, lambda a: a < FIRST_BAD))
+
+    def count(self, first: int, count: int, test: Callable[[np.ndarray], np.ndarray]) -> int:
+        return sum(n for _, n in self.runs(first, count, test))
+
+    @property
+    def dead(self) -> int:
+        """So viele Stücke wurden in Fehlerzonen ausgelassen"""
+        return sum(int(np.count_nonzero(a == DEAD)) for a in list(self._chunks.values()))
+
+    def nearest(self, block: int, step: int, reach: int) -> int | None:
+        """Zustand des nächsten schon versuchten Stücks vor (step = -1) oder hinter (step = 1) block, höchstens reach
+        Stücke entfernt. None: Dort war noch niemand.
+        """
+        at, left = block + step, reach
+        while left > 0 and 0 <= at < self.blocks:
+            c, o = divmod(at, CHUNK)
+            n = min(left, CHUNK - o if step > 0 else o + 1)
+            if c in self._full:
+                return OK
+            if c in self._chunks:
+                part = self._chunks[c][o : o + n] if step > 0 else self._chunks[c][o + 1 - n : o + 1][::-1]
+                if len(hit := np.flatnonzero(part)):
+                    return int(part[hit[0]])
+            at, left = at + n * step, left - n
+        return None
+
     def is_ok(self, first: int, count: int) -> bool:
+        chunk, at = divmod(first, CHUNK)
+        if chunk in self._full and at + count <= CHUNK:
+            return True
         return bool((self.view(first, count) == OK).all())
 
-    def summary(self, cells: int, first: int = 0, count: int | None = None) -> np.ndarray:
-        """Verdichtete Karte für die Anzeige: je Zelle Anteile (ok, kaputt, offen)."""
-        count = self.blocks - first if count is None else count
-        out, edges = np.zeros((cells, 3), np.float32), np.linspace(0, count, cells + 1).astype(np.int64)
-        for i in range(cells):
-            a, n = int(edges[i]), int(edges[i + 1] - edges[i])
-            if n <= 0:
-                out[i] = out[i - 1] if i else 0
-                continue
-            ok = bad = 0
-            pos = a
-            while pos < a + n:
-                c, o = divmod(first + pos, CHUNK)
-                m = min(CHUNK - o, a + n - pos)
-                if c in self._full:
-                    ok += m
-                elif c in self._chunks:
-                    t = self._tally(self._chunks[c][o:o + m])
-                    ok, bad = ok + t[0], bad + t[1] + t[2]
-                pos += m
-            out[i] = ok / n, bad / n, (n - ok - bad) / n
-        return out
+    def summary(self, cells: int) -> np.ndarray:
+        """Verdichtete Karte für die Anzeige: je Zelle Anteile (gelesen, kaputt oder gescheitert, offen)"""
+        chunks = len(self._counts)
+        if chunks >= cells:  # ganze Abschnitte je Zelle, dafür genügen die Zähler
+            edges = np.linspace(0, chunks, cells + 1).astype(np.int64)
+            sums = np.add.reduceat(self._counts, edges[:-1], dtype=np.int64)
+            ok, bad, edges = sums[:, 0], sums[:, 1] + sums[:, 2], np.minimum(edges * CHUNK, self.blocks)
+        else:
+            edges, states = np.linspace(0, self.blocks, cells + 1).astype(np.int64), self.view(0, self.blocks)
+            ok = np.add.reduceat(states == OK, edges[:-1], dtype=np.int64)
+            bad = np.add.reduceat((states != OK) & (states != UNTRIED), edges[:-1], dtype=np.int64)
+        n = np.maximum(1, np.diff(edges))
+        return np.stack((ok / n, bad / n, (n - ok - bad) / n), 1).astype(np.float32)
 
     # -- Speichern
     def save(self, db: sqlite3.Connection, table: str = "karte") -> None:
         for c in sorted(self._dirty):
             blob = b"" if c in self._full else zlib.compress(self._chunks[c].tobytes(), 1)
             db.execute(f"INSERT OR REPLACE INTO {table} (id, daten) VALUES (?, ?)", (c, blob))
+
+    def saved(self) -> None:
         self._dirty.clear()
 
     def load(self, db: sqlite3.Connection, table: str = "karte") -> None:
@@ -176,12 +242,12 @@ class BlockMap:
                     self._full.add(c)
                     continue
             raise RettungError(tr("Die Blockkarte der Sitzung ist beschädigt."))
-        last, rest = divmod(self.blocks, CHUNK)
-        self.ok = sum(rest if c == last and rest else CHUNK for c in self._full)
-        self.bad = self.pending = 0
-        for a in self._chunks.values():
-            t = self._tally(a)
-            self.ok, self.bad, self.pending = self.ok + t[0], self.bad + t[1], self.pending + t[2]
+        self.ok = self.bad = self.pending = 0
+        self._counts[:] = 0
+        for c in self._full:
+            self._count(c, min(CHUNK, self.blocks - c * CHUNK), 0, 0)
+        for c, a in self._chunks.items():
+            self._count(c, *self._tally(a))
 
     def seed_gaps(self, other: BlockMap) -> None:
         """Lücken einer anderen Karte übernehmen (nur in eine leere Karte).
@@ -196,15 +262,23 @@ class BlockMap:
             a = np.where(arr == OK, UNTRIED, np.maximum(arr, FIRST_BAD)).astype(np.uint8)
             self._chunks[c] = a
             self._dirty.add(c)
-            t = self._tally(a)
-            self.bad += t[1]
-            self.pending += t[2]
+            self._count(c, *self._tally(a))
 
     # -- Austausch mit GNU ddrescue
     def to_ddrescue(self, block: int, size: int) -> str:
         """Als ddrescue-Mapfile ('+' gelesen, '-' kaputt, '*' offen nach Fehler, '?' unversucht)."""
-        lines = [tr("# Mapfile. Erstellt von Rettungsanker"), "# current_pos  current_status  current_pass", "0x00000000     ?               1", "#      pos        size  status"]
-        kinds = (("+", lambda a: a == OK), ("?", lambda a: a == UNTRIED), ("*", lambda a: a == CHUNK_FAILED), ("-", lambda a: (a >= FIRST_BAD) & (a < OK)))
+        lines = [
+            tr("# Mapfile. Erstellt von Rettungsanker"),
+            "# current_pos  current_status  current_pass",
+            "0x00000000     ?               1",
+            "#      pos        size  status",
+        ]
+        kinds = (
+            ("+", lambda a: a == OK),
+            ("?", lambda a: (a == UNTRIED) | (a == DEAD)),
+            ("*", lambda a: a == CHUNK_FAILED),
+            ("-", lambda a: (a >= FIRST_BAD) & (a < DEAD)),
+        )
         rows = sorted((f, n, s) for s, t in kinds for f, n in self.runs(0, self.blocks, t))
         for f, n, s in rows:
             a, b = f * block, min((f + n) * block, size)
@@ -224,8 +298,9 @@ class BlockMap:
             if not part:
                 continue
             if not seen_position:
-                seen_position = True                    # erste Zeile: aktuelle Position, kein Bereich
-                if len(part) == 3 and len(part[1]) == 1 and part[1] in "?*%/-FG+":
+                seen_position = True  # erste Zeile: aktuelle Position, kein Bereich
+                # ältere Versionen (1.17, 1.19) schreiben nur zwei Angaben
+                if len(part) in (2, 3) and len(part[1]) == 1 and part[1] in "?*%/-FG+":
                     continue
             if len(part) < 3:
                 raise RettungError(tr("Mapfile, Zeile {}: unlesbare Angabe.", lineno))
@@ -238,7 +313,7 @@ class BlockMap:
                 raise RettungError(tr("Mapfile, Zeile {}: unbekannter Zustand „{}“.", lineno, status))
             if a < 0 or n < 0:
                 raise RettungError(tr("Mapfile, Zeile {}: Bereich ist ungültig.", lineno))
-            if n == 0 or a >= limit:                    # hinter dem Ende der Datei ist nichts zu retten
+            if n == 0 or a >= limit:  # hinter dem Ende der Datei ist nichts zu retten
                 continue
             end = min(a + n, limit)
             first, whole_end = -(-a // block), self.blocks if end == limit else end // block

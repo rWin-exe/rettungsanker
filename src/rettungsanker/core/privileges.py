@@ -1,6 +1,8 @@
 """Zugriff auf Laufwerke: direkt, wenn erlaubt, sonst über das Hilfsprogramm (einmalige Passwortabfrage)."""
+
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -33,7 +35,10 @@ class Access:
     """Öffnet Laufwerke rein lesend und liefert SMART-Werte."""
 
     def __init__(self, command: list[str] | None = None):
-        self._command, self._sock, self._process, self._lock = command, None, None, threading.Lock()
+        self._command, self._lock = command, threading.Lock()
+        self._asking = False  # wartet das Passwortfenster auf eine Antwort?
+        self._sock: socket.socket | None = None
+        self._process: subprocess.Popen | None = None
 
     # -- Hilfsprogramm
     def _start(self) -> None:
@@ -41,24 +46,27 @@ class Access:
             return
         command = self._command
         if command is None:
-            command = [*elevate(), os.path.realpath(sys.executable), "-I", str(HELPER)]
+            alone = os.access(HELPER, os.X_OK)  # nur in Paketen, siehe dort
+            command = [*elevate(), *([] if alone else [os.path.realpath(sys.executable), "-I"]), str(HELPER)]
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        for s in (ours, theirs):                           # FreeBSD erlaubt sonst nur 8 KB je Nachricht, SMART-Werte sind länger
+        for s in (ours, theirs):  # FreeBSD erlaubt sonst nur 8 KB je Nachricht, SMART-Werte sind länger
             for option in (socket.SO_SNDBUF, socket.SO_RCVBUF):
                 s.setsockopt(socket.SOL_SOCKET, option, 1 << 18)
         try:
-            self._process = subprocess.Popen(command, stdin=theirs, stdout=subprocess.DEVNULL)
+            self._process = subprocess.Popen(command, stdin=theirs.fileno(), stdout=subprocess.DEVNULL)
         except OSError as e:
             ours.close()
             raise RettungError(tr("Das Hilfsprogramm lässt sich nicht starten: {}", os_error(e))) from e
         finally:
             theirs.close()
-        self._sock = ours
+        self._sock, self._asking = ours, True
         try:
             hello, _ = self._exchange({"befehl": "hallo"})
         except RettungError as e:
             self.close()
             raise RettungError(tr("Ohne Passwort kann das Programm nicht auf das Laufwerk zugreifen.")) from e
+        finally:
+            self._asking = False
         if hello.get("version") != helper.VERSION:
             self.close()
             raise RettungError(tr("Das Hilfsprogramm passt nicht zu dieser Programmversion."))
@@ -73,7 +81,11 @@ class Access:
             raise RettungError(tr("Die Verbindung zum Hilfsprogramm ist abgebrochen.")) from e
         if not data:
             raise RettungError(tr("Das Hilfsprogramm wurde beendet."))
-        fds = [int.from_bytes(d[:4], sys.byteorder) for level, kind, d in extra if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS)]
+        fds = [
+            int.from_bytes(d[:4], sys.byteorder)
+            for level, kind, d in extra
+            if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS)
+        ]
         return json.loads(data), fds[0] if fds else -1
 
     def ask(self, command: str, path: str, **more: object) -> tuple[dict, int]:
@@ -92,7 +104,8 @@ class Access:
             raise self._translated(e.errno, os_error(e)) from e
         reply, fd = self.ask("oeffnen", node)
         if fd < 0:
-            raise self._translated(reply.get("errno"), tr(reply.get("fehler", "unbekannter Fehler")))   # das Hilfsprogramm kennt die Sprache nicht
+            # das Hilfsprogramm kennt die Sprache nicht
+            raise self._translated(reply.get("errno"), tr(reply.get("fehler", "unbekannter Fehler")))
         return fd
 
     @staticmethod
@@ -106,16 +119,28 @@ class Access:
         return reply.get("smart", {})
 
     def prepare(self, node: str) -> bool:
-        """Schreibschutz im System setzen und Stromsparen abschalten; Misserfolg ist kein Hindernis. -> Schreibschutz aktiv?"""
+        """Schreibschutz im System setzen und Stromsparen abschalten; Misserfolg ist kein Hindernis. -> Schreibschutz
+        aktiv?
+        """
         replies = [self.ask(command, node)[0] for command in ("schutz", "ruhig")]
         return "fehler" not in replies[0]
 
     def revive(self, node: str) -> None:
         self.ask("wecken", node)
 
+    def give_up(self) -> None:
+        """Von außen (anderer Thread): nicht länger auf das Passwort warten. Läuft das Hilfsprogramm schon, ändert sich
+        nichts.
+        """
+        if self._asking and (sock := self._sock) and (process := self._process):
+            with contextlib.suppress(OSError):
+                process.terminate()  # schließt auch das Passwortfenster
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+
     def close(self) -> None:
         if self._sock:
-            self._sock.close()                             # das Hilfsprogramm beendet sich daraufhin selbst
+            self._sock.close()  # das Hilfsprogramm beendet sich daraufhin selbst
             self._sock = None
         if self._process:
             try:
@@ -131,8 +156,19 @@ class Awake:
     def __init__(self) -> None:
         self._process = None
         if tool := shutil.which("systemd-inhibit"):
-            self._process = subprocess.Popen([tool, "--what=sleep:idle:handle-lid-switch", "--who=Rettungsanker", f"--why={tr('Datenrettung läuft')}", "sleep", "infinity"],
-                                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._process = subprocess.Popen(
+                [
+                    tool,
+                    "--what=sleep:idle:handle-lid-switch",
+                    "--who=Rettungsanker",
+                    f"--why={tr('Datenrettung läuft')}",
+                    "sleep",
+                    "infinity",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
 
     def close(self) -> None:
         if self._process:

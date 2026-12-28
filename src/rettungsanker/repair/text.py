@@ -1,4 +1,5 @@
 """Textdateien: fehlende Stellen sichtbar kennzeichnen, halbe Zeichen an den Rändern entfernen."""
+
 from __future__ import annotations
 
 from ..core.gaps import Gap, complement, total
@@ -7,8 +8,15 @@ from . import NotRepairable, Result, markup
 
 XML = {"xml", "svg", "xhtml", "resx", "csproj", "vbproj", "config", "xaml"}
 
-MARKS = {"html": "<!-- [{}] -->", "htm": "<!-- [{}] -->", "xml": "<!-- {} -->", "svg": "<!-- {} -->", "py": "\n# [{}]\n", "sql": "\n-- [{}]\n",
-         **dict.fromkeys("c h cpp hpp cs java kt js ts go rs php css".split(), "\n/* [{}] */\n")}
+MARKS = {
+    "html": "<!-- [{}] -->",
+    "htm": "<!-- [{}] -->",
+    "xml": "<!-- {} -->",
+    "svg": "<!-- {} -->",
+    "py": "\n# [{}]\n",
+    "sql": "\n-- [{}]\n",
+    **dict.fromkeys("c h cpp hpp cs java kt js ts go rs php css".split(), "\n/* [{}] */\n"),
+}
 
 
 def _encoding(parts: list[bytes]) -> str:
@@ -33,10 +41,16 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
         raise NotRepairable(tr("Der lesbare Teil ist kein Text."))
     ending = name.rpartition(".")[2].casefold()
     enc = _encoding(parts)
-    if ending in XML or parts[0].lstrip(b"\xef\xbb\xbf").startswith(b"<?xml"):   # Aufbau wieder gültig machen, sonst öffnet es kein Programm
+    # Aufbau wieder gültig machen, sonst öffnet es kein Programm
+    if ending in XML or parts[0].lstrip(b"\xef\xbb\xbf").startswith(b"<?xml"):
         healed = markup.heal([p.decode(enc, "ignore") for p in parts])
         if markup.well_formed(healed.encode("utf-8")) or markup.well_formed(healed.encode(enc)):
-            return Result(healed.encode(enc), "Text", [tr("{} fehlende Stelle(n), XML-Aufbau wieder gültig", len(gaps))], total(gaps) / len(data))
+            return Result(
+                healed.encode(enc),
+                "Text",
+                [tr("{} fehlende Stelle(n), XML-Aufbau wieder gültig", len(gaps))],
+                total(gaps) / len(data),
+            )
     mark = lambda n: MARKS.get(ending, "\n[… {} …]\n").format(tr("hier fehlen {} Zeichen", n))
     out, pos = [], 0
     for (a, b), p in zip(good, parts):
@@ -44,10 +58,15 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
             out.append(mark((a - pos) // (2 if enc.startswith("utf-16") else 1)))
             if enc.startswith("utf-16") and a % 2:
                 p = p[1:]
-            while enc == "utf-8" and p and p[0] & 0xC0 == 0x80:   # Rest eines angeschnittenen Zeichens
+            while enc == "utf-8" and p and p[0] & 0xC0 == 0x80:  # Rest eines angeschnittenen Zeichens
                 p = p[1:]
         out.append(p.decode(enc, "ignore"))
         pos = b
     if pos < len(data):
         out.append(mark(len(data) - pos))
-    return Result("".join(out).encode(enc), "Text", [tr("{} fehlende Stelle(n) im Text gekennzeichnet", len(gaps))], total(gaps) / len(data))
+    return Result(
+        "".join(out).encode(enc),
+        "Text",
+        [tr("{} fehlende Stelle(n) im Text gekennzeichnet", len(gaps))],
+        total(gaps) / len(data),
+    )

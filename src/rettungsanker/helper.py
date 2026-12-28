@@ -1,9 +1,13 @@
-"""Kleines Hilfsprogramm mit Administratorrechten. Es öffnet Laufwerke ausschließlich lesend und reicht den Zugriff weiter.
+#!/usr/bin/python3 -I
+"""Kleines Hilfsprogramm mit Administratorrechten. Es öffnet Laufwerke ausschließlich lesend und reicht den Zugriff
+weiter.
 
 Alles andere (Dateisysteme auswerten, reparieren, Oberfläche) läuft mit normalen Benutzerrechten. Damit bleibt der Teil,
 der mehr darf, klein genug zum Nachlesen. Er nimmt nur fünf Befehle an und keine frei wählbaren Pfade oder Programme.
-Diese Datei benutzt nur die Standardbibliothek und wird als eigenständiges Skript gestartet (python3 -I helper.py).
+Diese Datei benutzt nur die Standardbibliothek und wird als eigenständiges Skript gestartet (python3 -I helper.py). In
+den Paketen der Distributionen ist sie ausführbar: Dann kennt polkit sie und sagt im Passwortfenster, worum es geht.
 """
+
 import errno
 import fcntl
 import json
@@ -17,9 +21,12 @@ import sys
 
 VERSION = 1
 LINUX = sys.platform == "linux"
-DEVICE = re.compile(r"/dev/(?:sd[a-z]{1,3}|vd[a-z]{1,2}|nvme\d{1,3}n\d{1,3}|mmcblk\d{1,3}|loop\d{1,4}|sr\d{1,3})(?:p?\d{1,3})?" if LINUX else
-                    r"/dev/(?:ada|da|nda|nvd|vtbd|mmcsd|cd|md)\d{1,3}(?:[ps]\d{1,3}[a-h]?)?")   # FreeBSD
-is_drive = stat.S_ISBLK if LINUX else stat.S_ISCHR       # FreeBSD kennt keine Blockgeräte, Laufwerke sind dort Zeichengeräte
+DEVICE = re.compile(
+    r"/dev/(?:sd[a-z]{1,3}|vd[a-z]{1,2}|nvme\d{1,3}n\d{1,3}|mmcblk\d{1,3}|loop\d{1,4}|sr\d{1,3})(?:p?\d{1,3})?"
+    if LINUX
+    else r"/dev/(?:ada|da|nda|nvd|vtbd|mmcsd|cd|md)\d{1,3}(?:[ps]\d{1,3}[a-h]?)?"
+)  # FreeBSD
+is_drive = stat.S_ISBLK if LINUX else stat.S_ISCHR  # FreeBSD kennt keine Blockgeräte, Laufwerke sind dort Zeichengeräte
 READ_ONLY = os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC | os.O_NOFOLLOW
 BLKROSET = 0x125D
 MAX_REPLY = 150_000
@@ -35,13 +42,15 @@ def checked(path: str) -> str:
 
 
 def claim(path: str) -> int:
-    """Nur lesend öffnen und das Laufwerk möglichst beanspruchen: Solange der Zugriff offen ist, kann Linux es nicht einhängen."""
+    """Nur lesend öffnen und das Laufwerk möglichst beanspruchen: Solange der Zugriff offen ist, kann Linux es nicht
+    einhängen.
+    """
     try:
         return os.open(path, READ_ONLY | (os.O_EXCL if LINUX else 0))
     except OSError as e:
         if e.errno != errno.EBUSY:
             raise
-        return os.open(path, READ_ONLY)                    # schon in Gebrauch, z. B. durch LVM: gelesen werden darf trotzdem
+        return os.open(path, READ_ONLY)  # schon in Gebrauch, z. B. durch LVM: gelesen werden darf trotzdem
 
 
 def disk_of(path: str) -> str:
@@ -82,11 +91,28 @@ def smart(path: str) -> dict:
     best: dict = {}
     for kind in ([], ["-d", "sat"], ["-d", "sat,12"]):
         try:
-            r = subprocess.run([tool, "-j", "-H", "-A", "-i", *kind, path], capture_output=True, timeout=45, stdin=subprocess.DEVNULL)
+            r = subprocess.run(
+                [tool, "-j", "-H", "-A", "-i", *kind, path], capture_output=True, timeout=45, stdin=subprocess.DEVNULL
+            )
             d = json.loads(r.stdout or b"{}")
         except (subprocess.TimeoutExpired, ValueError):
             continue
-        keep = {k: d[k] for k in ("smart_status", "ata_smart_attributes", "nvme_smart_health_information_log", "power_on_time", "temperature", "model_name", "serial_number", "firmware_version", "rotation_rate", "device") if k in d}
+        keep = {
+            k: d[k]
+            for k in (
+                "smart_status",
+                "ata_smart_attributes",
+                "nvme_smart_health_information_log",
+                "power_on_time",
+                "temperature",
+                "model_name",
+                "serial_number",
+                "firmware_version",
+                "rotation_rate",
+                "device",
+            )
+            if k in d
+        }
         if len(keep) > len(best):
             best = keep
         if "ata_smart_attributes" in d or "nvme_smart_health_information_log" in d:
@@ -100,7 +126,7 @@ def steady(path: str) -> dict:
     at = device
     while at.startswith("/sys/devices/") and at.count("/") > 3:
         control = f"{at}/power/control"
-        if os.path.exists(f"{at}/idVendor") and os.path.exists(control):   # nur USB-Geräte
+        if os.path.exists(f"{at}/idVendor") and os.path.exists(control):  # nur USB-Geräte
             with open(control, "w") as f:
                 f.write("on")
             done.append("usb")
@@ -125,7 +151,12 @@ def revive(path: str) -> dict:
 
 def serve(sock: socket.socket, opener=open_readonly) -> None:
     """Befehle entgegennehmen, bis die Gegenseite auflegt."""
-    actions = {"smart": lambda m: smart(m["pfad"]), "schutz": lambda m: protect(m["pfad"], bool(m.get("an", True))), "ruhig": lambda m: steady(m["pfad"]), "wecken": lambda m: revive(m["pfad"])}
+    actions = {
+        "smart": lambda m: smart(m["pfad"]),
+        "schutz": lambda m: protect(m["pfad"], bool(m.get("an", True))),
+        "ruhig": lambda m: steady(m["pfad"]),
+        "wecken": lambda m: revive(m["pfad"]),
+    }
     while True:
         raw = sock.recv(4096)
         if not raw:
@@ -134,6 +165,7 @@ def serve(sock: socket.socket, opener=open_readonly) -> None:
         try:
             m = json.loads(raw)
             command = m.get("befehl")
+            reply: dict[str, object]
             if command == "hallo":
                 reply = {"version": VERSION, "uid": os.geteuid()}
             elif command == "oeffnen":

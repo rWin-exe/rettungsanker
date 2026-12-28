@@ -1,0 +1,83 @@
+# Pakete für die Paketverwaltungen. bauen.py füllt den Ordner dist und ruft Installwerk auf.
+
+[app]
+name = "Rettungsanker"
+id = "de.rettungsanker.Rettungsanker"
+version = "{env:RETTUNGSANKER_VERSION}"
+publisher = "Rettungsanker"
+website = "https://github.com/rWin-exe/rettungsanker"
+license = "../LICENSE"
+main = "rettungsanker"
+
+[app.description]
+en = """
+Recover files from failing drives and repair damaged files.
+Rettungsanker rescues files from failing hard drives, SSDs, USB sticks and memory cards, finds deleted files and
+repairs damaged ones. The old drive is only read and never changed."""
+de = """
+Dateien von defekten Laufwerken retten und beschädigte Dateien reparieren.
+Rettungsanker rettet Dateien von defekten Festplatten, SSDs, USB-Sticks und Speicherkarten, findet gelöschte Dateien und
+repariert beschädigte. Das alte Laufwerk wird nur gelesen und nie verändert."""
+
+[[files]]
+from = "dist/paket-{env:SYSTEM}-{arch}"
+
+# Menüeintrag, Symbol, Beschreibung für die Softwareverwaltung und der Text im Passwortfenster
+[[files]]
+from = "dist/share-{env:SYSTEM}"
+to = "{env:PREFIX}/share"
+
+[shortcuts]
+menu = false
+desktop = false
+
+[environment]
+commands = ["rettungsanker"]
+
+# Die Namen sind mit den Verzeichnissen der Distributionen abgeglichen, und jedes Paket wird dort wirklich installiert.
+[requirements]
+deb = [
+  "python3 (>= 3.11)", "python3-numpy (>= 1:1.26)", "python3-pil (>= 10)", "python3-gi (>= 3.46)",
+  "gir1.2-gtk-4.0 (>= 4.14)", "gir1.2-adw-1 (>= 1.5)", "adwaita-icon-theme", "pkexec", "util-linux", "smartmontools",
+]
+# Fedora und openSUSE verteilen GTK verschieden: Dort gehört die Beschreibung für Python zu einem eigenen Paket.
+rpm = [
+  "python3 >= 3.11", "python3-numpy >= 1.26", "(python3-pillow >= 10 or python3-Pillow >= 10)", "python3-gobject >= 3.46",
+  "gtk4 >= 4.14", "(typelib-1_0-Gtk-4_0 if libgtk-4-1)", "libadwaita >= 1.5", "(typelib-1_0-Adw-1 if libadwaita-1-0)",
+  "adwaita-icon-theme", "/usr/bin/pkexec", "/usr/bin/lsblk", "smartmontools",
+]
+pacman = [
+  "python>=3.11", "python-numpy>=1.26", "python-pillow>=10", "python-gobject>=3.46", "gtk4>=4.14", "libadwaita>=1.5",
+  "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
+]
+xbps = [
+  "python3>=3.11", "python3-numpy>=1.26", "python3-Pillow>=10", "python3-gobject>=3.46", "gtk4>=4.14", "libadwaita>=1.5",
+  "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
+]
+eopkg = [
+  "python3 >= 3.11", "numpy >= 1.26", "python-pillow >= 10", "python-gobject >= 3.46", "gobject-introspection",
+  "libgtk-4 >= 4.14", "libadwaita >= 1.5", "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
+]
+pisi = [
+  "python3 >= 3.11", "python3-numpy >= 1.26", "python3-pillow >= 10", "python3-pygobject3 >= 3.46", "gtk4 >= 4.14",
+  "libadwaita >= 1.5", "icon-theme-adwaita", "polkit", "util-linux", "smartmontools",
+]
+gpkg = [
+  ">=dev-lang/python-3.11[sqlite]", "dev-python/numpy >= 1.26", ">=dev-python/pillow-10[jpeg,zlib]",
+  "dev-python/pygobject:3", ">=gui-libs/gtk-4.14:4[introspection]", ">=gui-libs/libadwaita-1.5:1[introspection]",
+  "x11-themes/adwaita-icon-theme", "sys-auth/polkit", "sys-apps/util-linux", "sys-apps/smartmontools",
+]
+# Slackware sagt nicht, was ein Paket selbst wieder braucht: numpy will openblas und Pillow openjpeg.
+slackware = [
+  "python3", "python-numpy", "openblas", "python-pillow", "openjpeg", "pygobject3", "gtk4", "libadwaita",
+  "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
+]
+apk = [
+  "python3>=3.11", "py3-numpy>=1.26", "py3-pillow>=10", "py3-gobject3>=3.46", "gtk4.0>=4.14", "libadwaita>=1.5",
+  "adwaita-icon-theme", "cmd:pkexec", "cmd:lsblk", "smartmontools",
+]
+# Die Namen enthalten die Fassung von Python, mit der die Pakete von FreeBSD gebaut sind.
+pkg = [
+  "python3", "py312-sqlite3", "py312-numpy", "py312-pillow", "py312-pygobject", "gtk4", "libadwaita",
+  "adwaita-icon-theme", "polkit", "smartmontools",
+]
