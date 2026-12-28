@@ -121,7 +121,7 @@ class Ext(FileSystem):
         self._super_copy: bytes = s
         self._journal: Journal | None = None
         self._loading = False
-        self.can_undelete = bool(compat & 4 and struct.unpack_from("<I", s, 224)[0])
+        self.can_undelete = self.keeps_history = bool(compat & 4 and struct.unpack_from("<I", s, 224)[0])
         self.lost = Nameless(self)
         # nicht sauber ausgehängt: Das Letzte steht nur im Journal
         self._replay: dict[int, int] = self.journal().replay if self.can_undelete and incompat & 4 else {}

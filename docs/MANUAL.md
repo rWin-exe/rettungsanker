@@ -34,7 +34,7 @@ At the end, the recovery folder contains:
 | `3_Damaged` | raw versions with gaps (zeros), and finds whose content is provably no longer right. Please keep them in case more can be read later |
 | `REPORT.html` | all files with their state, searchable |
 
-With deleted files, finds of the search and earlier file systems, the space may have been used for something else in the meantime. The program therefore checks their content. Whatever can be neither confirmed nor ruled out is called “uncertain” in the report and lies with the complete files: please take a look at it.
+With deleted files, finds of the search and earlier file systems, the space may have been used for something else in the meantime. The program therefore checks their content. The same applies when only an older record remains of where a file is stored. Whatever can be neither confirmed nor ruled out is called “uncertain” in the report and lies with the complete files: please take a look at it. If a folder listing is unreadable on ext2, ext3 or ext4, its files go to the folder “Name unreadable”, with their former names where possible.
 
 **Then copy the important files to a second drive.** You may move the whole recovery folder; it can be resumed in its new place, too. If you recovered from an image file next to it, it is best to move that along.
 

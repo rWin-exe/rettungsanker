@@ -126,7 +126,8 @@ class FileSystem:
     can_undelete = False
     files = 0  # so viele kennt ein früheres Dateisystem nach deep_scan
     found: int | None = None  # Nummer unter den Funden der Suche, None bei den heutigen Partitionen
-    outdated = False  # Darf eine Datei auch dort gesucht werden, wo sie nach einem älteren Stand lag?
+    keeps_history = False  # Gibt es ältere Stände der Verwaltungsdaten?
+    outdated = False  # Darf eine Datei auch dort gesucht werden, wo sie nach einem solchen lag?
 
     def __init__(self, reader: Reader, start: int, size: int):
         self.reader, self.start, self.volume_size = reader, start, size

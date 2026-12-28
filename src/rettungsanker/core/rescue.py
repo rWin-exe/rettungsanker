@@ -320,10 +320,10 @@ class FileRescue:
                 if not row or not size <= layout.size + BLOCK or layout.size > size + max(1 << 16, size // 20):
                     continue
                 path = "/".join(x for x in (self._parts[part][2], folder, path) if x)
-                if layout.guess or layout.partial:
-                    found = self.db.execute("SELECT lage FROM dateien WHERE id = ?", (row,)).fetchone()[0]
-                    # wo der Fund liegt, bestätigt dann oft sein Aufbau
-                    layout = layout if (own := load_layout(found)).guess else own
+                if layout.guess or layout.partial:  # wo der Fund liegt, bestätigt dagegen oft sein Aufbau
+                    with contextlib.suppress(RettungError):
+                        (found,) = self.db.execute("SELECT lage FROM dateien WHERE id = ?", (row,)).fetchone()
+                        layout = layout if (own := load_layout(found)).guess else own
                 if (free := self._vacant("dateien", "knoten", path, node, part)) is None:
                     self.db.execute("DELETE FROM dateien WHERE id = ?", (row,))  # schon ausgewählt
                 else:
@@ -379,25 +379,23 @@ class FileRescue:
         """Ist der Dateieintrag auch jetzt nicht lesbar, gibt es vielleicht noch einen älteren Stand davon. Er kann überholt
         sein, deshalb kommt er erst zum Schluss an die Reihe. Ist der Platz heute frei, dann ist er es.
         """
-        rows = [
-            r for r in self._rows() if r[2] == LOST or r[2] == PARTIAL and r[7] and '"partial": true' in (r[3] or "")
-        ]
-        systems: list[FileSystem] = []
-        for part in {_node(r[5])[1] for r in rows}:
-            with contextlib.suppress(RettungError):
-                systems.append(self._system(part))
+        rows = []
+        for row in self._rows():
+            if row[2] == LOST or row[2] == PARTIAL and row[7] and '"partial": true' in (row[3] or ""):
+                with contextlib.suppress(RettungError):
+                    node, part = _node(row[5])
+                    if (fs := self._system(part)).keeps_history:
+                        rows.append((row, node, part, fs))
         try:
-            for fs in systems:
+            for row, node, part, fs in rows:
                 fs.outdated = True
-            for row in rows:
-                node, part = _node(row[5])
                 with contextlib.suppress(RettungError, Unreadable):
-                    ranges, busy = self._system(part).layout(node).ranges(), self._occupied(part)
+                    ranges, busy = fs.layout(node).ranges(), self._occupied(part)
                     if busy is None or all(gp.total(gp.clip(busy, a, a + n)) == n for a, n in ranges):
                         self._file(row, Effort.AGAIN)
             self._settle()
         finally:
-            for fs in systems:
+            for *_, fs in rows:
                 fs.outdated = False
 
     def _incomplete(self) -> list[tuple[int, str, list[Run]]]:

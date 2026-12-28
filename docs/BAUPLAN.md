@@ -17,7 +17,7 @@ Stand: 28.12.2026, Version 2.0.0. Alle geplanten Teile sind fertig und getestet.
 | `fs/` | Partitionen, NTFS, FAT, exFAT, ext2/3/4 |
 | `fs/traces, former`, `core/parts` | Reste früherer Dateisysteme beim Durchlesen einsammeln, daraus wieder einen Baum mit Namen machen und ihn in der Sitzung behalten |
 | `fs/journal, extlost` | Journal von ext3 und ext4: neuester Stand nach einem Absturz, Gelöschtes aus älteren Ständen; Dateien ohne lesbaren Ordner |
-| `carve/` | Dateien ohne Verzeichnis finden: `kinds` ist die Tabelle der Kennungen, `view` liest auch über Stücke hinweg, `check` beurteilt, ob ein Inhalt noch heil ist |
+| `carve/` | Dateien ohne Verzeichnis finden: `kinds` ist die Tabelle der Kennungen, `view` liest auch über Stücke hinweg, `frames` vergleicht bei Filmen und HEIC-Fotos das Verzeichnis mit den Bildern, `check` beurteilt, ob ein Inhalt noch heil ist |
 | `repair/` | Reparatur je Dateiart, Prüfung (`verify`) |
 | `native/rettung.c` | Rechenkern: Deflate mit Lücken, JPEG, PNG-Bildmodell, PackBits, Mustersuche |
 | `cli/` | Befehlszeile: Angaben, Ausgabe, je Befehl eine Funktion |
@@ -74,12 +74,14 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 
 ## Regeln, die nicht aufgeweicht werden dürfen
 
-- Quelle nie schreibend öffnen. Ziel nie überschreiben. Ein Geräteausfall zählt nie als kaputtes Stück.
+- Quelle nie schreibend öffnen. Ziel nie überschreiben. Ein Geräteausfall zählt nicht als kaputtes Stück, außer das Laufwerk steigt dreimal hintereinander an derselben Stelle aus.
 - Was in einem Ergebnisordner steht, ist fertig: Dateien entstehen in `.arbeit`, werden gesichert und erst dann umbenannt, und erst danach wird der Stand gespeichert. Bei einem Stromausfall fehlt so höchstens etwas; nichts Halbes sieht aus wie ein Ganzes.
+- Karte und Stand der Dateien werden gemeinsam gespeichert, und Lücken überschreiben nie, was eine Datei auf dem Ziel schon hat. Wüsste der eine mehr als der andere, kämen nach einem Absturz Nullen über Gerettetes.
 - Als vollständig gilt nur, was ganz gelesen wurde. Was hinter dem Ende der Quelle läge, ist eine Lücke. Unbelegte Stellen zählen als Nullen, außer bei Dateien mit Analysepunkt (Reparse Point): Dort liegt der Inhalt woanders.
 - Ein teilgelesenes 4-KB-Stück gilt nie als vollständig. Als Lücke zählt nur der wirklich unlesbare Sektor; die heilen Sektoren werden mitgespeichert und fortgesetzt, wenn ein späterer Versuch mehr liefert.
 - Ein Startsektor an seinem Platz geht vor Sicherungskopien, denn die überleben das Formatieren. Kopien gelten erst, wenn vorn nichts Bekanntes steht.
 - Unlesbare Verwaltungsdaten sind wie Dateien Stücke mit Lücken: das Lesbare verwenden, den Rest melden und in jeder Runde einmal erneut versuchen.
+- Eine Kopie im Journal ersetzt einen unlesbaren Block nur, wenn seither keine Änderung verloren ging. Ältere Kernel fangen das Journal nach jedem Einhängen von vorn an; dann fehlt das Letzte, und viel Älteres steht noch da. Ein solcher Stand kommt erst zum Schluss an die Reihe und heißt „ungewiss“.
 - Angaben eines Dateisystems gelten nur in seiner Partition. Jeder Eintrag merkt sich deshalb, aus welcher er stammt; in einer anderen stünde an derselben Stelle eine fremde Datei.
 - Keine Datei still weglassen: Heißen zwei verschiedene gleich, wird durchgezählt.
 - Vor dem Fortsetzen prüfen, ob es wirklich dasselbe Laufwerk ist (am Inhalt, nicht am Namen) und ob es niemand eingehängt hat.
@@ -101,6 +103,8 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 - Wiederholtes Lesen lohnt nur gezielt: Ausbeute 9 %, dann 4 %, danach fast null; wichtige Stücke kamen erst in Runde 7.
 - In eine Fehlerzone geht es erst, wenn alles andere gelesen ist, und nur, wenn Stichproben etwas finden oder der Anwender es verlangt. Was ausgelassen wurde, steht im Bericht.
 - Vollständig gelesen heißt nicht heil. Funde der Suche, Gelöschtes und frühere Dateisysteme werden am Inhalt geprüft: Kaputtes kommt zu den beschädigten, nicht Belegbares heißt „ungewiss“. Im Zweifel gilt eine Datei als heil, denn eine heile auszusortieren wiegt schwerer.
+- Was der Aufbau einer Datei als heil ausweist, wird nicht zerschnitten, auch wenn mitten darin eine andere beginnt: Oft ist es ein eingebettetes Bild. Zusammengesetzt wird sie nur, wenn der Aufbau oder das, was dahinter kommt, dafür spricht.
+- Lücken nie aus Dateien füllen, deren Inhalt nicht feststeht.
 - Eine Dateiart kommt erst in die Suche, wenn eine echte Datei davon in der richtigen Länge erkannt wird.
 - Ideen und Formate von TestDisk, PhotoRec und ddrescue sind willkommen, ihr Quelltext nicht: Er steht unter der GPL, dieses Programm nicht.
 - Python lädt nie Module aus dem aktuellen Ordner (`-P`, im Hilfsprogramm `-I`). Dort liegen oft gerettete Dateien, und eine davon kann `numpy.py` heißen.

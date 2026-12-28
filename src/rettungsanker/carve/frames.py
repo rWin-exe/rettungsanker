@@ -10,14 +10,33 @@ import struct
 from collections import Counter
 from collections.abc import Callable, Iterator
 
-from ..repair.mp4 import boxes, samples, tables
+import numpy as np
+
+from ..repair.mp4 import boxes, tables
 from .view import BROKEN, View
 
 GROUP, ENOUGH = 16, 13  # so viele Rahmen hintereinander werden verglichen, so viele müssen passen
-FEW, MANY = 32, 4096  # so viele Bilder dazwischen werden angesehen: auf dem Laufwerk, auf dem Ziel
-MOST = 5_000_000  # unkomprimierter Ton hat einen Eintrag je Abtastwert
+FEW, MANY = 32, 1024  # so viele Bilder dazwischen werden angesehen: auf dem Laufwerk, auf dem Ziel
+MOST = 2_000_000  # unkomprimierter Ton hat einen Eintrag je Abtastwert
 Spot = tuple[int, int]  # (Stelle, Länge) eines Bilds oder Tonrahmens
 Test = Callable[[int, int], bool]
+
+
+class Spots:
+    """Stellen aller Bilder einer Spur, aufsteigend. Als gewöhnliche Liste brauchten sie bei langen Filmen Hunderte MB."""
+
+    def __init__(self, at: np.ndarray, size: np.ndarray):
+        order = np.argsort(at, kind="stable")
+        self.at, self.size = at[order], size[order]
+
+    def __len__(self) -> int:
+        return len(self.at)
+
+    def one(self, k: int) -> Spot:
+        return int(self.at[k]), int(self.size[k])
+
+    def some(self, first: int, count: int) -> list[Spot]:
+        return [self.one(k) for k in range(first, min(first + count, len(self)))]
 
 
 def agreement(v: View, box: bytes, begin: int, end: int) -> tuple[int, int] | None:
@@ -36,26 +55,26 @@ def agreement(v: View, box: bytes, begin: int, end: int) -> tuple[int, int] | No
         v.holes |= before
 
 
-def _compare(tracks: Iterator[tuple[Test, bool, list[Spot]]], samples: int) -> tuple[int, int] | None:
+def _compare(tracks: Iterator[tuple[Test, bool, Spots]], samples: int) -> tuple[int, int] | None:
     results: dict[bool, list[tuple[int, int]]] = {True: [], False: []}
     for test, strong, spots in tracks:
         n = len(spots)
         size = min(GROUP, max(1, n // 4)) if strong else GROUP
         if not n or not strong and n < 2 * GROUP:
             continue
-        if not (test(*spots[0]) if strong else _fit(test, spots[:size])):  # sieht anders aus als gedacht
+        if not (test(*spots.one(0)) if strong else _fit(test, spots.some(0, size))):  # sieht anders aus als gedacht
             continue
         low, high = 0, n - size
-        if _fit(test, spots[high:]):
+        if _fit(test, spots.some(high, size)):
             some = range(0, n - 1, max(1, n // samples)) if strong else ()
-            bad = next((k for k in some if not test(*spots[k]) and not test(*spots[k + 1])), None)
-            results[strong].append((spots[-1][0], 0 if bad is None else spots[bad][0]))
+            bad = next((k for k in some if not test(*spots.one(k)) and not test(*spots.one(k + 1))), None)
+            results[strong].append((spots.one(n - 1)[0], 0 if bad is None else spots.one(bad)[0]))
             continue
         while high - low > 1:
             middle = (low + high) // 2
-            low, high = (middle, high) if _fit(test, spots[middle : middle + size]) else (low, middle)
-        torn = next((k for k in range(low, min(n, high + size)) if strong and not test(*spots[k])), max(1, high))
-        results[strong].append((spots[torn - 1][0], spots[torn][0]))
+            low, high = (middle, high) if _fit(test, spots.some(middle, size)) else (low, middle)
+        torn = next((k for k in range(low, min(n, high + size)) if strong and not test(*spots.one(k))), max(1, high))
+        results[strong].append((spots.one(torn - 1)[0], spots.one(torn)[0]))
     if not (found := results[True] or results[False]):
         return None
     return max(good for good, _ in found), min((torn for _, torn in found if torn), default=0)
@@ -66,7 +85,7 @@ def _fit(test: Test, spots: list[Spot]) -> bool:
 
 
 # -- Filme
-def _tracks(v: View, begin: int, end: int) -> Iterator[tuple[Test, bool, list[Spot]]]:
+def _tracks(v: View, begin: int, end: int) -> Iterator[tuple[Test, bool, Spots]]:
     """Spuren: (Prüfung, ist sie eindeutig?, Stellen)"""
     if end - begin > 64 << 20:
         return
@@ -81,13 +100,29 @@ def _tracks(v: View, begin: int, end: int) -> Iterator[tuple[Test, bool, list[Sp
         entry, count = t[b"stsd"], struct.unpack_from(">I", t[b"stsz"], 8)[0]
         if count > MOST or not (test := _test(v, entry)):
             continue
-        spots = sorted(samples(t))
+        spots = _samples(t, count)
         if shift := VAGUE.get(entry[12:16], 0):
-            usual, times = Counter(v(at, 1)[0] >> shift for at, _ in spots[:GROUP]).most_common(1)[0]
+            usual, times = Counter(v(at, 1)[0] >> shift for at, _ in spots.some(0, GROUP)).most_common(1)[0]
             if times < ENOUGH:
                 continue
             test = _alike(v, usual, shift)
         yield test, not shift, spots
+
+
+def _samples(t: dict[bytes, bytes], count: int) -> Spots:
+    """Stellen aus den Tabellen einer Spur: Größen (stsz), Bilder je Block (stsc) und Lage der Blöcke (stco oder co64)"""
+    size = struct.unpack_from(">I", t[b"stsz"], 4)[0]
+    numbers = lambda d, kind, n, offset: np.frombuffer(d, kind, n, offset).astype(np.int64)
+    sizes = np.full(count, size, np.int64) if size else numbers(t[b"stsz"], ">u4", count, 12)
+    box, kind = (t[b"co64"], ">u8") if b"co64" in t else (t[b"stco"], ">u4")
+    chunks = numbers(box, kind, struct.unpack_from(">I", box, 4)[0], 8)
+    rules = numbers(t[b"stsc"], ">u4", 3 * struct.unpack_from(">I", t[b"stsc"], 4)[0], 8).reshape(-1, 3)
+    first = np.minimum(rules[:, 0] - 1, len(chunks))
+    per = np.minimum(np.repeat(rules[:, 1], np.diff(np.append(first, len(chunks)))), count)
+    per = per[: int(np.searchsorted(np.cumsum(per), count)) + 1]  # verfälschte Tabellen nennen leicht Milliarden
+    block = np.repeat(np.arange(len(per)), per)[:count]
+    before = np.concatenate(([0], np.cumsum(sizes)))
+    return Spots(chunks[block] + (before[: len(block)] - before[(np.cumsum(per) - per)[block]]), sizes[: len(block)])
 
 
 VAGUE = {b"mp4a": 5, b"alac": 5, b"vp09": 4}  # deren Rahmen beginnen nur mit denselben drei oder vier Bits
@@ -161,7 +196,7 @@ def _units_of_av1(v: View, at: int, n: int) -> bool:
 
 
 # -- Fotos
-def _tiles(v: View, begin: int, end: int) -> Iterator[tuple[Test, bool, list[Spot]]]:
+def _tiles(v: View, begin: int, end: int) -> Iterator[tuple[Test, bool, Spots]]:
     """HEIC und AVIF: Kacheln und Vorschaubilder"""
     d = v(begin + 4, min(end - begin - 4, 16 << 20))
     parts = {kind: d[a:b] for kind, _, a, b in boxes(d, 0, len(d))}
@@ -172,7 +207,8 @@ def _tiles(v: View, begin: int, end: int) -> Iterator[tuple[Test, bool, list[Spo
         ((b"hvc1", b"hev1", b"avc1"), lambda at, n: _units(v, at, n)),
         ((b"av01",), lambda at, n: _units_of_av1(v, at, n)),
     ):
-        yield test, True, sorted(s for number, spots in where.items() if kinds.get(number) in names for s in spots)
+        found = [s for number, spots in where.items() if kinds.get(number) in names for s in spots]
+        yield test, True, Spots(*np.array(found, np.int64).reshape(-1, 2).T)
 
 
 def _kinds(d: bytes) -> dict[int, bytes]:

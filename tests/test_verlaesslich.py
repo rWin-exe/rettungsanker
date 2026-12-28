@@ -219,6 +219,14 @@ class Veraltet(Haertefall):
         self.assertEqual((state, data), ("ungewiss", b"Bleibt " * 3000))
         self.assertIn("Journals", note)
 
+    def test_kaputter_eintrag_haelt_den_letzten_schritt_nicht_auf(self):
+        files = {"a.bin": b"a" * 5000, "b.bin": b"b" * 5000}
+        s, r = self.rescued(files, [("a.bin", 0), ("b.bin", 0)])
+        s.db.execute("UPDATE dateien SET knoten = '{', lage = replace(lage, '\"partial\": false', '\"partial\": true')")
+        rescue = FileRescue(s, r, Speicher(r, files), policy=Policy(retries=0))
+        rescue._last_resort()
+        self.assertEqual([x.state for x in report.lines(s)], ["beschädigt"] * 2)
+
     def test_ordnerliste(self):
         """Früher stand hier nur, was es damals gab: die gelöschte Urlaub.txt, und 21 Dateien fehlten ohne Hinweis."""
         got = self.rows("liste")
@@ -335,6 +343,9 @@ class Laufwerk(Haertefall):
         find.assert_called_once_with("/dev/null")
         self.assertIs(found, drive)
         self.assertRaises(SafetyError, Recovery._check_unused, found)
+        self.assertTrue(recovery._is_drive("/dev/gibt-es-nicht"), "abgezogen ist es trotzdem ein Laufwerk")
+        with tempfile.NamedTemporaryFile(dir="/dev/shm" if Path("/dev/shm").is_dir() else self.tmp) as f:
+            self.assertFalse(recovery._is_drive(f.name), "dort liegen gewöhnliche Dateien")
 
 
 class Fortsetzen(Haertefall):
@@ -653,6 +664,43 @@ class Suchen(Haertefall):
             trouble, proven = examine(io.BytesIO(broken[: len(film)]), len(film), "film.mp4")
             self.assertRegex(trouble, "passt der Inhalt nicht")
             self.assertFalse(proven)
+
+    def test_film_am_ende_des_laufwerks(self):
+        """Er ist unterbrochen, und das Laufwerk endet, bevor er zu Ende wäre."""
+        film, rng = hilfe.samples()["schnell.mp4"], random.Random(6)
+        _, got = self.find(bytes(8192) + film[:8192] + padded(png(rng, 30, 30)) + film[8192:12288])
+        self.assertFalse(got[8192].sure)
+
+    def heic(self, tiles):
+        """HEIC-Foto aus Kacheln, wie es Handys schreiben: vorn das Verzeichnis, danach die Bilddaten"""
+        box = lambda kind, *parts: struct.pack(">I4s", 8 + len(b"".join(parts)), kind) + b"".join(parts)
+        count = len(tiles)
+        items = [box(b"infe", struct.pack(">IHH4s", 2 << 24, k + 1, 0, b"hvc1"), b"\0") for k in range(count)]
+        head = box(b"ftyp", b"heic\0\0\0\0mif1heic")
+
+        def table(begin):
+            rows, at = b"", begin
+            for k, tile in enumerate(tiles):
+                rows += struct.pack(">HHHII", k + 1, 0, 1, at, len(tile))
+                at += len(tile)
+            place = box(b"iloc", struct.pack(">IBBH", 0, 0x44, 0, count), rows)
+            return box(b"meta", bytes(4), box(b"iinf", struct.pack(">IH", 0, count), *items), place)
+
+        begin = len(head) + len(table(0)) + 8
+        return head + table(begin) + box(b"mdat", *tiles)
+
+    def test_foto_vom_handy(self):
+        """Auch bei HEIC steht das Verzeichnis vorn; heil sah deshalb jedes aus, auch mit Fremdem mittendrin."""
+        rng = random.Random(7)
+        unit = lambda n: struct.pack(">I", n) + b"\x26\x01" + rng.randbytes(n - 2)
+        photo = self.heic([unit(rng.randrange(900, 3000)) + unit(40) for _ in range(24)])
+        self.assertEqual(examine(io.BytesIO(photo), len(photo), "IMG_1.heic"), ("", True))
+        cut = len(photo) // 2 // BLOCK * BLOCK
+        broken = photo[:cut] + rng.randbytes(BLOCK) + photo[cut:]
+        self.assertIn("passt der Inhalt nicht", examine(io.BytesIO(broken), len(photo), "IMG_1.heic")[0])
+        other = padded(png(rng))
+        r, got = self.find(bytes(8192) + photo[:cut] + other + padded(photo[cut:]) + rng.randbytes(16 * BLOCK))
+        self.assertEqual((got[8192].ext, got[8192].sure, self.content(r, got[8192])), ("heic", True, photo))
 
     def test_unlesbarer_ordner_haelt_die_suche_nicht_auf(self):
         """Neu formatierte Karte mit einem kaputten Stück im alten Ordner: Die Suche brach ab, jedes Mal wieder."""

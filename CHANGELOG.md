@@ -18,8 +18,8 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 
 - **Frühere Dateisysteme:** Nach dem schnellen Formatieren steht das meiste noch auf dem Laufwerk. Die Suche sammelt diese Reste ein und zeigt das frühere NTFS, FAT, exFAT oder ext wieder mit Namen und Ordnern. Nur bei ext, das wieder mit ext formatiert wurde, sind die Namen meist verloren.
 - **Gelöschte Partitionen** stehen gleich in der Auswahl, ohne Suche.
-- **Gelöschtes bei ext3 und ext4** holt das Programm mit Namen und Ordner aus dem Journal. Bisher ging das dort gar nicht. Nach einem Absturz gilt der neueste Stand aus dem Journal, und Dateien ohne lesbaren Ordner landen in „Name unlesbar“.
-- **Die Suche ohne Verzeichnis** ist neu geschrieben. Sie erkennt über 100 Dateiarten statt 13, dazu zerstückelte Dateien und die Blocklisten von ext2 und ext3. Aufnahmezeit und Titel werden zum Namen, geordnet nach Art und Jahr.
+- **Gelöschtes bei ext3 und ext4** holt das Programm mit Namen und Ordner aus dem Journal. Bisher ging das dort gar nicht. Nach einem Absturz gilt der neueste Stand aus dem Journal, und Dateien ohne lesbaren Ordner landen in „Name unlesbar“, wenn möglich mit ihrem früheren Namen.
+- **Die Suche ohne Verzeichnis** ist neu geschrieben. Sie erkennt über 100 Dateiarten statt 13, dazu zerstückelte Dateien und die Blocklisten von ext2 und ext3. Aufnahmezeit und Titel werden zum Namen, geordnet nach Art und Jahr. Bei Filmen und HEIC-Fotos zeigt sich, ob jedes Bild dort liegt, wo das Verzeichnis es nennt.
 - **Ehrlicher Zustand:** Was gelöscht war, kann inzwischen überschrieben sein. Solche Dateien prüft das Programm am Inhalt: Kaputtes kommt nach `3_Beschädigt`, nicht Belegbares heißt „ungewiss“.
 
 ### Kranke Laufwerke
@@ -56,6 +56,10 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 
 ### Behoben
 
+- **Ergänzt aus Überschriebenem:** Lücken wurden auch aus gelöschten Dateien gefüllt, deren Platz schon einer anderen gehörte. Das Ergebnis hieß „ergänzt“ und enthielt fremden Inhalt.
+- **Ein verfälschtes Bit** in einer Größenangabe beendete die ganze Rettung, bei jedem `weiter` wieder. Solche Dateien enden jetzt hinter ihrem letzten Inhalt und heißen „ungewiss“.
+- **Laufwerke, die an einer kaputten Stelle jedes Mal neu starten,** hielten die Rettung dort für immer fest.
+- **Lücken aus einem Mapfile** galten als heile Nullen, wenn das Programm gleich nach dem Start mit `--karte` beendet wurde und die Rettung dann weiterging.
 - **Ein Name hielt die ganze Rettung auf:** Hießen auf dem Laufwerk eine Datei und ein Ordner so, dass sie auf dem Ziel zusammenfallen, brach die Rettung ab, bei jedem `weiter` wieder. Auf exFAT genügten schon `BUILD` und `build`. Jetzt wird durchgezählt. Auch Zeichen, die das Ziel nicht kennt, Ziele aus mehreren Teilen (mergerfs) und Ergebnisordner, die jemand durch eine Verknüpfung ersetzt hat, halten nichts mehr auf.
 - **Mögliche Abstürze des Fensters,** auch mitten in einer Rettung: Python räumte Teile davon im falschen Thread auf.
 - `pruefen` hielt heile Fotos vom iPhone (HEIC) und ZIP-Archive mit Kennwort für beschädigt.
@@ -71,6 +75,7 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 - Anhalten wirkt auch während der Leseprobe. Wer das Passwortfenster abbricht, blockiert damit nicht mehr den nächsten Versuch.
 - Verfälschte Ordnerlisten bei ext werden gemeldet, statt den Rest still wegzulassen.
 - Zieht ein Abbild zusammen mit seiner Rettung um, findet das Programm es wieder.
+- Ein vertauschtes Laufwerk am selben USB-Adapter fällt beim Fortsetzen auch dann auf, wenn große Teile davon leer sind.
 - Umbenannte FAT-Sticks heißen nicht mehr „NO NAME“. In der Auswahl steht der Name des Dateisystems statt der Bezeichnung aus der Partitionstabelle.
 - Mapfiles alter ddrescue-Versionen (1.17, 1.19) werden gelesen.
 - Ohne Bildschirm kam mit neueren Fassungen von GTK eine Fehlerliste statt einer Erklärung. Unter openSUSE nannte `install.sh` ein falsches Paket.
@@ -95,7 +100,7 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 
 - Viele Ideen stammen von [TestDisk und PhotoRec](https://www.cgsecurity.org/) und [GNU ddrescue](https://www.gnu.org/software/ddrescue/); der Quelltext ist eigener.
 - Oberfläche und Befehlszeile sind in überschaubare Teile zerlegt; gemeinsame Abläufe stehen nur noch im Kern.
-- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 352, dazu eine Prüfung jedes Pakets in seiner Distribution.
+- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 390, dazu eine Prüfung jedes Pakets in seiner Distribution.
 - Suche, Prüfung und Reparatur sind an rund 7.000 Dateien aus fremden Programmen erprobt.
 
 ## 1.6.1 – 28. Dezember 2026

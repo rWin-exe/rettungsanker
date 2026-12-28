@@ -787,7 +787,7 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Inhalt prüfen": "Checking contents",
     "Lage aus einem früheren Dateisystem geschätzt": "position estimated from an earlier file system",
     "Lage aus einem älteren Stand des Journals, sie kann überholt sein": "position from an older state of the journal, it may be outdated",
-    "Frühere Dateisysteme lassen sich nicht auswerten: {}": "Earlier file systems cannot be evaluated: {}",
+    "Frühere Dateisysteme lassen sich nicht auswerten.": "Earlier file systems cannot be evaluated.",
     "Name und Ordner sind noch bekannt: {}": "Name and folder are still known: {}",
     "Ordner und Namen aus der Zeit vor dem Formatieren oder Löschen: {} gefunden": "Folders and names from before formatting or deletion: {} found",
     "Ordner {}": "Folder {}",

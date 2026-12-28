@@ -34,7 +34,7 @@ Am Ende liegen im Rettungsordner:
 | `3_Beschädigt` | Rohfassungen mit Lücken (Nullen) und Funde, deren Inhalt nachweislich nicht mehr stimmt. Bitte aufheben, falls später mehr lesbar wird |
 | `BERICHT.html` | alle Dateien mit Zustand, durchsuchbar |
 
-Bei gelöschten Dateien, Funden der Suche und früheren Dateisystemen kann der Platz inzwischen anders benutzt sein. Das Programm prüft sie deshalb am Inhalt. Was sich weder bestätigen noch widerlegen lässt, heißt im Bericht „ungewiss“ und liegt bei den vollständigen: bitte einmal ansehen.
+Bei gelöschten Dateien, Funden der Suche und früheren Dateisystemen kann der Platz inzwischen anders benutzt sein. Das Programm prüft sie deshalb am Inhalt. Dasselbe gilt, wenn von einer Datei nur noch eine ältere Angabe da ist, wo sie liegt. Was sich weder bestätigen noch widerlegen lässt, heißt im Bericht „ungewiss“ und liegt bei den vollständigen: bitte einmal ansehen. Ist bei ext2, ext3 oder ext4 eine Ordnerliste unlesbar, kommen ihre Dateien in den Ordner „Name unlesbar“, wenn möglich mit ihrem früheren Namen.
 
 **Kopiere die wichtigen Dateien danach auf ein zweites Laufwerk.** Der ganze Rettungsordner darf umziehen; fortsetzen lässt er sich auch am neuen Ort. Wurde aus einer Abbilddatei gerettet, die daneben liegt, zieht sie am besten mit um.
 

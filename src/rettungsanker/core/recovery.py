@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import stat
 import time
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
@@ -121,9 +122,8 @@ class Recovery:
             source.close()
             raise
         try:
-            if (
-                seed is not None
-            ):  # als Erstes: Ohne diese Angabe gälten die Lücken des Abbilds beim Fortsetzen als Nullen
+            # als Erstes: Ohne diese Angabe gälten die Lücken des Abbilds beim Fortsetzen als Nullen
+            if seed is not None:
                 session.db.execute("CREATE TABLE mapfile (id INTEGER PRIMARY KEY, daten BLOB)")
                 seed.save(session.db, "mapfile")
                 session.set("karte", True)
@@ -321,10 +321,9 @@ class Recovery:
 
     @staticmethod
     def _open(origin: str, access: Access | None) -> tuple[Source, Access | None, devices.Drive | None]:
-        if (real := os.path.realpath(origin)).startswith("/dev/"):
-            origin = real  # auch für eine Verknüpfung auf ein Laufwerk gelten dessen Prüfungen
-        if not origin.startswith("/dev/"):  # ein Abbild braucht keine besonderen Rechte, also auch kein Passwort
+        if not _is_drive(origin):  # ein Abbild braucht keine besonderen Rechte, also auch kein Passwort
             return ImageSource(origin), None, None
+        origin = origin if origin.startswith("/dev/") else os.path.realpath(origin)
         access, drive = access or Access(), devices.find(origin)
         try:
             source = DeviceSource(
@@ -736,8 +735,8 @@ class Recovery:
         self.session.log(tr("Suche ohne Verzeichnis: {} gefunden", language.files(count)))
         try:
             self._remember(traces)
-        except (Unreadable, *BROKEN) as e:  # das Gefundene wird trotzdem gerettet
-            self.session.log(tr("Frühere Dateisysteme lassen sich nicht auswerten: {}", e), "warnung")
+        except (Unreadable, *BROKEN):  # das Gefundene wird trotzdem gerettet
+            self.session.log(tr("Frühere Dateisysteme lassen sich nicht auswerten."), "warnung")
         if named := self._name_finds(r):
             self.session.log(tr("Name und Ordner sind noch bekannt: {}", language.files(named)))
         r.run()
@@ -1020,6 +1019,15 @@ def _all_files(fs: FileSystem, tick: Callable[[], None]) -> Iterator[tuple[str, 
                 yield at, n
     if fs.can_undelete:
         yield from ((f"{folder}/{n.name}".lstrip("/"), n) for folder, n in fs.deleted(tick))
+
+
+def _is_drive(origin: str) -> bool:
+    """Auch für eine Verknüpfung auf ein Laufwerk gelten dessen Prüfungen. In /dev/shm liegen dagegen gewöhnliche Dateien."""
+    try:
+        mode = os.stat(origin).st_mode
+    except OSError:  # nicht angeschlossen
+        return origin.startswith("/dev/")
+    return stat.S_ISBLK(mode) or stat.S_ISCHR(mode)
 
 
 def is_session(folder: Path) -> bool:

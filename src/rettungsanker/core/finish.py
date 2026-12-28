@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import time
 from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
@@ -24,7 +25,7 @@ from ..language import files, os_error, tr
 from . import gaps as gp
 from .merge import Item, evidence, fill_exact, fill_proven
 from .reader import Reader
-from .rescue import DONE, PARTIAL, load_layout
+from .rescue import DONE, PARTIAL, SOON, load_layout
 from .session import DAMAGED, REPAIRED, WORK, Session
 from .source import readable
 from .store import set_time, sync, sync_names
@@ -129,6 +130,7 @@ class Finisher:
         self.known: list[Path] = []  # früher benutzte fremde Kopien
         self.folder = session.folder / WORK  # hier entstehen neue Fassungen; an ihren Platz kommen nur fertige
         self._moved = False  # Hat seit dem letzten Speichern eine Datei ihren Platz bekommen?
+        self._saved = time.monotonic()
 
     # -- Hilfen
     def gaps(self, layout_text: str) -> list[gp.Gap]:
@@ -218,16 +220,20 @@ class Finisher:
             self._repair(damaged)
         finally:
             shutil.rmtree(self.folder, ignore_errors=True)
-            self._commit()
+            self._commit(now=True)
         self.session.set("nachbereitet", True)
 
-    def _commit(self) -> None:
-        """Stand speichern, aber erst, wenn auf dem Ziel auch angekommen ist, was er nennt"""
+    def _commit(self, *, now: bool = False) -> None:
+        """Stand speichern, aber erst, wenn auf dem Ziel auch angekommen ist, was er nennt. Das dauert auf Festplatten, also
+        nur alle paar Sekunden
+        """
+        if not now and time.monotonic() - self._saved < SOON:
+            return
         if self._moved:
             with contextlib.suppress(OSError):
                 sync_names(self.session.folder)
-        self._moved = False
         self.db.commit()
+        self._moved, self._saved = False, time.monotonic()
 
     def _check(self) -> None:
         """Lesbar heißt nicht heil: Der Platz einer gelöschten, früheren oder ohne Verzeichnis gefundenen Datei kann
@@ -257,6 +263,7 @@ class Finisher:
                 self._commit()
         finally:
             shop.stop()
+            self._commit(now=True)
         if spoilt:
             self.session.log(
                 tr("Inhalt nicht mehr heil: {}. Sie liegen jetzt bei den beschädigten.", files(spoilt)), "warnung"

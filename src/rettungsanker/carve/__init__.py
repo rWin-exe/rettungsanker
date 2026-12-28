@@ -325,8 +325,7 @@ class Search:
         meist leer, und danach beginnt eine andere, oder es kommt nichts mehr.
         """
         end = sum(find.parts[-1])
-        rest, size = self.grid(end - 1)
-        size = size or BLOCK
+        rest, size = self._raster(end - 1)
         then = end + (rest - end) % size
         slack, more = self._peek(end, min(then - end, BLOCK)), self._peek(then, BLOCK)
         i = bisect_left(self.starts, (then, ""))
@@ -341,13 +340,16 @@ class Search:
         """Der Aufbau verrät, wo etwas Fremdes beginnt: genau das überspringen, was dort gefunden wurde"""
         parts, now = self._around(find.offset, self.free), find
         while parts and now.shape.torn and not now.sure and len(parts) < MANY:
-            (a, _), (b, _) = (View(self.reader, parts).where(x, 1)[0] for x in (now.shape.checked or 0, now.shape.torn))
+            view = View(self.reader, parts)
+            if now.shape.torn >= view.end:  # das Laufwerk endet vorher
+                return None
+            (a, _), (b, _) = (view.where(x, 1)[0] for x in (now.shape.checked or 0, now.shape.torn))
             i = bisect_right(self.taken, (a, 1 << 63))
             inner = next((x for x in self.taken[i : i + 64] if x[0] <= b and self._aligned(x[0])), None)
             if not inner:
                 return None
-            rest, size = self.grid(inner[1])
-            end = inner[1] + (rest - inner[1]) % (size or BLOCK)
+            rest, size = self._raster(inner[0])
+            end = inner[1] + (rest - inner[1]) % size
             left = subtract([(x, x + n) for x, n in parts], [(inner[0], end)])
             parts = [(x, y - x) for x, y in left]
             if not (again := self._try(parts, kind)):
@@ -358,9 +360,7 @@ class Search:
     def _rest(self, find: Find) -> list[Gap]:
         """Freie Bereiche ab diesem Fund ohne das, was schon zu anderen gehört, höchstens MANY"""
         begin = find.offset
-        rest, size = self.grid(begin)
-        if not size:
-            rest, size = self.usual = self.usual or self._learned()
+        rest, size = self._raster(begin)
         i, j = bisect_right(self.taken, (begin, 0)), bisect_right(self.maybe, (begin, 0, ""))
         near = [x for x in self.taken[max(0, i - 3) : i + MANY] if x[0] != begin and x[1] > begin]
         near += [(a, b) for a, b, ext in self.maybe[max(0, j - 3) : j + MANY] if ext != find.ext and b > begin]
@@ -371,6 +371,13 @@ class Search:
         # der Rest des letzten Clusters gehört niemandem
         taken = normalize((a, b + (rest - b) % size) for a, b in near)
         return subtract(clip(free, begin, end, relative=False), taken)
+
+    def _raster(self, offset: int) -> tuple[int, int]:
+        """Raster der Cluster an dieser Stelle; außerhalb bekannter Dateisysteme das übliche der Funde"""
+        rest, size = self.grid(offset)
+        if not size:
+            rest, size = self.usual = self.usual or self._learned()
+        return rest, size
 
     def _learned(self) -> tuple[int, int]:
         """Raster der Cluster, wie es die Funde nahelegen (Verschiebung, Größe)"""
