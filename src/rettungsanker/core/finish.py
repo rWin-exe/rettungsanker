@@ -6,6 +6,7 @@ Die geretteten Rohfassungen in 3_Beschädigt bleiben immer unverändert; brauchb
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -26,7 +27,7 @@ from .reader import Reader
 from .rescue import DONE, PARTIAL, load_layout
 from .session import DAMAGED, REPAIRED, WORK, Session
 from .source import readable
-from .store import set_time, sync
+from .store import set_time, sync, sync_names
 from .workshop import LIMIT, Checked, Fixed, Similar, Workshop, capacity, check, work
 
 SEARCHABLE = 64 << 20
@@ -99,12 +100,12 @@ def existing(folders: Iterable[Path]) -> list[Path]:
 
 def uncertain(session: Session) -> list[tuple[int, str, str]]:
     """Vollständig gelesene Dateien, deren Inhalt trotzdem nicht feststeht und noch nicht geprüft ist: Funde der Suche,
-    gelöschte und solche aus früheren Dateisystemen. -> (Nummer, Pfad, Datei)
+    gelöschte, solche aus früheren Dateisystemen und alle, an denen es Zweifel gibt. -> (Nummer, Pfad, Datei)
     """
     lost = {n for n, p in enumerate(session.get("partitionen") or ()) if len(p) > 3 and p[3] is not None}
     marks = [f'%"key": "{FOUND}"%', '%"deleted": true%', *(f'%"partition": {n}}}' for n in lost)]
     return session.db.execute(
-        f"SELECT id, pfad, ausgabe FROM dateien WHERE zustand = ? AND ausgabe IS NOT NULL AND id NOT IN (SELECT id FROM geprueft) AND ({' OR '.join('knoten LIKE ?' for _ in marks)}) ORDER BY id",
+        f"SELECT id, pfad, ausgabe FROM dateien WHERE zustand = ? AND ausgabe IS NOT NULL AND id NOT IN (SELECT id FROM geprueft) AND (id IN (SELECT id FROM zweifel) OR {' OR '.join('knoten LIKE ?' for _ in marks)}) ORDER BY id",
         (DONE, *marks),
     ).fetchall()
 
@@ -127,6 +128,7 @@ class Finisher:
         self.old: dict[int, tuple[str, str]] = {}
         self.known: list[Path] = []  # früher benutzte fremde Kopien
         self.folder = session.folder / WORK  # hier entstehen neue Fassungen; an ihren Platz kommen nur fertige
+        self._moved = False  # Hat seit dem letzten Speichern eine Datei ihren Platz bekommen?
 
     # -- Hilfen
     def gaps(self, layout_text: str) -> list[gp.Gap]:
@@ -216,8 +218,16 @@ class Finisher:
             self._repair(damaged)
         finally:
             shutil.rmtree(self.folder, ignore_errors=True)
-            self.db.commit()
+            self._commit()
         self.session.set("nachbereitet", True)
+
+    def _commit(self) -> None:
+        """Stand speichern, aber erst, wenn auf dem Ziel auch angekommen ist, was er nennt"""
+        if self._moved:
+            with contextlib.suppress(OSError):
+                sync_names(self.session.folder)
+        self._moved = False
+        self.db.commit()
 
     def _check(self) -> None:
         """Lesbar heißt nicht heil: Der Platz einer gelöschten, früheren oder ohne Verzeichnis gefundenen Datei kann
@@ -235,7 +245,7 @@ class Finisher:
                 self.step(tr("Inhalt prüfen"), k, len(todo))
                 if not isinstance(r, str) and r.trouble:
                     spoilt += 1
-                    target = self.session.bring(Path(out), DAMAGED, path)
+                    target, self._moved = self.session.bring(Path(out), DAMAGED, path), True
                     self.db.execute(
                         "UPDATE dateien SET zustand = ?, ausgabe = ?, bewertung = ? WHERE id = ?",
                         (PARTIAL, str(target), Outcome("", [r.trouble], 0.0, False).text(), ident),
@@ -244,7 +254,7 @@ class Finisher:
                     self.db.execute("INSERT OR IGNORE INTO geprueft VALUES (?)", (ident,))
                     if not isinstance(r, str) and r.proven:
                         self.db.execute("DELETE FROM zweifel WHERE id = ?", (ident,))
-                self.db.commit()
+                self._commit()
         finally:
             shop.stop()
         if spoilt:
@@ -253,10 +263,13 @@ class Finisher:
             )
 
     def _copies(self, sizes: set[int], extra: list[Path]) -> list[Item]:
-        """Alle Dateien, die eine Kopie einer beschädigten sein könnten (gleiche Größe)."""
+        """Alle Dateien, die eine Kopie einer beschädigten sein könnten (gleiche Größe). Nicht dabei ist, wessen Inhalt
+        nicht feststeht: Der Platz einer gelöschten Datei kann längst einer anderen gehören.
+        """
         out = []
         for o, n, lay, state in self.db.execute(
-            "SELECT ausgabe, groesse, lage, zustand FROM dateien WHERE ausgabe IS NOT NULL"
+            "SELECT ausgabe, groesse, lage, zustand FROM dateien WHERE ausgabe IS NOT NULL AND (zustand = ? OR fehlt > 0) AND id NOT IN (SELECT id FROM zweifel)",
+            (DONE,),
         ):
             if n in sizes and Path(o).is_file():
                 out.append(Item(Path(o), n, [] if state == DONE else self.gaps(lay)))
@@ -333,7 +346,7 @@ class Finisher:
         with open(file, "rb") as f:
             sync(f.fileno())
         self._discard(ident)
-        target = self.session.bring(file, REPAIRED, path + ext)
+        target, self._moved = self.session.bring(file, REPAIRED, path + ext), True
         set_time(target, mtime)
         self.db.execute(
             "UPDATE dateien SET repariert = ?, bewertung = ? WHERE id = ?", (str(target), o.text(target), ident)
@@ -383,7 +396,7 @@ class Finisher:
                     self._refused(job.ident, r, job.mtime, job.path)
                 else:
                     self._accept(job, r)
-                self.db.commit()
+                self._commit()
         finally:
             shop.stop()
         self.step(tr("Dateien reparieren"), len(todo), len(todo))

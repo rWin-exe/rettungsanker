@@ -9,6 +9,7 @@ import os
 import sqlite3
 from array import array
 from bisect import bisect_left, bisect_right
+from collections.abc import Iterator
 from itertools import groupby
 from pathlib import Path
 
@@ -87,6 +88,17 @@ class Runs:
 
     def add(self, first: int, slot: int, count: int) -> None:
         i = bisect_right(self.first, first)
+        if i and (over := self.first[i - 1] + self.count[i - 1] - first) > 0:
+            # nur in Sitzungen vor Version 2.0: Ein Stück konnte doppelt gespeichert sein
+            place = behind(self.slot[i - 1], self.count[i - 1] - over + count)
+            self.count[i - 1] -= over
+            if not self.count[i - 1]:
+                for column in (self.first, self.slot, self.count):
+                    del column[i - 1]
+            self.add(first, slot, count)
+            if over > count:
+                self.add(first + count, place, over - count)
+            return
         if i and self.first[i - 1] + self.count[i - 1] == first and slot == behind(self.slot[i - 1], self.count[i - 1]):
             self.count[i - 1] += count  # schließt an den vorigen an
         else:
@@ -95,10 +107,10 @@ class Runs:
             self.count.insert(i, count)
 
     def find(self, block: int) -> tuple[int, int]:
-        """-> (Platz, so viele Stücke liegen dort hintereinander)"""
+        """-> (Platz, so viele Stücke liegen dort hintereinander), Anzahl 0: nicht vorhanden"""
         i = bisect_right(self.first, block) - 1
-        o = block - self.first[i]
-        return behind(self.slot[i], o), self.count[i] - o
+        o = block - self.first[i] if i >= 0 else 0
+        return (behind(self.slot[i], o), self.count[i] - o) if i >= 0 and o < self.count[i] else (EMPTY, 0)
 
 
 class BlockStore:
@@ -126,6 +138,26 @@ class BlockStore:
             self._fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
         except OSError as e:
             raise TargetError(tr("Blockspeicher lässt sich nicht anlegen: {}", os_error(e))) from e
+
+    def count(self, chunk: int) -> int:
+        """So viele Stücke eines Kartenabschnitts sind vorhanden"""
+        return sum(runs.count) if (runs := self._runs.get(chunk)) else 0
+
+    def holds(self, chunk: int) -> np.ndarray:
+        """Welche Stücke eines Kartenabschnitts sind vorhanden?"""
+        out = np.zeros(CHUNK, bool)
+        if runs := self._runs.get(chunk):
+            for first, count in zip(runs.first, runs.count):
+                out[first % CHUNK : first % CHUNK + count] = True
+        return out
+
+    def filled(self) -> Iterator[tuple[int, int]]:
+        """Bereiche (erstes Stück, Anzahl), in denen nicht nur Nullen stehen"""
+        for chunk in sorted(self._runs):
+            runs = self._runs[chunk]
+            yield from (
+                (first, count) for first, slot, count in zip(runs.first, runs.slot, runs.count) if slot != EMPTY
+            )
 
     def _add(self, first: int, slot: int, count: int) -> None:
         while count:
@@ -181,7 +213,10 @@ class BlockStore:
         """Inhalt gespeicherter Stücke"""
         parts = []
         while count:
-            slot, length = self._runs[first // CHUNK].find(first)
+            runs = self._runs.get(first // CHUNK)
+            slot, length = runs.find(first) if runs else (EMPTY, 0)
+            if not length:
+                raise TargetError(tr("Zu einem gelesenen Stück fehlt der Inhalt in {}.", self.path.name))
             n = min(count, length)
             try:
                 data = bytes(n * BLOCK) if slot == EMPTY else os.pread(self._fd, n * BLOCK, slot * BLOCK)
@@ -211,6 +246,9 @@ class BlockStore:
             "INSERT OR REPLACE INTO plaetze (stueck, platz, anzahl) VALUES (?, ?, ?)",
             zip(self._new.first, self._new.slot, self._new.count),
         )
+
+    def saved(self) -> None:
+        """Der Stand ist gespeichert. Erst jetzt gilt Neues nicht mehr als neu: Ist das Ziel voll, misslingt schon das."""
         self._new = Runs()
 
     def close(self) -> None:
@@ -283,5 +321,7 @@ class PartialStore:
         for block in self._dirty:
             data, mask = self._data[block]
             db.execute("INSERT OR REPLACE INTO fein (stueck, daten, maske) VALUES (?, ?, ?)", (block, data, mask))
+
+    def saved(self) -> None:
         self._dirty.clear()
         self._deleted.clear()

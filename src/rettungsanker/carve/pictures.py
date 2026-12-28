@@ -16,6 +16,8 @@ OFFSETS = {0x111: 0x117, 0x144: 0x145, 0x201: 0x202}  # Feld mit Stellen -> Feld
 # daran sind Rohdaten zu erkennen: 12 und 14 Bit je Wert, eigene Packverfahren, Farbmuster des Sensors
 METHODS = {32767, 32769, 32770, 34713, 34892, 65000, 65535}
 RAW = {0x102: {12, 14}, 0x103: METHODS, 0x106: {32803, 34892}}
+PACKED = {6, 7, 34892}  # Packverfahren, bei denen jeder Streifen ein JPEG ist
+JPEG = b"\xff\xd8\xff"
 DEEPER = {0x14A, 0x8769, 0x8825, 0xA005, 0x190}  # Felder, die auf weitere Verzeichnisse zeigen
 
 
@@ -29,8 +31,8 @@ def stamp(text: str, form: str = "%Y:%m:%d %H:%M:%S") -> float | None:
 
 
 def tiff(v: View, base: int = 0, limit: int = 0) -> tuple[int, dict[int, bytes], int] | None:
-    """Verzeichnisse einer TIFF-Struktur ab base durchgehen. -> (Ende des letzten Inhalts, wichtige Felder, Lage des
-    hintersten Verzeichnisses)
+    """Verzeichnisse einer TIFF-Struktur ab base durchgehen. -> (Ende des letzten Inhalts, wichtige Felder, bis hierher ist
+    der Aufbau bestätigt: das hinterste Verzeichnis oder das hinterste eingebettete JPEG, das wirklich dort beginnt)
     """
     head = v(base, 8)
     order = {b"II": "<", b"MM": ">"}.get(head[:2])
@@ -38,6 +40,7 @@ def tiff(v: View, base: int = 0, limit: int = 0) -> tuple[int, dict[int, bytes],
         return None
     end, loose = 8, 0
     seen: set[int] = set()
+    inner: set[int] = set()  # hier müsste ein JPEG beginnen
     fields: dict[int, bytes] = {}
     todo = [struct.unpack(order + "I", head[4:])[0]]
     while todo and len(seen) < 200:
@@ -67,13 +70,15 @@ def tiff(v: View, base: int = 0, limit: int = 0) -> tuple[int, dict[int, bytes],
                 fields.setdefault(tag, data)
             if kind == 3 and struct.unpack_from(order + "H", data)[0] in RAW.get(tag, ()):
                 fields[-2] = b"\x01"
-            if (tag in OFFSETS or tag in OFFSETS.values() or tag in DEEPER) and kind in (3, 4, 13):
+            if (tag in OFFSETS or tag in OFFSETS.values() or tag in DEEPER or tag == 0x103) and kind in (3, 4, 13):
                 width = "H" if kind == 3 else "I"
                 n = min(n, len(data) // (2 if kind == 3 else 4))
                 values[tag] = list(struct.unpack_from(f"{order}{n}{width}", data))
             elif tag in (0x927C, 0xC634):  # Angaben des Herstellers, oft mit eigenen Inhalten dahinter
                 end = max(end, where + size)
         for spots, lengths in OFFSETS.items():
+            if spots == 0x201 or set(values.get(0x103, ())) & PACKED:
+                inner.update(values.get(spots, ()))
             if spots not in values and spots == 0x111:
                 loose = max(loose, sum(values.get(lengths, ())))
             for a, b in zip(values.get(spots, ()), values.get(lengths, ())):
@@ -82,8 +87,11 @@ def tiff(v: View, base: int = 0, limit: int = 0) -> tuple[int, dict[int, bytes],
                     fields[-1] = b"\x01"  # es gibt wirklich Bilddaten
         todo += [x for t in DEEPER for x in values.get(t, ())]
         todo.append(struct.unpack_from(order + "I", entries, 12 * count)[0])
+    known = max(seen, default=0)
+    if not base:
+        known = next((x + 3 for x in sorted(inner, reverse=True)[:8] if x > known and v(x, 3) == JPEG), known)
     # Sony nannte früher nur die Länge der Rohdaten; sie stehen dann ganz hinten
-    return end + loose, fields, max(seen, default=0)
+    return end + loose, fields, known
 
 
 def taken(fields: dict[int, bytes]) -> float | None:
@@ -253,8 +261,11 @@ def rw2(v: View) -> Shape | None:
     """Panasonic und Leica: Die Länge der Rohdaten folgt aus Bildgröße und Packverfahren."""
     at = v.number("<I", 4)
     tags = {}
+    known = at
     for i in range(min(v.number("<H", at), 100)):
         tag, kind, count = v.numbers("<HHI", at + 2 + 12 * i)
+        if tag == 0x2E and count > 4 and v(x := v.number("<I", at + 10 + 12 * i), 3) == JPEG:
+            known = x + 3
         if count == 1 and kind in (3, 4):
             tags[tag] = v.number("<H" if kind == 3 else "<I", at + 10 + 12 * i)
     start, size = tags.get(0x118, 0), tags.get(0x117, 0)
@@ -262,7 +273,7 @@ def rw2(v: View) -> Shape | None:
         method, deep = tags.get(0x2D, 4), tags.get(0x0A, 12) > 12
         packed = {4: 14, 5: 9 if deep else 10, 6: 11 if deep else 14, 7: 9 if deep else 10}.get(method, 8)
         size = -(-tags.get(2, 0) * tags.get(3, 0) * 16 // packed // 0x4000) * 0x4000
-    return Shape(start + size, checked=at) if start > 1000 and size > 100000 else None
+    return Shape(start + size, checked=known) if start > 1000 and size > 100000 else None
 
 
 def raf(v: View) -> Shape | None:
@@ -272,7 +283,8 @@ def raf(v: View) -> Shape | None:
     if not 100 <= places[0] < end < 1 << 30:
         return None
     exif = tiff(v, places[0] + 12) if v(places[0] + 6, 4) == b"Exif" else None
-    return Shape(end, time=taken(exif[1]) if exif else None, checked=places[0])
+    known = places[0] + (3 if v(places[0], 3) == JPEG else 0)
+    return Shape(end, time=taken(exif[1]) if exif else None, checked=known)
 
 
 def psd(v: View) -> Shape | None:

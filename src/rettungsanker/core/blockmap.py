@@ -125,7 +125,20 @@ class BlockMap:
 
         self._update(first, count, change)
 
+    def forget(self, first: int, count: int) -> None:
+        """Doch nicht gelesen"""
+
+        def change(a: np.ndarray) -> None:
+            a[:] = UNTRIED
+
+        self._update(first, count, change)
+
     # -- Abfragen
+    def read(self) -> Iterator[tuple[int, int]]:
+        """Kartenabschnitte, in denen etwas gelesen ist: (Nummer, so viele Stücke)"""
+        for c in np.flatnonzero(self._counts[:, 0]).tolist():
+            yield c, int(self._counts[c, 0])
+
     def runs(self, first: int, count: int, test: Callable[[np.ndarray], np.ndarray]) -> Iterator[Run]:
         """Zusammenhängende Bereiche, für die test zutrifft (Anfang, Anzahl)."""
         open_at, pos, end = -1, first, min(first + count, self.blocks)
@@ -209,6 +222,8 @@ class BlockMap:
         for c in sorted(self._dirty):
             blob = b"" if c in self._full else zlib.compress(self._chunks[c].tobytes(), 1)
             db.execute(f"INSERT OR REPLACE INTO {table} (id, daten) VALUES (?, ?)", (c, blob))
+
+    def saved(self) -> None:
         self._dirty.clear()
 
     def load(self, db: sqlite3.Connection, table: str = "karte") -> None:

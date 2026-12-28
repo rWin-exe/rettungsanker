@@ -71,6 +71,22 @@ class Nameless:
         self._folders: dict[int, list[Node]] = {}
         self._rounds: dict[int, int] = {}  # Ordner -> Wiederholungsrunde der letzten Suche
         self._groups: dict[tuple[int, int], _Group] = {}
+        self._names: dict[int, tuple[int, bytes]] = {}  # Eintrag -> (Stand des Journals, sein Name damals)
+
+    def remember(self, block: int) -> None:
+        """Namen aus früheren Ständen eines unlesbaren Teils einer Ordnerliste"""
+        if self.fs.can_undelete:
+            for number, place in self.fs.journal().copies.get(block, ()):
+                for ino, _, name in entries(self.fs.copy(place) or b"")[0]:
+                    self._names[ino] = max(self._names.get(ino, (-1, b"")), (number, name))
+
+    def _formerly(self, n: int, i: bytes) -> str:
+        """So hieß die Datei in einem früheren Stand, leer: unbekannt. Nummern werden wieder vergeben: Entstand der heutige
+        Eintrag erst danach, gehörte der Name einer anderen Datei.
+        """
+        number, name = self._names.get(n, (0, b""))
+        born = struct.unpack_from("<I", i, 144)[0] if len(i) >= 160 and i[128] >= 20 else 0
+        return "" if name in (b"", b".", b"..") or born > self.fs.journal().times.get(number, born) else readable(name)
 
     def files(self, folder: int) -> list[Node]:
         if folder not in self._files:  # fortgesetzte Rettung
@@ -107,10 +123,10 @@ class Nameless:
                 fs.describe(node, i)
                 if node.is_dir:
                     if part.parents.get(n, _nearest(damaged, n)) == folder:
-                        node.name = tr("Ordner {}", n)
+                        node.name = self._formerly(n, i) or tr("Ordner {}", n)
                         below.append(node)
                 elif _nearest(damaged, n) == folder:
-                    node.name = _called(fs, node)
+                    node.name = self._formerly(n, i) or _called(fs, node)
                     found.append(node)
         self._files[folder], self._folders[folder] = found, below
         return bool(found or below)
@@ -119,6 +135,9 @@ class Nameless:
         fs, key = self.fs, (first, self.fs.reader.rounds)
         if key in self._groups:
             return self._groups[key]
+        self._groups = {
+            k: v for k, v in self._groups.items() if k[1] == key[1]
+        }  # was eine frühere Runde fand, ist überholt
         out = _Group({}, {}, set(), [])
         for g in range(first, min(first + fs.flex, fs.groups)):
             tick()

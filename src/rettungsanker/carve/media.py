@@ -8,6 +8,8 @@ import zlib
 
 import numpy as np
 
+from ..repair.mp4 import CONTAINERS
+from .frames import agreement
 from .view import Shape, View
 
 LIMIT = 64 << 30
@@ -34,19 +36,23 @@ def boxes(v: View) -> Shape | None:
     """MP4, MOV, M4A, HEIC und CR3 bestehen aus verschachtelten Kisten mit Länge und Namen."""
     o, when, last = 0, None, 0
     seen: set[bytes] = set()
+    kind, table = b"", (b"", 0, 0)  # das Verzeichnis: seine Art und sein Inhalt
     while o < LIMIT:
         h = v(o, 16)
         if len(h) < 8:
             break
-        n, kind = struct.unpack(">I4s", h[:8])
+        n, name = struct.unpack(">I4s", h[:8])
         if n == 1 and len(h) == 16:
             n = struct.unpack(">Q", h[8:])[0]
         if (
             n < 8
-            or not re.fullmatch(rb"[a-zA-Z0-9 \xa9]{4}", kind)
-            or (kind not in BOXES and seen & {b"moov", b"meta"})
+            or not re.fullmatch(rb"[a-zA-Z0-9 \xa9]{4}", name)
+            or (name not in BOXES and seen & {b"moov", b"meta"})
         ):
             break
+        kind = name
+        if kind in (b"moov", b"meta") and table[0] != b"moov":
+            table = kind, o + 8, o + n
         if kind == b"moov" and v(o + 12, 4) == b"mvhd":
             wide = v(o + 16, 1) == b"\1"
             seconds = v.number(">Q" if wide else ">I", o + 20) - MAC
@@ -57,8 +63,26 @@ def boxes(v: View) -> Shape | None:
     ext = next((e for b, e in BRANDS if brand.startswith(b)), "mp4")
     whole = bool(seen & {b"meta", b"moov"}) if ext in ("heic", "avif") else b"moov" in seen
     if whole and b"mdat" in seen:
-        return Shape(o, ext=ext, time=when, checked=last)
+        # steht hinter den Bildern genau, was dort stehen soll, liegt die Datei am Stück
+        whole = kind != b"mdat" and _full(v, kind, last + 8, o)
+        good, torn = (whole and not v.local and (last, 0)) or agreement(v, *table) or (last, 0)
+        if not torn:
+            return Shape(o, ext=ext, time=when, checked=None if whole or good > last else last)
+        # hinter einer Unterbrechung passt nichts mehr, hinter einer überschriebenen Stelle schon
+        return Shape(o, whole or good > torn, ext, time=when, checked=min(good, torn), torn=torn)
     return Shape(o, False, ext, time=when, checked=last) if b"mdat" in seen and (whole or b"ftyp" in seen) else None
+
+
+def _full(v: View, kind: bytes, at: int, end: int) -> bool:
+    """Füllen die Kisten in dieser ihren Platz genau aus? Sonst liegt mitten darin etwas Fremdes."""
+    if kind not in CONTAINERS:
+        return True
+    while at + 8 <= end:
+        n, inner = v.numbers(">I4s", at)
+        if n < 8 or at + n > end or not _full(v, inner, at + 8, at + n):
+            return False
+        at += n
+    return end - at < 8
 
 
 def riff(v: View) -> Shape | None:

@@ -8,6 +8,7 @@ groß seine Cluster waren.
 
 from __future__ import annotations
 
+import contextlib
 import struct
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
@@ -168,17 +169,23 @@ class Traces:
         whole = self._whole(reader, known, tick)
         starts = likely["NTFS"] + [(c, v.start) for v in known for c in SIZES]
         out: list[tuple[int, Volume]] = []
-        for v in (
-            *self._ntfs(reader, normalize(current), starts, tick),
-            *self._fats(reader, likely["FAT"]),
-            *self._exfats(reader, likely["exFAT"], tick),
+        pieces: list[Volume] = []
+        for find in (
+            lambda: self._ntfs(reader, normalize(current), starts, tick),
+            lambda: self._fats(reader, likely["FAT"]),
+            lambda: self._exfats(reader, likely["exFAT"], tick),
         ):
+            with contextlib.suppress(
+                *BROKEN
+            ):  # Spuren sind Bruchstücke; was die einen verwirrt, betrifft die anderen nicht
+                pieces += find()
+        for v in pieces:
             if any(v.kind == w.kind and v.start == w.start for w in whole):
                 continue  # davon ist mehr da als nur Spuren
             try:
                 fs = reopen(reader, v)
                 fs.deep_scan(tick)
-            except (RettungError, *BROKEN):
+            except (RettungError, Unreadable, *BROKEN):
                 continue
             if fs.files and v.former:
                 v.label, v.former["dateien"] = fs.label, fs.files
@@ -190,7 +197,7 @@ class Traces:
         places = {(cls, start) for at in self.boots.all()[:2000].tolist() for cls, start in _boot_starts(reader, at)}
         places |= {("ext", start) for start in _ext_starts(reader, self.supers.all()[:20000].tolist())}
         out: list[Volume] = []
-        for kind, start in sorted(places, key=lambda x: x[1]):
+        for start, kind in sorted((start, kind) for kind, start in places):
             tick()
             if any(start == v.start and v.kind.startswith(kind) for v in known):
                 continue
@@ -324,12 +331,12 @@ class Traces:
             try:
                 rec = None if gaps else fixup(raw)
                 attrs = attributes(rec) if rec else []
+                names = [a.content[66 : 66 + 2 * a.content[64]] for a in attrs if a.type == FILE_NAME and a.content]
+                runs = [a.runs for a in attrs if a.type == DATA and not a.name and a.runs and not a.vcn]
+                first = runs[0][0][2] if runs else None
+                ext = names[0].decode("utf-16le", "replace").rpartition(".")[2].lower() if names else ""
             except BROKEN:
                 continue
-            names = [a.content[66 : 66 + 2 * a.content[64]] for a in attrs if a.type == FILE_NAME and a.content]
-            runs = [a.runs for a in attrs if a.type == DATA and not a.name and a.runs and not a.vcn]
-            first = runs[0][0][2] if runs else None
-            ext = names[0].decode("utf-16le", "replace").rpartition(".")[2].lower() if names else ""
             if first is not None and ext in FAMILY:
                 places[FAMILY[ext]].append(first)
         score = lambda c, start: sum(

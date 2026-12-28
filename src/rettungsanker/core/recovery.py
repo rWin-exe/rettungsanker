@@ -14,9 +14,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from .. import language
-from ..errors import Cancelled, RettungError, SafetyError, SourceGone, TargetError
+from ..errors import Cancelled, RettungError, SafetyError, SourceGone, TargetError, Unreadable
 from ..fs import open_fs
-from ..fs.base import FileSystem, Node
+from ..fs.base import BROKEN, FileSystem, Node
 from ..fs.exfat import ExFat
 from ..fs.fat import Fat
 from ..fs.ntfs import Ntfs
@@ -121,6 +121,12 @@ class Recovery:
             source.close()
             raise
         try:
+            if (
+                seed is not None
+            ):  # als Erstes: Ohne diese Angabe gälten die Lücken des Abbilds beim Fortsetzen als Nullen
+                session.db.execute("CREATE TABLE mapfile (id INTEGER PRIMARY KEY, daten BLOB)")
+                seed.save(session.db, "mapfile")
+                session.set("karte", True)
             session.set("quelle", drive.title if drive else source.name)
             session.set("herkunft", drive.link if drive else str(Path(origin).resolve()))
             if not drive:  # liegt das Abbild neben der Rettung, dürfen beide zusammen umziehen
@@ -149,9 +155,6 @@ class Recovery:
             try:
                 r.reader.map.seed_gaps(seed)
                 r.source = r.reader.source = MapfileSource(source, seed)
-                session.db.execute("CREATE TABLE mapfile (id INTEGER PRIMARY KEY, daten BLOB)")
-                seed.save(session.db, "mapfile")  # beim Fortsetzen muss noch feststehen, was im Abbild heil ist
-                session.set("karte", True)
                 r.reader.checkpoint()
             except BaseException:
                 r.close()
@@ -318,6 +321,8 @@ class Recovery:
 
     @staticmethod
     def _open(origin: str, access: Access | None) -> tuple[Source, Access | None, devices.Drive | None]:
+        if (real := os.path.realpath(origin)).startswith("/dev/"):
+            origin = real  # auch für eine Verknüpfung auf ein Laufwerk gelten dessen Prüfungen
         if not origin.startswith("/dev/"):  # ein Abbild braucht keine besonderen Rechte, also auch kein Passwort
             return ImageSource(origin), None, None
         access, drive = access or Access(), devices.find(origin)
@@ -630,20 +635,13 @@ class Recovery:
 
     def _unread(self, areas: Iterable[tuple[int, int]]) -> int:
         """So viele Bytes der Bereiche müssten noch vom Laufwerk auf das Ziel"""
-        return (
-            sum(
-                n
-                for a, size in areas
-                for _, n in self.reader.map.missing(a // BLOCK, -(-(a + size) // BLOCK) - a // BLOCK)
-            )
-            * BLOCK
-        )
+        return sum(n for a, count in gp.as_blocks(areas, BLOCK) for _, n in self.reader.map.missing(a, count)) * BLOCK
 
     def _current_systems(self) -> Iterator[tuple[Volume, FileSystem]]:
         """Die heutigen Partitionen, soweit lesbar"""
         for v in self._found or self.volumes():
             if not v.lost:
-                with contextlib.suppress(RettungError):
+                with contextlib.suppress(RettungError, Unreadable):
                     yield v, open_fs(self.reader, v.start, v.size)
 
     def _used(self, doubt: bool = True) -> list[tuple[int, int]]:
@@ -736,7 +734,10 @@ class Recovery:
         )
         count = r.add_finds(as_file(f, self.session.tr) for f in search.run())
         self.session.log(tr("Suche ohne Verzeichnis: {} gefunden", language.files(count)))
-        self._remember(traces)
+        try:
+            self._remember(traces)
+        except (Unreadable, *BROKEN) as e:  # das Gefundene wird trotzdem gerettet
+            self.session.log(tr("Frühere Dateisysteme lassen sich nicht auswerten: {}", e), "warnung")
         if named := self._name_finds(r):
             self.session.log(tr("Name und Ordner sind noch bekannt: {}", language.files(named)))
         r.run()
@@ -784,14 +785,16 @@ class Recovery:
     def _name_finds(self, r: FileRescue) -> int:
         """Funde ohne Namen, die ein früheres Dateisystem oder die Liste der gelöschten Dateien kennt, bekommen ihn zurück"""
         count, current = 0, [fs for _, fs in self._current_systems()]
+        # ein Dateisystem, das sich nicht auswerten lässt, hält die übrigen nicht auf
         for v in parts.found(self.session):
-            with contextlib.suppress(RettungError):
+            with contextlib.suppress(RettungError, Unreadable, *BROKEN):
                 fs = parts.open_volume(self.reader, v)
                 count += r.give_names(fs, "", _all_files(fs, self.tick), self._title(fs))
         for fs in current:
             if fs.can_undelete:
                 gone = ((f"{folder}/{n.name}".lstrip("/"), n) for folder, n in fs.deleted(self.tick))
-                count += r.give_names(fs, self.session.tr("Gelöscht"), gone, self._title(fs))
+                with contextlib.suppress(RettungError, Unreadable, *BROKEN):
+                    count += r.give_names(fs, self.session.tr("Gelöscht"), gone, self._title(fs))
         return count
 
     def rescue_image(
@@ -808,14 +811,15 @@ class Recovery:
         """Ganzes Laufwerk oder nur die belegten Bereiche sichern. thorough: auch Zonen ganz lesen, in denen keine
         Stichprobe lesbar war. target: danach als gewöhnliche Abbilddatei samt Mapfile ablegen. -> darin fehlende Bytes
         """
-        begun = False
+        begun, wanted = False, {"used_only": used_only, "retries": retries, "thorough": thorough}
+        read = bool(self.job.get("gelesen")) and self.image_options.items() >= wanted.items()
         if target:
             target = target.absolute()  # beim Fortsetzen ist der Arbeitsordner oft ein anderer
             # schon gelesen und dann abgebrochen: Was unter diesem Namen begonnen wurde, stammt von hier
-            begun = bool(self.job.get("gelesen")) and self.job.get("datei") == str(target)
+            begun = read and self.job.get("datei") == str(target)
             if not begun:
                 self.check_export(target)
-        if not self.job.get("gelesen"):
+        if not read:
             self._read_image(used_only, retries, thorough, target, on_phase, on_progress)
         missing = 0
         if target and begun and target.exists() and target.stat().st_size == self.reader.size:
@@ -925,6 +929,7 @@ class Recovery:
         self, extra: Iterable[Path] = (), on_step: Callable[[str, int, int], None] = lambda what, i, n: None
     ) -> Path:
         """Kopien zusammenführen, reparieren, prüfen, berichten. -> Berichtsseite"""
+        self._rescue(None, Policy(retries=0), lambda p: None).catch_up()
         Finisher(self.session, self.reader, tick=self.tick, on_step=on_step).run(extra)
         return report.write(self.session)
 

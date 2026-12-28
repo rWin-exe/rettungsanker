@@ -103,6 +103,7 @@ STREAMS = (
     ("catalog", "db"),
 )
 FREE, END = 0xFFFFFFFF, 0xFFFFFFFE
+INSIDE = (b"\xff\xd8\xff", b"\x89PNG", b"GIF8", b"%PDF", b"PK\x03\x04", b"\xd0\xcf\x11\xe0")  # so beginnen Anhänge
 
 
 def ole(v: View) -> Shape | None:
@@ -148,7 +149,12 @@ def ole(v: View) -> Shape | None:
             todo += struct.unpack_from("<II", entries[k], 68)
     ext = next((e for s, e in STREAMS if s in names.values()), "ole")
     title = "EncryptedPackage" if ext == "docx" else ""
-    return Shape(end, ext=ext, title=title, checked=(max(*seen, *tables[:fats]) + 1) * sector) if end else lost
+    proven = (max(*seen, *tables[:fats]) + 1) * sector
+    # in E-Mails und Präsentationen stecken Bilder und Anhänge: Beginnen sie, wo das Verzeichnis es sagt, gehören sie dazu
+    streams = (struct.unpack_from("<I", e, 116)[0] for e in entries if e[66] == 2)
+    places = sorted({(s + 1) * sector for s in streams if proven // sector <= s < len(nexts)}, reverse=True)
+    proven = next((x + 4 for x in places[:64] if v(x, 4).startswith(INSIDE)), proven)
+    return Shape(end, ext=ext, title=title, checked=proven) if end else lost
 
 
 # -- Texte mit fester Form

@@ -8,6 +8,7 @@ die Sitzung sich merkt.
 
 from __future__ import annotations
 
+import contextlib
 import struct
 from bisect import bisect_right
 from collections import defaultdict
@@ -236,7 +237,13 @@ class FormerFat(_Folders, Fat):
         return int(node.key or 0), bool(self.table)  # type: ignore[call-overload]
 
     def _length(self, folder: Node) -> int:
-        return len(list(self._grave(folder))) if not self.table else len(self._chain(folder.id, 1 << 16)[0])
+        if self.table:
+            return len(self._chain(folder.id, 1 << 16)[0])
+        count = 0
+        with contextlib.suppress(Unreadable):  # was davor liegt, gilt trotzdem
+            for _ in self._grave(folder):
+                count += 1
+        return max(1, count)
 
     def _scan(self, node: Node, deleted: bool) -> Listing:
         listing = super()._scan(node, deleted) if node.id else Listing([]) if deleted else self._tops()
@@ -318,11 +325,9 @@ class FormerExt(Ext):
         raw = super().inode(n)
         if self._loading or _state(raw):
             return raw
-        group, k = divmod(n - 1, self.inodes_per_group)
-        block, at = divmod(self.table(group) * self.cluster + k * self.inode_size, self.cluster)
-        for copy in self.journal().copies.get(block, ()):
-            old = self.meta(copy.place * self.cluster + at, self.inode_size, tr("Journal"))
-            if _state(old):  # der neueste Stand
+        for copy, old in self._once(n):
+            if _state(old):
+                self._doubt |= copy.number < self.journal().since
                 return old
         return bytes(len(raw))
 

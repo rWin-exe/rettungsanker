@@ -12,7 +12,7 @@ from ..core.source import readable
 from ..errors import RettungError, Unreadable
 from ..language import tr
 from .base import BROKEN, HOLE, Extent, FileSystem, Layout, Listing, Node, Tick, areas
-from .journal import Journal
+from .journal import Copy, Journal
 
 ENCRYPTED, EXTENTS, INLINE = 0x800, 0x80000, 0x10000000
 FILE, FOLDER, LINK = 0x8000, 0x4000, 0xA000  # Art eines Dateieintrags
@@ -38,6 +38,7 @@ def entries(raw: bytes) -> tuple[list[Entry], bool]:
 class Ext(FileSystem):
     kind = "ext"
     _then: int | None = None  # für diesen Stand des Journals wird gerade eine Zuordnung gelesen
+    _doubt = False  # Kam seither etwas aus einem Stand des Journals, der überholt sein kann?
 
     @staticmethod
     def _super(reader: Reader, start: int, size: int, copies: bool = True) -> bytes | None:
@@ -111,7 +112,8 @@ class Ext(FileSystem):
         self.label = s[120:136].split(b"\0")[0].decode("utf-8", "replace")
         self.kind = "ext4" if incompat & 0x240 else "ext3" if compat & 4 else "ext2"
         self.volume_size = min(size, self.blocks * self.cluster)
-        self.groups = -(-(self.blocks - self.first_block) // self.per_group)
+        # nur die auf dem Laufwerk: Ein verfälschter Superblock behauptet leicht Milliarden
+        self.groups = max(1, -(-(self._within(self.blocks) - self.first_block) // self.per_group))
         self.flex = 1 << min(s[372], 16) if incompat & 0x200 else 1  # so viele Gruppen gehören zusammen
         # interne Dateien, auf die kein Ordner zeigt: Kontingente und die Liste verwaister Dateien
         self.internal = {struct.unpack_from("<I", s, o)[0] for o in (576, 580, 620, 640)}
@@ -180,11 +182,21 @@ class Ext(FileSystem):
                     out.append(super().meta(a, e - a, what))
                     continue
                 except Unreadable:
-                    if not (copies := self.journal().copies.get(b)):
+                    if not (copy := self._stand_in(b)):
                         raise
-                    spare = copies[0].place
+                    spare = copy.place
+            if spare <= 0:
+                raise Unreadable(what)
             out.append(super().meta(a + (spare - b) * self.cluster, e - a, what))
         return b"".join(out)
+
+    def _stand_in(self, block: int) -> Copy | None:
+        """Kopie im Journal, die einen unlesbaren Block ersetzt"""
+        journal = self.journal()
+        copy = journal.newest(block)
+        if not copy and self.outdated and (copy := next(iter(journal.copies.get(block, ())), None)):
+            self._doubt = True
+        return copy
 
     # -- Blockgruppen und Inodes
     def _descriptor(self, g: int) -> tuple[bytes, bool]:
@@ -224,10 +236,21 @@ class Ext(FileSystem):
         return any(b**k == g for b in (3, 5, 7) for k in range(1, 21))
 
     def inode(self, n: int) -> bytes:
+        return self.meta(self._spot(n), self.inode_size, tr("Dateieintrag {}", n))
+
+    def _spot(self, n: int) -> int:
+        """Hier steht ein Dateieintrag (Partitionsposition)."""
         if not n:
             raise Unreadable(tr("ungültiger Dateieintrag"))
         g, i = divmod(n - 1, self.inodes_per_group)
-        return self.meta(self.table(g) * self.cluster + i * self.inode_size, self.inode_size, tr("Dateieintrag {}", n))
+        return self.table(g) * self.cluster + i * self.inode_size
+
+    def _once(self, n: int) -> Iterator[tuple[Copy, bytes]]:
+        """Ein Dateieintrag, wie er in den Ständen des Journals aussah, der neueste zuerst"""
+        block, at = divmod(self._spot(n), self.cluster)
+        for copy in self.journal().copies.get(block, ()):
+            if raw := self._raw(copy.place, 1):
+                yield copy, raw[at : at + self.inode_size]
 
     def table(self, g: int) -> int:
         """Hier beginnen die Dateieinträge einer Blockgruppe."""
@@ -366,6 +389,7 @@ class Ext(FileSystem):
                     found, broken = entries(self.meta((b + k) * self.cluster, self.cluster, tr("Ordner")))
                 except Unreadable:
                     damaged += 1
+                    self.lost.remember(b + k)
                     continue
                 out += found
                 damaged += broken
@@ -373,7 +397,16 @@ class Ext(FileSystem):
 
     def _list(self, number: int) -> tuple[list[Entry], int]:
         """Einträge des Ordners mit dieser Nummer. -> (Einträge, unlesbare Teile)"""
-        i = self.inode(number)
+        try:
+            i = self.inode(number)
+        except Unreadable:
+            # Ein älterer Stand ist hier kaum überholt, denn Ordner wachsen nur, und ihre Liste nennt vorn die eigene Nummer
+            for _, i in self._once(number) if not self._loading else ():
+                if struct.unpack_from("<H", i)[0] & 0xF000 == FOLDER:
+                    found, damaged = self.folder(i)
+                    if found and found[0][0] == number and found[0][2] == b".":
+                        return found, damaged + 1
+            raise
         return self.folder(i) if struct.unpack_from("<H", i)[0] & 0xF000 == FOLDER else ([], 1)
 
     def _listdir(self, node: Node) -> Listing:
@@ -432,12 +465,19 @@ class Ext(FileSystem):
                 return self._layout_of(self.meta(place * self.cluster + at, self.inode_size, tr("Journal")))
             finally:
                 self._then = None
-        return self._layout_of(self.inode(node.id))
+        self._doubt = False
+        layout = self._layout_of(self.inode(node.id))
+        if self._doubt:
+            why = tr("Lage aus einem älteren Stand des Journals, sie kann überholt sein")
+            layout.guess, layout.note = True, "; ".join(x for x in (layout.note, why) if x)
+        return layout
 
     def _layout_of(self, i: bytes) -> Layout:
         mode, size = struct.unpack_from("<H", i)[0] & 0xF000, self._size(i)
         if mode == 0xA000 and size < 60:
             return Layout(size, inline=i[40 : 40 + size], note=tr("Verknüpfung (Inhalt ist das Ziel)"))
+        if not mode and self._doubt:  # damals gab es die Datei noch nicht
+            raise Unreadable(tr("ungültiger Dateieintrag"))
         if not mode:
             raise RettungError(tr("Der Dateieintrag ist überschrieben. Wo die Datei liegt, ist nicht mehr bekannt."))
         if mode not in (0x8000, 0xA000):
@@ -466,7 +506,7 @@ class Ext(FileSystem):
 
     def _busy(self, doubt: bool) -> Iterator[np.ndarray]:
         """Ist ein Block belegt? Gruppe für Gruppe"""
-        for g in range(min(self.groups, -(-self._within(self.blocks) // self.per_group))):
+        for g in range(self.groups):
             count = min(self.per_group, self.blocks - self.first_block - g * self.per_group)
             try:
                 d, current = self._descriptor(g)

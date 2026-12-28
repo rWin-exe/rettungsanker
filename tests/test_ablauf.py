@@ -39,7 +39,10 @@ class Ablauf(Basis):
             r = self.rescue(source, s, policy=Policy(retries=2))
             order = []
             write = r._write
-            r._write = lambda i, p, layout, *a: (order.append((r.progress.round, layout.size)), write(i, p, layout, *a))
+            r._write = lambda i, p, layout, *a, **k: (
+                order.append((r.progress.round, layout.size)),
+                write(i, p, layout, *a, **k),
+            )
             r.select([("", r.fs.root())])
             r.run()
             sizes = [n for k, n in order if k == 1]

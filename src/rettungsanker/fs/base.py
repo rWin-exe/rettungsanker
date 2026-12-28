@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .. import language
 from ..core.gaps import Gap, clip, normalize
 from ..core.reader import Reader
 from ..core.source import BLOCK
@@ -92,6 +93,16 @@ class Layout:
                     ),
                 )
 
+    def shorten(self) -> None:
+        """Die Datei soll größer sein als das ganze Laufwerk. Meist ist die Angabe verfälscht: Dann endet sie dort, wo ihr
+        letzter Inhalt liegt. Reicht der bis zum Schluss, ist sie wirklich so groß und besteht vor allem aus Löchern.
+        """
+        ends = [e.file + e.length for e in self.extents if e.source != HOLE] + [u.file + u.size for u in self.units]
+        if (end := max(ends, default=0)) < self.size:
+            why = tr("angeblich {} groß, hinter dem letzten Inhalt abgeschnitten", language.size(self.size))
+            self.note = "; ".join(x for x in (self.note, why) if x)
+            self.size, self.guess, self.extents = end, True, [e for e in self.extents if e.file < end]
+
     def ranges(self) -> list[tuple[int, int]]:
         """Alle Laufwerksbereiche (Anfang, Länge), die für den Inhalt gebraucht werden."""
         out = [(e.source, e.length) for e in self.extents if e.source >= 0]
@@ -115,6 +126,7 @@ class FileSystem:
     can_undelete = False
     files = 0  # so viele kennt ein früheres Dateisystem nach deep_scan
     found: int | None = None  # Nummer unter den Funden der Suche, None bei den heutigen Partitionen
+    outdated = False  # Darf eine Datei auch dort gesucht werden, wo sie nach einem älteren Stand lag?
 
     def __init__(self, reader: Reader, start: int, size: int):
         self.reader, self.start, self.volume_size = reader, start, size
@@ -143,9 +155,12 @@ class FileSystem:
     def layout(self, node: Node) -> Layout:
         """Lage einer Datei. Unreadable: noch nicht lesbar; RettungError: nicht zu retten, mit dem Grund als Meldung"""
         try:
-            return self._layout(node)
+            layout = self._layout(node)
         except BROKEN as e:
             raise RettungError(tr("Die Angaben zu dieser Datei sind beschädigt.")) from e
+        if layout.size > self.reader.size:
+            layout.shorten()
+        return layout
 
     def _listdir(self, node: Node) -> Listing:
         raise NotImplementedError
@@ -161,7 +176,7 @@ class FileSystem:
         """
         try:
             return self._used(doubt)
-        except BROKEN:
+        except (Unreadable, *BROKEN):
             return None
 
     def _used(self, doubt: bool) -> list[tuple[int, int]] | None:

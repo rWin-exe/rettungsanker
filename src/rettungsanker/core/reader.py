@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..errors import MediumError, SourceGone, Unreadable
 from ..language import tr
-from .blockmap import CHUNK_FAILED, DEAD, FIRST_BAD, OK, BlockMap
+from .blockmap import CHUNK, CHUNK_FAILED, DEAD, FIRST_BAD, OK, BlockMap
 from .gaps import Gap, clip, normalize, total
 from .source import BLOCK, Source
 from .store import BlockStore, PartialStore
@@ -55,6 +55,7 @@ class Reader:
     WAIT = 900.0  # so lange auf ein verschwundenes Laufwerk warten (Sekunden)
     CHECKPOINT = 3.0
     DEAD = 8  # nach so vielen ganz toten Stücken zeigt sich, ob das Feinlesen etwas bringt
+    DROPS = 3  # steigt das Laufwerk so oft hintereinander an derselben Stelle aus, gilt sie als kaputt
 
     def __init__(
         self,
@@ -72,6 +73,7 @@ class Reader:
         self.map = BlockMap(-(-size // BLOCK))
         self.map.load(db)
         self.store, self.model = BlockStore(folder / "bloecke.dat", db), SpeedModel()
+        self._compare_index()
         self.partial = PartialStore(db, self.map.blocks)
         self.zones = Zones(self)
         self.requests = 0  # Zugriffe auf die Quelle
@@ -84,6 +86,15 @@ class Reader:
         self._spent: set[int] | None = None
         self._dead = 0  # Stücke, in denen auch einzeln kein Sektor lesbar war
         self._saved = time.monotonic()
+
+    def _compare_index(self) -> None:
+        """Was laut Karte gelesen ist, muss auch im Blockspeicher stehen. Fehlt es dort, wird es noch einmal gelesen."""
+        for chunk, count in self.map.read():
+            if self.store.count(chunk) < count:
+                first, held = chunk * CHUNK, self.store.holds(chunk)
+                for block in range(first, min(first + CHUNK, self.map.blocks)):
+                    if not held[block - first] and self.map.is_ok(block, 1):
+                        self.map.forget(block, 1)
 
     # -- vom Laufwerk holen
     def fetch(self, offset: int, length: int, effort: Effort = Effort.WHOLE) -> None:
@@ -174,69 +185,76 @@ class Reader:
             if (mask >> i) & 1:
                 continue  # bei Wiederholungen nur die fehlenden Sektoren lesen
             want = min(sector, valid - off)
-            while True:
-                self.tick()
-                try:
-                    data = self.source.read(start + off, want)
-                    if len(data) < want:
-                        raise MediumError(start + off, want - len(data), 0.0)
-                except MediumError as e:
-                    self.model.observe_failure(e.seconds)
+            try:
+                parts[off : off + want] = self._pull(start + off, want)
+            except MediumError as e:
+                if e.dropped:  # jeder weitere Sektor hier könnte das Laufwerk wieder aussteigen lassen
                     break
-                except SourceGone:
-                    self.checkpoint()
-                    self.on_wait(True)
-                    if self.source.wait_back(self.WAIT, self.tick):
-                        self.on_wait(False)
-                        continue
-                    raise
-                parts[off : off + want] = data
-                mask |= 1 << i
-                if mask == (1 << (-(-valid // sector))) - 1:
-                    self.partial.remove(block)
-                    self.store.write(block, bytes(parts[:valid]))
-                    self.map.mark_ok(block, 1)
-                    return True
-                self.partial.put(block, bytes(parts), mask)
-                break
+                self.model.observe_failure(e.seconds)
+                continue
+            mask |= 1 << i
+            if mask == (1 << (-(-valid // sector))) - 1:
+                self.partial.remove(block)
+                self._keep(block, 1, bytes(parts[:valid]))
+                return True
+            self.partial.put(block, bytes(parts), mask)
         self._dead += not mask
         return False
+
+    def _pull(self, offset: int, length: int) -> bytes:
+        """Genau diesen Bereich lesen. Ein Ausfall des Laufwerks zählt nicht als kaputtes Stück, denn nach der Rückkehr
+        geht es dort weiter. Steigt es aber jedes Mal an derselben Stelle aus, dann liegt es an ihr.
+        """
+        assert self.source is not None
+        for _ in range(self.DROPS):
+            self.tick()
+            try:
+                data = self.source.read(offset, length)
+            except SourceGone:
+                self.checkpoint()
+                self.on_wait(True)
+                if not self.source.wait_back(self.WAIT, self.tick):
+                    raise
+                self.on_wait(False)
+                continue
+            if len(data) < length:  # hier endet die Quelle früher als angegeben
+                raise MediumError(offset + len(data), length - len(data))
+            return data
+        raise MediumError(offset, length, dropped=True)
+
+    def _keep(self, first: int, count: int, data: bytes) -> None:
+        """Gelesenes ablegen. Der Blockspeicher kennt jedes Stück nur einmal: Was schon da ist, bleibt, wie es ist."""
+        if self.map.count(first, count, lambda s: s == OK):
+            for a, n in self.map.missing(first, count):
+                self.store.write(a, data[(a - first) * BLOCK : (a - first + n) * BLOCK])
+        else:
+            self.store.write(first, data)
+        self.map.mark_ok(first, count)
 
     def _try(self, first: int, count: int, *, learn: bool = True, fine: bool = False) -> bool:
         assert self.source is not None
         want = min(count * BLOCK, self.size - first * BLOCK)
-        while True:
-            self.tick()
-            self.requests, began = self.requests + 1, time.monotonic()
-            try:
-                data = self.source.read(first * BLOCK, want)
-                if len(data) < want:  # hier endet die Quelle früher als angegeben
-                    raise MediumError(first * BLOCK + len(data), want - len(data))
-            except MediumError as e:
+        self.requests, began = self.requests + 1, time.monotonic()
+        try:
+            data = self._pull(first * BLOCK, want)
+        except MediumError as e:
+            if not e.dropped:
                 self.model.observe_failure(e.seconds)
-                if count == 1:
-                    if fine and self._fine(first):
-                        self._maybe_save()
-                        return True
-                    self.map.mark_bad(first)
-                    if learn:
-                        self.model.observe(1, 1)
-                self._maybe_save()
-                return False
-            except SourceGone:
-                self.checkpoint()
-                self.on_wait(True)
-                if self.source.wait_back(self.WAIT, self.tick):
-                    self.on_wait(False)
-                    continue  # ein Ausfall des Geräts zählt nie als kaputtes Stück
-                raise
-            self.read_bytes, self.read_time = self.read_bytes + want, self.read_time + time.monotonic() - began
-            self.store.write(first, data)
             if count == 1:
-                self.partial.remove(first)
-            self.map.mark_ok(first, count)
+                if fine and not e.dropped and self._fine(first):
+                    self._maybe_save()
+                    return True
+                self.map.mark_bad(first)
+                if learn:
+                    self.model.observe(1, 1)
             self._maybe_save()
-            return True
+            return False
+        self.read_bytes, self.read_time = self.read_bytes + want, self.read_time + time.monotonic() - began
+        self._keep(first, count, data)
+        if count == 1:
+            self.partial.remove(first)
+        self._maybe_save()
+        return True
 
     # -- aus dem Speicher liefern
     def get(self, offset: int, length: int) -> tuple[bytes, list[Gap]]:
@@ -369,15 +387,22 @@ class Reader:
         """Bereits gelesene Stücke noch einmal vom Laufwerk holen. -> (gleiche, abweichende)
 
         Manche USB-Adapter melden für jedes Laufwerk dieselbe Seriennummer. Erst der Inhalt zeigt sicher, ob nach einer
-        Pause wieder dasselbe Laufwerk angeschlossen ist. Gleichförmige Stücke sagen nichts aus und werden übergangen.
+        Pause wieder dasselbe Laufwerk angeschlossen ist. Gleichförmige Stücke sagen wenig aus und zählen nur, wenn es
+        nicht genug andere gibt.
         """
+        if self.source is None:
+            return 0, 0
+        telling: dict[int, bytes] = {}
+        plain: dict[int, bytes] = {}
+        for runs in (self.store.filled(), self.map.runs(0, self.map.blocks, lambda s: s == OK)):
+            for block in _spread(list(islice(runs, 1 << 16)), 64):
+                if len(telling) >= samples:
+                    break
+                content = self.store.read(block)
+                (telling if len(set(content)) >= 8 else plain)[block] = content
         same = other = failed = 0
-        known = list(islice(self.map.runs(0, self.map.blocks, lambda s: s == OK), 4096))
-        for first, count in known[:: max(1, len(known) // 64)]:
-            expected = self.store.read(first + count // 2)
-            if len(set(expected)) < 8 or self.source is None:
-                continue
-            offset = (first + count // 2) * BLOCK
+        for block, expected in (telling | plain).items():
+            offset = block * BLOCK
             try:
                 data = self.source.read(offset, min(BLOCK, self.size - offset))
             except MediumError:  # inzwischen auch hier kaputt: nicht minutenlang weitersuchen
@@ -395,10 +420,17 @@ class Reader:
 
     def checkpoint(self) -> None:
         self.before_save()
+        self.save()
+
+    def save(self) -> None:
+        """Alles seit dem letzten Mal gemeinsam eintragen: Der Stand einer Datei darf nie mehr wissen als die Karte."""
+        parts = self.store, self.partial, self.map
         self.store.checkpoint()
         self.partial.save(self.db)
         self.map.save(self.db)
         self.db.commit()
+        for part in parts:
+            part.saved()
         self._saved = time.monotonic()
 
     def close(self) -> None:
@@ -406,6 +438,19 @@ class Reader:
             self.checkpoint()
         finally:
             self.store.close()
+
+
+def _spread(runs: list[tuple[int, int]], count: int) -> list[int]:
+    """Gleichmäßig verteilte Stücke aus Bereichen (Anfang, Anzahl). Schon die ersten davon liegen weit auseinander."""
+    total = sum(n for _, n in runs)
+    wanted = [(2 * i + 1) * total // (2 * count) for i in range(count)] if total > count else list(range(total))
+    out, before, k = [], 0, 0
+    for first, n in runs:
+        while k < len(wanted) and wanted[k] < before + n:
+            out.append(first + wanted[k] - before)
+            k += 1
+        before += n
+    return [x for i in range(8) for x in out[(i * 5) % 8 :: 8]]
 
 
 __all__ = ["Effort", "Reader", "SpeedModel"]

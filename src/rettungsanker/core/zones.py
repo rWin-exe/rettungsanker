@@ -12,6 +12,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 from .blockmap import FIRST_BAD, OK, Run
+from .gaps import as_blocks
 from .source import BLOCK
 
 if TYPE_CHECKING:
@@ -209,7 +210,8 @@ class Zones:
     # -- Fensterweise
     def windows(self, areas: Areas, step: int, *, thorough: bool = False) -> Iterator[tuple[int, int]]:
         """Bereiche (Bytes) in Fenstern lesen und liefern. Lässt sich in einem gar nichts lesen, geht es dahinter weiter;
-        was dabei übersprungen wurde, kommt zum Schluss an die Reihe, wenn es sich lohnt.
+        was dabei übersprungen wurde, kommt zum Schluss an die Reihe, wenn es sich lohnt. Ebenso, was in einem Fenster
+        zwischen zwei Fehlern offen blieb.
         """
         later: list[tuple[int, int]] = []
         for start, length in areas:
@@ -224,10 +226,11 @@ class Zones:
                     yield from self._back(before, at, step, later)
                     jump, before = step, -1
                 yield at, n
+                later += self._left(at, n)
                 at += n
             if before >= 0:
                 yield from self._back(before, end, step, later)
-        blocks = [(a // BLOCK, -(-(a + n) // BLOCK) - a // BLOCK) for a, n in later]
+        blocks = as_blocks(later, BLOCK)
         if thorough:
             for first, count in blocks:
                 self.map.reopen(first, count)
@@ -247,7 +250,14 @@ class Zones:
                 later.append((start, end - start))
                 return
             yield end - n, n
+            later += self._left(end - n, n)
             end -= n
+
+    def _left(self, at: int, length: int) -> list[tuple[int, int]]:
+        """Was in diesem Fenster noch niemand einzeln versucht hat (Bytes)"""
+        first, end = at // BLOCK, at + length
+        parts = [(a * BLOCK, (a + n) * BLOCK) for a, n in self.map.open(first, -(-end // BLOCK) - first)]
+        return [(max(a, at), min(b, end) - max(a, at)) for a, b in parts]
 
     def _window(self, at: int, length: int) -> bool:
         """Fenster zügig lesen. -> Ist etwas davon lesbar?"""

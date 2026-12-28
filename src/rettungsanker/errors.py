@@ -30,9 +30,10 @@ class Cancelled(Exception):
 class MediumError(Exception):
     """Das Laufwerk meldet einen Bereich als unlesbar."""
 
-    def __init__(self, offset: int, length: int, seconds: float = 0.0):
+    def __init__(self, offset: int, length: int, seconds: float = 0.0, *, dropped: bool = False):
+        """dropped: Das Laufwerk steigt an dieser Stelle jedes Mal ganz aus."""
         super().__init__(f"unlesbar: Byte {offset}, Länge {length}")
-        self.offset, self.length, self.seconds = offset, length, seconds
+        self.offset, self.length, self.seconds, self.dropped = offset, length, seconds, dropped
 
 
 class SourceGone(Exception):

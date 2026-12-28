@@ -1051,6 +1051,7 @@ class Bausteine(Fenster):
             self.drawn(d)
             if choice:
                 d.set_file(Gio.File.new_for_path(str(choice)))
+                self.until(lambda d=d, choice=choice: (f := d.get_file()) and f.get_path() == str(choice), 10)
                 self.drawn(d)
                 d.response(Gtk.ResponseType.ACCEPT)
             else:

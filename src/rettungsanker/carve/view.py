@@ -31,12 +31,15 @@ class Shape:
     open_end: bool = False
     # So sieht es auch mitten in einer solchen Datei aus: Vielleicht ist es nur die Fortsetzung einer anderen
     loose: bool = False
+    # Hier passt der Inhalt nicht zum Aufbau: Bei sure ist ein Teil überschrieben, sonst liegt ab hier etwas Fremdes
+    torn: int = 0
 
 
 class View:
     """Liest ab Dateiposition 0. Lücken liefern Nullen, holes merkt sich, ob eine dabei war."""
 
     reader: Reader
+    local = False  # Liegt die Datei schon auf dem Ziel? Dann kostet genaues Hinsehen fast nichts
 
     def __init__(self, reader: Reader | None, parts: Iterable[tuple[int, int]]):
         """parts: wo die Datei liegen kann, hintereinander (Lage, Länge)"""
@@ -103,6 +106,8 @@ class View:
 
 class _File(View):
     """Dasselbe für eine gewöhnliche Datei"""
+
+    local = True
 
     def __init__(self, file: BinaryIO, size: int):
         self.file = file

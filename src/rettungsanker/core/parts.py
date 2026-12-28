@@ -30,7 +30,9 @@ def found(session: Session) -> list[Volume]:
 def remember(session: Session, new: list[Volume]) -> list[Volume]:
     """Funde dazunehmen. Ihre Nummern bleiben gültig: Was schon bekannt ist, wird an seiner Stelle erneuert. -> alle"""
     known = found(session)
-    same = lambda a, b: a.start == b.start and (a.former or {}).get("art") == (b.former or {}).get("art")
+    # nacheinander kann derselbe Platz ext4 und NTFS gewesen sein, und von beiden kann der Aufbau noch da sein
+    kind = lambda v: [v.start, *((v.former or {}).get(x) for x in ("art", "klasse"))]
+    same = lambda a, b: kind(a) == kind(b)
     for v in new:
         i = next((i for i, w in enumerate(known) if same(v, w)), None)
         if i is None:

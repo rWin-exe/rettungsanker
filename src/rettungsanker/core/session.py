@@ -200,6 +200,8 @@ class Session(Record):
             shutil.rmtree(folder / WORK, ignore_errors=True)
             if old:
                 self._replace_halves()
+            if self.torn:
+                self._retrace()
         except BaseException:
             if self._log:
                 self._log.close()
@@ -265,6 +267,21 @@ class Session(Record):
             for p in left[1:]:
                 p.unlink()
             self.log(tr("Rest eines Abbruchs durch die ganze Datei ersetzt: {}", path))
+
+    def _retrace(self) -> None:
+        """Endete das Programm, nachdem eine Datei in einen anderen Ergebnisordner gekommen war, aber bevor das eingetragen
+        wurde, dann liegt sie jetzt dort.
+        """
+        rows = self.db.execute("SELECT id, ausgabe FROM dateien WHERE ausgabe IS NOT NULL").fetchall()
+        taken, areas = {out for _, out in rows}, [self.folder / self.tr(x) for x in (COMPLETE, DAMAGED)]
+        for ident, out in rows:
+            home = next((a for a in areas if Path(out).is_relative_to(a)), None)
+            if home is None or os.path.lexists(out):
+                continue
+            spots = [a / Path(out).relative_to(home) for a in areas if a != home]
+            if found := next((str(p) for p in spots if p.is_file() and str(p) not in taken), None):
+                self.db.execute("UPDATE dateien SET ausgabe = ? WHERE id = ?", (found, ident))
+        self.db.commit()
 
     def tear(self) -> None:
         """Nach einem Fehler oder Abbruch: Ergebnisse können schon an ihrem Platz liegen, ohne eingetragen zu sein."""
@@ -373,10 +390,10 @@ class Session(Record):
         return target
 
     def close(self) -> None:
-        with contextlib.suppress(OSError):
-            (self.folder / WORK).rmdir()  # nur wenn er leer ist
         try:
             self.db.commit()
+            with contextlib.suppress(OSError):  # bleibt er, gilt die Sitzung beim nächsten Mal als abgebrochen
+                (self.folder / WORK).rmdir()  # nur wenn er leer ist
         finally:  # auch wenn das Ziel gerade verschwunden ist, wird die Sperre frei
             self.db.close()
             if self._log:

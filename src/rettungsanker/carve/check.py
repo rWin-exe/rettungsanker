@@ -9,7 +9,7 @@ from typing import BinaryIO
 from ..core.source import BLOCK
 from ..language import percent, tr
 from ..repair import verify
-from . import documents
+from . import documents, media
 from .documents import BINARY as TEXTLESS
 from .kinds import KINDS
 from .view import measure
@@ -61,13 +61,16 @@ def examine(file: BinaryIO, size: int, name: str) -> tuple[str, bool]:
     text = kinds[0].measure in TEXTS  # deren Ende ist oft nicht eindeutig
     shapes = [s for k in kinds if (s := measure(k.measure, file, size))]
     sound = any(s.sure and s.size <= size for s in shapes)
+    if torn := next((s.torn for s in shapes if s.torn), 0):
+        return tr("Bei {} passt der Inhalt nicht zum Aufbau der Datei", percent(torn / size)), False
     if size <= WHOLE:
         file.seek(0)
         v = verify.verify(file.read(), name)
         # kleine Mängel im Aufbau haben auch viele heile PDFs und Textdateien
         if v.good is False and (v.strong or not (sound and kinds[0].measure in (documents.pdf, documents.markup))):
             return v.text, False
-        if v.good:
+        # ein Film kann einen heilen Aufbau haben und trotzdem falsche Bilder; dazu sagt die Messung mehr
+        if v.good and (v.strong or kinds[0].measure is not media.boxes):
             return "", True
     if any(s.sure and s.size > size for s in shapes) and not sound:
         return tr("Dateiende fehlt"), False

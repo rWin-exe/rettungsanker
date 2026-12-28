@@ -37,6 +37,9 @@ def runs(chain: list[int]) -> list[tuple[int, int]]:
     return out
 
 
+DOTS = b".          ..         "  # so beginnt jeder Unterordner
+
+
 class Fat(FileSystem):
     kind = "FAT"
     can_undelete = True
@@ -201,10 +204,14 @@ class Fat(FileSystem):
         """
         c = first = int(node.key or 0)  # type: ignore[call-overload]
         while 2 <= c < self.clusters + 2 and (c == first or not self._next(c)):
-            raw = self.meta(self._at(c), self.cluster, tr("Ordner"))
-            if c == first and (raw[:11] != b".          " or raw[32:43] != b"..         "):
+            # ein Cluster hat oft 32 KB; ist davon ein Stück unlesbar, sagen die übrigen genug
+            parts = [(at, raw) for at, raw in self.pieces(self._at(c), self.cluster, tr("Ordner")) if raw]
+            if not parts:
+                raise Unreadable(tr("Ordner"))
+            at, head = parts[0]
+            if c == first and at == self._at(c) and head[:11] + head[32:43] != DOTS:
                 return  # inzwischen überschrieben
-            entries = [raw[o : o + 32] for o in range(0, len(raw), 32)]
+            entries = [raw[o : o + 32] for _, raw in parts for o in range(0, len(raw), 32)]
             end = next((i for i, e in enumerate(entries) if not e[0]), len(entries))
             if not end or not all(
                 e[12:13] + e[26:28] == bytes(3) if e[11] & 0x3F == 0x0F else e[11] < 0x40 and e[1] >= 32

@@ -15,7 +15,7 @@ SILENCE = {
 }
 
 
-def _boxes(d: bytes, start: int, end: int):
+def boxes(d: bytes, start: int, end: int):
     while start + 8 <= end:
         n, kind = struct.unpack_from(">I4s", d, start)
         head = 8
@@ -42,15 +42,15 @@ def _find_moov(d: bytes, gaps: list[Gap]) -> tuple[int, int]:
     raise NotRepairable(tr("Das Inhaltsverzeichnis der Aufnahme (moov) fehlt."))
 
 
-def _tables(d: bytes, start: int, end: int, out: dict[bytes, bytes]) -> None:
-    for kind, _, a, b in _boxes(d, start, end):
+def tables(d: bytes, start: int, end: int, out: dict[bytes, bytes]) -> None:
+    for kind, _, a, b in boxes(d, start, end):
         if kind in CONTAINERS:
-            _tables(d, a, b, out)
+            tables(d, a, b, out)
         else:
             out[kind] = d[a:b]
 
 
-def _samples(t: dict[bytes, bytes]) -> list[tuple[int, int]]:
+def samples(t: dict[bytes, bytes]) -> list[tuple[int, int]]:
     """Lage jedes Rahmens (Position, Länge) aus stsz, stsc und stco/co64."""
     size, count = struct.unpack_from(">II", t[b"stsz"], 4)
     sizes = [size] * count if size else struct.unpack_from(f">{count}I", t[b"stsz"], 12)
@@ -100,15 +100,15 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
             out[pos : pos + 16] = struct.pack(">I4sQ", 1, b"mdat", rest)
         notes.append(tr("Dateianfang neu aufgebaut"))
     # 2) Tonspuren: beschädigte Rahmen durch gültige Stille ersetzen
-    tracks = [(a, b) for kind, _, a, b in _boxes(data, at + 8, at + size) if kind == b"trak"]
+    tracks = [(a, b) for kind, _, a, b in boxes(data, at + 8, at + size) if kind == b"trak"]
     lost = frames = sound = 0
     for a, b in tracks:
         t: dict[bytes, bytes] = {}
-        _tables(data, a, b, t)
+        tables(data, a, b, t)
         entry = t.get(b"stsd", b"")
         if entry[12:16] != b"mp4a" or b"stsz" not in t:
             continue
-        spots = _samples(t)
+        spots = samples(t)
         channels, bad = struct.unpack_from(">H", entry, 32)[0], [s for s in spots if overlaps(gaps, s[0], s[0] + s[1])]
         esds = entry.find(b"\x05\x80\x80\x80")
         if esds > 0 and esds + 7 <= len(entry):

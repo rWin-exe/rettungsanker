@@ -14,6 +14,7 @@ from pathlib import Path
 from ..errors import SafetyError, TargetError
 from ..language import os_error, tr
 from .blockmap import CHUNK_FAILED, DEAD, FIRST_BAD, OK, UNTRIED, Run
+from .gaps import as_blocks
 from .reader import Reader
 from .source import BLOCK
 from .store import make_room, sync
@@ -52,8 +53,7 @@ class Imager:
         on_progress: Callable[[Reading], None] = lambda p: None,
     ):
         self.reader, self._on_phase, self._notify = reader, on_phase, on_progress
-        areas = areas or [(0, reader.size)]
-        self.areas = [(a // BLOCK, -(-(a + n) // BLOCK) - a // BLOCK) for a, n in areas]
+        self.areas = as_blocks(areas or [(0, reader.size)], BLOCK)
         self.progress, self._last = Reading(total=sum(n for _, n in self.areas) * BLOCK), 0.0
         self.left = 0  # in toten Zonen ausgelassene Stücke
         self._open = 0  # noch nie versuchte Stücke

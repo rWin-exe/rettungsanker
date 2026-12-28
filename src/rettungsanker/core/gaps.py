@@ -76,6 +76,14 @@ def subtract(gaps: Sequence[Gap], filled: Iterable[Gap]) -> list[Gap]:
     return out
 
 
+def as_blocks(areas: Iterable[tuple[int, int]], block: int) -> list[tuple[int, int]]:
+    """Byte-Bereiche (Anfang, Länge) in Stücken (erstes, Anzahl), aufsteigend. Teilen sich zwei Bereiche ein Stück, zählt es
+    nur einmal.
+    """
+    spans = normalize((a // block, -(-(a + n) // block)) for a, n in areas if n > 0)
+    return [(a, b - a) for a, b in spans]
+
+
 def from_blocks(blocks: Iterable[int], block: int, size: int) -> list[Gap]:
     return normalize((b * block, min((b + 1) * block, size)) for b in blocks)
 
