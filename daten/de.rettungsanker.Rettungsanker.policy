@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Nur in Paketen: Damit steht im Passwortfenster, wofür das Passwort gebraucht wird. -->
+<policyconfig>
+  <vendor>Rettungsanker</vendor>
+  <vendor_url>https://github.com/rWin-exe/rettungsanker</vendor_url>
+  <icon_name>de.rettungsanker.Rettungsanker</icon_name>
+  <action id="de.rettungsanker.Rettungsanker.read-drives">
+    <description>Read drives</description>
+    <description xml:lang="de">Laufwerke lesen</description>
+    <message>Rettungsanker needs the password to read drives. It never writes to the drive that is being recovered.</message>
+    <message xml:lang="de">Rettungsanker braucht das Passwort, um Laufwerke zu lesen. Auf das Laufwerk, das gerettet wird, schreibt es nie.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/opt/rettungsanker/src/rettungsanker/helper.py</annotate>
+  </action>
+</policyconfig>

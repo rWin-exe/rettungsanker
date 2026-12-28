@@ -1,9 +1,11 @@
+#!/usr/bin/python3 -I
 """Kleines Hilfsprogramm mit Administratorrechten. Es öffnet Laufwerke ausschließlich lesend und reicht den Zugriff
 weiter.
 
 Alles andere (Dateisysteme auswerten, reparieren, Oberfläche) läuft mit normalen Benutzerrechten. Damit bleibt der Teil,
 der mehr darf, klein genug zum Nachlesen. Er nimmt nur fünf Befehle an und keine frei wählbaren Pfade oder Programme.
-Diese Datei benutzt nur die Standardbibliothek und wird als eigenständiges Skript gestartet (python3 -I helper.py).
+Diese Datei benutzt nur die Standardbibliothek und wird als eigenständiges Skript gestartet (python3 -I helper.py). In
+den Paketen der Distributionen ist sie ausführbar: Dann kennt polkit sie und sagt im Passwortfenster, worum es geht.
 """
 
 import errno

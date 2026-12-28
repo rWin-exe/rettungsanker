@@ -7,3 +7,5 @@ __pycache__/
 .venv/
 .coverage
 htmlcov/
+/paket/dist/
+/paket/out/

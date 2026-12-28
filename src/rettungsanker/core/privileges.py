@@ -46,7 +46,8 @@ class Access:
             return
         command = self._command
         if command is None:
-            command = [*elevate(), os.path.realpath(sys.executable), "-I", str(HELPER)]
+            alone = os.access(HELPER, os.X_OK)  # nur in Paketen, siehe dort
+            command = [*elevate(), *([] if alone else [os.path.realpath(sys.executable), "-I"]), str(HELPER)]
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         for s in (ours, theirs):  # FreeBSD erlaubt sonst nur 8 KB je Nachricht, SMART-Werte sind länger
             for option in (socket.SO_SNDBUF, socket.SO_RCVBUF):

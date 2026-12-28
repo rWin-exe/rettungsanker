@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>de.rettungsanker.Rettungsanker</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT-0</project_license>
+  <name>Rettungsanker</name>
+  <summary>Recover files from failing drives and repair damaged files</summary>
+  <summary xml:lang="de">Dateien von defekten Laufwerken retten und beschädigte Dateien reparieren</summary>
+  <developer id="de.rettungsanker">
+    <name>Rettungsanker</name>
+  </developer>
+  <description>
+    <p>Rettungsanker rescues files from failing hard drives, SSDs, USB sticks and memory cards. An assistant leads through the recovery step by step. The old drive is only read and never changed.</p>
+    <p xml:lang="de">Rettungsanker rettet Dateien von defekten Festplatten, SSDs, USB-Sticks und Speicherkarten. Ein Assistent führt Schritt für Schritt durch die Rettung. Das alte Laufwerk wird nur gelesen und nie verändert.</p>
+    <ul>
+      <li>Stop at any time and continue at the same place, even if the drive fails in between</li>
+      <li xml:lang="de">Jederzeit anhalten und an derselben Stelle weitermachen, auch wenn das Laufwerk zwischendurch ausfällt</li>
+      <li>Find deleted files, former file systems and lost partitions</li>
+      <li xml:lang="de">Gelöschte Dateien, frühere Dateisysteme und verlorene Partitionen finden</li>
+      <li>Repair damaged photos, documents, archives and videos</li>
+      <li xml:lang="de">Beschädigte Fotos, Dokumente, Archive und Videos reparieren</li>
+      <li>An honest report for every file: original, supplemented, repaired or damaged</li>
+      <li xml:lang="de">Ein ehrlicher Bericht für jede Datei: original, ergänzt, repariert oder beschädigt</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">de.rettungsanker.Rettungsanker.desktop</launchable>
+  <provides>
+    <binary>rettungsanker</binary>
+  </provides>
+  <url type="homepage">https://github.com/rWin-exe/rettungsanker</url>
+  <url type="bugtracker">https://github.com/rWin-exe/rettungsanker/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The four tasks: recover, continue, repair and practise</caption>
+      <caption xml:lang="de">Die vier Aufgaben: retten, fortsetzen, reparieren und üben</caption>
+      <image>https://raw.githubusercontent.com/rWin-exe/rettungsanker/v2.0.0/docs/bilder/start-en.png</image>
+      <image xml:lang="de">https://raw.githubusercontent.com/rWin-exe/rettungsanker/v2.0.0/docs/bilder/start.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Choosing the files and folders to recover</caption>
+      <caption xml:lang="de">Auswahl der Dateien und Ordner, die gerettet werden sollen</caption>
+      <image>https://raw.githubusercontent.com/rWin-exe/rettungsanker/v2.0.0/docs/bilder/auswahl-en.png</image>
+      <image xml:lang="de">https://raw.githubusercontent.com/rWin-exe/rettungsanker/v2.0.0/docs/bilder/auswahl.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="2.0.0" date="2026-12-28">
+      <url type="details">https://github.com/rWin-exe/rettungsanker/releases/tag/v2.0.0</url>
+    </release>
+  </releases>
+</component>
