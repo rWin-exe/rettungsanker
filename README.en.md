@@ -22,7 +22,7 @@
 - **Diagnose:** The drive's own health data and a read test lead to a clear recommendation.
 - **File systems:** NTFS, FAT12/16/32, exFAT and ext2/3/4, even with damaged directories or a destroyed partition table.
 - **Deleted files:** With their names and folders on NTFS, FAT and exFAT. Without any directory, the search recognises 13 file types by their structure, even in deleted partitions.
-- **Repair:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A, text and SQLite.
+- **Repair:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A and text.
 - **Use copies:** Fill gaps from identical copies or an old backup.
 - **Honest report:** For every file, it says whether it is original, filled in from a copy, repaired or damaged.
 - **English and German:** The language follows your system and can be switched on the start page.

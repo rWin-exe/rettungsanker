@@ -246,6 +246,9 @@ class Finisher:
             self.old[ident] = old, rating
             if state == DONE:                                  # das Original ist inzwischen vollständig
                 self._discard(ident)
+            elif values.get("verfahren") == "SQLite":          # dieses Verfahren gibt es nicht mehr
+                self.session.log(tr("{}: Die Reparatur aus Version 1.5.0 oder 1.6.0 konnte Zeilen verfälschen und gilt nicht mehr. Bitte die Rohfassung verwenden.", Path(old).name), "warnung")
+                self._discard(ident)
             elif ident in self.items and self._rest(ident) == 0:
                 if self._agrees(ident):
                     del self.items[ident]                      # besser geht es nicht

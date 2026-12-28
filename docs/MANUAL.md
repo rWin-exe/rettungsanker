@@ -59,7 +59,6 @@ Nobody can bring back what is lost. The program saves everything readable after 
 | WAV | Dropouts are bridged so that they are hard to hear. |
 | MP4, M4A | A destroyed start of the file is replaced, broken pieces of audio become silence. |
 | Text, source code | Missing parts are marked. |
-| SQLite | The database is rebuilt from its readable pages. Unreadable rows are missing; indexes, views and triggers are recreated from the recovered schema. Tables without row IDs are not recovered. |
 
 ## Command line
 
@@ -96,7 +95,8 @@ Commands and options have a name in both languages, for example `recover --targe
 - **Encrypted partitions** (BitLocker, LUKS) are recognised but not unlocked. Save the whole drive as an image and unlock the image read-only outside the program with `cryptsetup` or `dislocker`.
 - **Partial damage:** The program reads in 4 KB blocks. If a block fails, the retry rounds also try its eight 512-byte sectors one by one. Only the truly unreadable sectors remain gaps, and small files lying only in the same block no longer count as damaged by mistake. With `--retries 0` this fine reading is skipped. When exporting a whole image, partially read blocks still count as gaps in the 4 KB grid; their readable sectors remain in the recovered files.
 - **Files that only exist online** (OneDrive, iCloud, Dropbox): the drive merely holds placeholders for them. The report calls them “online only”; you get their content from the provider. Whatever Windows had downloaded is recovered as usual.
-- **Not supported yet:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, LVM, RAID, Windows Storage Spaces, system files compressed by Windows (CompactOS), shadow copies, Photoshop PSB, interlaced PNGs, encrypted PDFs. HEIC files cannot be repaired, and progressive JPEGs are only repaired in a simple way; SQLite tables without row IDs are not recovered.
+- **Not supported yet:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, LVM, RAID, Windows Storage Spaces, system files compressed by Windows (CompactOS), shadow copies, Photoshop PSB, interlaced PNGs, encrypted PDFs. HEIC files cannot be repaired, and progressive JPEGs are only repaired in a simple way.
+- **SQLite databases** (for example from browsers, messengers and photo managers) are not repaired. The program `sqlite3` from [sqlite.org](https://sqlite.org/download.html) usually gets everything readable out of the raw version in `3_Damaged`: `sqlite3 broken.sqlite .recover | sqlite3 new.sqlite`. Whatever cannot be assigned to a table ends up in `lost_and_found`. Some packages lack `.recover`, for example the one in Ubuntu 24.04.
 - **On FreeBSD** there is no additional write protection at device level (please do not mount the drive during the recovery) and no warning about a shared USB dock.
 - **The search without a directory** only finds files stored in one piece, without names and folders.
 - **Deleted files on SSDs** are usually gone for good within minutes (TRIM).

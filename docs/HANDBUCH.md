@@ -59,7 +59,6 @@ Verlorenes kann niemand zurückholen. Das Programm rettet alles Lesbare hinter e
 | WAV | Aussetzer werden klanglich überbrückt. |
 | MP4, M4A | Zerstörter Dateianfang wird ersetzt, kaputte Tonstücke werden zu Stille. |
 | Text, Quellcode | Fehlende Stellen sind gekennzeichnet. |
-| SQLite | Die Datenbank wird aus den noch lesbaren Seiten neu aufgebaut. Unlesbare Zeilen fehlen; Indizes, Sichten und Auslöser entstehen aus dem gesicherten Schema neu. Tabellen ohne Zeilen-IDs werden nicht wiederhergestellt. |
 
 ## Befehlszeile
 
@@ -96,7 +95,8 @@ Befehle und Angaben haben in beiden Sprachen einen Namen, etwa `retten --ziel` u
 - **Verschlüsselte Partitionen** (BitLocker, LUKS) werden erkannt, aber nicht entsperrt. Sichere das ganze Laufwerk als Abbild und entsperre das Abbild außerhalb schreibgeschützt mit `cryptsetup` oder `dislocker`.
 - **Teilschäden:** Gelesen wird in 4-KB-Stücken. Scheitert ein Stück, versucht das Programm bei den Wiederholungen zusätzlich die acht 512-Byte-Sektoren einzeln. Nur die wirklich unlesbaren Sektoren bleiben Lücke; kleine Dateien, die nur im selben Stück liegen, gelten deshalb nicht mehr fälschlich als beschädigt. Mit `--wiederholungen 0` entfällt das Feinlesen. Beim Export eines ganzen Abbilds zählen teilgelesene Stücke weiterhin als Lücke; ihre brauchbaren Sektoren stehen in den geretteten Dateien.
 - **Dateien, die es nur online gibt** (OneDrive, iCloud, Dropbox): Auf dem Laufwerk liegen dafür bloß Platzhalter. Der Bericht nennt sie „nur online“, ihren Inhalt bekommst du beim Anbieter. Was Windows heruntergeladen hatte, wird normal gerettet.
-- **Noch nicht unterstützt:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, LVM, RAID, Windows-Speicherplätze, von Windows gepackte Systemdateien (CompactOS), Schattenkopien, Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. HEIC-Dateien lassen sich nicht reparieren, progressive JPEGs nur einfach; SQLite-Tabellen ohne Zeilen-IDs werden nicht wiederhergestellt.
+- **Noch nicht unterstützt:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, LVM, RAID, Windows-Speicherplätze, von Windows gepackte Systemdateien (CompactOS), Schattenkopien, Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. HEIC-Dateien lassen sich nicht reparieren, progressive JPEGs nur einfach.
+- **SQLite-Datenbanken** (etwa von Browsern, Messengern und Fotoverwaltungen) werden nicht repariert. Aus der Rohfassung in `3_Beschädigt` holt das Programm `sqlite3` von [sqlite.org](https://sqlite.org/download.html) meist alles Lesbare heraus: `sqlite3 kaputt.sqlite .recover | sqlite3 neu.sqlite`. Was sich keiner Tabelle zuordnen lässt, steht danach in `lost_and_found`. Manchen Paketen fehlt `.recover`, etwa dem von Ubuntu 24.04.
 - **Unter FreeBSD** gibt es keinen zusätzlichen Schreibschutz auf Geräteebene (bitte das Laufwerk während der Rettung nicht einhängen) und keine Warnung vor einem gemeinsamen USB-Dock.
 - **Die Suche ohne Verzeichnis** findet nur zusammenhängend gespeicherte Dateien, ohne Namen und Ordner.
 - **Gelöschte Dateien auf SSDs** sind meist schon nach Minuten endgültig weg (TRIM).
