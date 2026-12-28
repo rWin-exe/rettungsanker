@@ -11,6 +11,8 @@
 
 It is best to go through the exercise once (“Practise first”). Nothing can go wrong there.
 
+**Do not install anything on the drive you want to recover.** If files were deleted on it, even that could overwrite them. If it is the drive with your system, start a live system from a USB stick and use the archive there (`Rettungsanker-Portable-…`).
+
 ## Recovering files
 
 1. **Select the drive.** Failing drives sometimes only appear after a minute.
@@ -19,9 +21,9 @@ It is best to go through the exercise once (“Practise first”). Nothing can g
 4. **Choose how to proceed.** The recommendation depends on the condition:
    - *Choose files and folders* if the damage is scattered: better a few important files than everything.
    - *Save the whole drive* as long as it can still be read well. After that you no longer need the old drive. Empty areas take no space on the target.
-   - *Search for deleted or lost files* if files were deleted, after formatting, or if there is no readable directory.
+   - *Search for deleted or lost files* if files were deleted, after formatting, or if there is no readable directory. This also finds earlier file systems.
 5. **Select and start.** “Suggest personal files” ticks desktop, documents, pictures and so on. Several partitions, such as C: and D:, are recovered one after the other: you can change the partition at the top left, and from the second one on, each gets its own folder in the results, for example `Partition 4 (Data)`. With the keyboard: the space bar ticks, the right and left arrows expand and collapse, and letters jump to the next matching name.
-6. **Let it run.** The computer does not go to sleep in the meantime. You can stop at any time. The old drive is write-protected until it is next plugged in. If it drops out, the program waits up to 15 minutes for it to come back.
+6. **Let it run.** The computer does not go to sleep in the meantime. You can stop at any time. The old drive is write-protected until it is next plugged in. If it drops out, the program waits up to 15 minutes for it to come back. You do not have to sit and watch: the desktop tells you when the recovery is done or the drive needs help. Finished files are in place after a few seconds, and “View report” shows how things stand along the way.
 
 At the end, the recovery folder contains:
 
@@ -29,15 +31,19 @@ At the end, the recovery folder contains:
 |---|---|
 | `1_Complete` | files that match the original byte for byte |
 | `2_Repaired` | usable versions; part of them is calculated or filled in from copies |
-| `3_Damaged` | raw versions with gaps (zeros). Please keep them in case more can be read later |
+| `3_Damaged` | raw versions with gaps (zeros), and finds whose content is provably no longer right. Please keep them in case more can be read later |
 | `REPORT.html` | all files with their state, searchable |
+
+With deleted files, finds of the search and earlier file systems, the space may have been used for something else in the meantime. The program therefore checks their content. Whatever can be neither confirmed nor ruled out is called “uncertain” in the report and lies with the complete files: please take a look at it.
 
 **Then copy the important files to a second drive.** You may move the whole recovery folder; it can be resumed in its new place, too. If you recovered from an image file next to it, it is best to move that along.
 
 ## Recovering more
 
-- **Deleted files:** When choosing files, under “Deleted files…”. On NTFS, FAT and exFAT they come with their names and folders, even if the whole folder was deleted. The report says if their space has already been reused, which means the content has probably been overwritten.
-- **Searching for lost files:** This covers everything that does not belong to an existing file, including deleted and unreadable partitions. On the command line, `--everywhere` adds the existing files and `--partition` narrows the search.
+- **Deleted files:** When choosing files, under “Deleted files…”, with their names and folders, even if the whole folder was deleted. On NTFS, FAT and exFAT they are still in the directory; on ext3 and ext4 they are in the journal, which only knows the latest changes: every hour counts there. ext2 has none. The report says if their space has already been reused, which means the content has probably been overwritten.
+- **Searching for lost files:** This covers everything that does not belong to an existing file, including deleted and unreadable partitions. The search recognises about 80 file types by their structure and puts fragmented files back together if whatever lies in between belongs to other finds. The results are in `Without directory`, sorted by type and year; the time a picture was taken and titles from the content become the name. On the command line, `--everywhere` adds the existing files and `--partition` narrows the search.
+- **After formatting:** Quick formatting leaves almost everything of NTFS, FAT, exFAT and ext in place until new files get there. The search collects these remains. If it finds an earlier file system, that then appears among the partitions (“Look at earlier file systems”, `files` on the command line), and its files can be chosen with their names and folders like any others. Deleted partitions usually appear there at once, without any search.
+- **Dead areas:** A broken read head or a scratch often makes many gigabytes in a row unreadable. The program therefore reads everything else first, then the edges of such areas, and only goes inside if samples find something readable there. Whatever was left out is listed in the report. “Read left-out error zones anyway” or `--thorough` makes up for it; this can take days and strains the drive.
 - **Trying the bad spots again:** On SSDs that have been without power for a long time, some spots only come back after several attempts. If the drive has 512-byte sectors, they are also tried one by one in failed 4 KB blocks; only the truly unreadable ones remain gaps.
 - **Comparing with an old backup:** Finds copies of the same files, even under a different name, and uses them to fill gaps. Places where the copy contains only zeros do not count as proof: they might be missing there as well. What has been filled in once is kept, even if the backup is no longer connected later.
 - **Using an existing ddrescue image:** An image made by `ddrescue` can be opened with its mapfile (`--map /path/image.mapfile`). Only areas marked `+` in the mapfile count as read; gaps are never treated as zeros, not even when resuming later. If a mapfile lies next to the image, the program points it out; in the window it asks whether to use it, and `Open image with mapfile…` lets you pick one explicitly. Conversely, `image --file` writes a mapfile next to the image that ddrescue can read as well. Until the image is complete, its name ends in `.part`.
@@ -81,7 +87,7 @@ rettungsanker repair   photo.jpg letter.docx --to repaired
 rettungsanker check    *.png *.zip
 ```
 
-`Ctrl+C` stops and saves your progress; `resume` also continues a search or an image, including the image file given with `--file`. `--map` applies to an image file and takes over the states from a ddrescue mapfile. `report --json` or `--csv` prints the file list in machine-readable form, with a SHA-256 for every result file that exists. `**` stands for any number of folders. `rettungsanker COMMAND --help` explains all options.
+`Ctrl+C` stops and saves your progress; `resume` also continues a search or an image, including the image file given with `--file`. `report` also works while a recovery is running and changes nothing. When a longer task ends or the drive drops out, the desktop tells you, except with `--no-notifications`. `--map` applies to an image file and takes over the states from a ddrescue mapfile. `report --json` or `--csv` prints the file list in machine-readable form, with a SHA-256 for every result file that exists. `**` stands for any number of folders. `rettungsanker COMMAND --help` explains all options.
 
 ## Language
 
@@ -98,7 +104,8 @@ Commands and options have a name in both languages, for example `recover --targe
 - **Not supported yet:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, LVM, RAID, Windows Storage Spaces, system files compressed by Windows (CompactOS), shadow copies, Photoshop PSB, interlaced PNGs, encrypted PDFs. HEIC files cannot be repaired, and progressive JPEGs are only repaired in a simple way.
 - **SQLite databases** (for example from browsers, messengers and photo managers) are not repaired. The program `sqlite3` from [sqlite.org](https://sqlite.org/download.html) usually gets everything readable out of the raw version in `3_Damaged`: `sqlite3 broken.sqlite .recover | sqlite3 new.sqlite`. Whatever cannot be assigned to a table ends up in `lost_and_found`. Some packages lack `.recover`, for example the one in Ubuntu 24.04.
 - **On FreeBSD** there is no additional write protection at device level (please do not mount the drive during the recovery) and no warning about a shared USB dock.
-- **The search without a directory** only finds files stored in one piece, without names and folders.
+- **The search without a directory** knows neither names nor folders, unless an earlier file system still has them. Fragmented files do not always work out: if a piece lies before the start, or if there is something in between that cannot be recognised, the rest is lost.
+- **Deleted files on ext3 and ext4** only stay in the journal until newer changes overwrite them. After that, and on ext2, only the search helps.
 - **Deleted files on SSDs** are usually gone for good within minutes (TRIM).
 
 ## If something goes wrong
@@ -112,6 +119,32 @@ Commands and options have a name in both languages, for example `recover --targe
 | “The content of the connected drive differs from the one used in this session” | It is a different drive. Many USB adapters report the same name for every drive |
 | “The target is full” | Free up some space and resume, or copy the recovery folder to a larger drive and resume there |
 | “Stopped to be safe: new errors have occurred on the target drive …” | The target itself is failing. Copy the recovery folder to a different drive and resume there |
-| “The graphical interface needs GTK 4 and libadwaita” | `./install.sh` in the program folder names the missing packages |
+| “The graphical interface needs GTK 4 and libadwaita” | Run the command it names. With a package for your distribution this cannot happen |
 
 What exactly happened is recorded in `recovery.log` in the recovery folder.
+
+## Installing and updating
+
+Which file belongs to which system is listed in the [overview](../README.en.md#installation). Install a new version over the old one in the same way; recoveries you have started continue with it. There are separate files for ARM processors (`arm64` or `aarch64`, for Gentoo the ones ending in `-2`). `sha256sum -c SHA256SUMS --ignore-missing` shows whether a file has arrived intact.
+
+The packages put the program into `/opt/rettungsanker` (FreeBSD: `/usr/local/lib/rettungsanker`). Only the administrator can change it there, including the small helper program that opens drives for reading after you enter your password. An installation in your own user folder lacks this protection.
+
+### Gentoo
+
+Portage only installs ready-made packages from its own folder:
+
+```sh
+sudo install -Dt /var/cache/binpkgs/app-misc/rettungsanker rettungsanker-*-1.gpkg.tar
+sudo emaint binhost --fix
+sudo emerge --usepkg app-misc/rettungsanker
+```
+
+After that, Portage mentions with every system update that it knows no build recipe for this package. That is only a note.
+
+### Slackware
+
+This means Slackware-current; the Python of Slackware 15.0 is too old. If something is missing, the package says so during installation. With a full installation, as Slackware recommends it, everything is there.
+
+### Wizard
+
+The wizard (`….run`) installs for you only or for everyone. If you like, it gets missing programs through the package manager. If that does not work, Rettungsanker names the missing command when it starts. You can remove it through the menu of its entry in the application menu or with `./Rettungsanker-Setup-….run --uninstall`.

@@ -17,17 +17,42 @@
 
 ## Features
 
-- **Recover:** Choose files and folders, smallest first. Stop at any time and carry on where you left off, even if the drive drops out in between. If the drive has 512-byte sectors, they are tried one by one in unreadable 4 KB blocks.
+- **Recover:** Choose files and folders, smallest first. Stop at any time and carry on where you left off, even if the drive drops out in between. Dead areas come last, so that a failing drive first gives up everything that is easy to read.
 - **Image:** Save a drive that is still readable as a whole. Empty areas take no space on the target. ddrescue mapfiles can be written and read.
 - **Diagnose:** The drive's own health data and a read test lead to a clear recommendation.
 - **File systems:** NTFS, FAT12/16/32, exFAT and ext2/3/4, even with damaged directories or a destroyed partition table.
-- **Deleted files:** With their names and folders on NTFS, FAT and exFAT. Without any directory, the search recognises 13 file types by their structure, even in deleted partitions.
+- **Deleted or formatted:** Deleted files with their names and folders, deleted partitions, and the file system from before formatting. Without any directory, the search recognises about 80 file types by their structure, including fragmented files.
 - **Repair:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A and text.
 - **Use copies:** Fill gaps from identical copies or an old backup.
-- **Honest report:** For every file, it says whether it is original, filled in from a copy, repaired or damaged.
+- **Honest report:** For every file, it says whether it is original, filled in from a copy, repaired or damaged. You can look at it while the recovery is still running.
+- **Notifications:** The desktop tells you when a recovery is done or the drive drops out.
 - **English and German:** The language follows your system and can be switched on the start page.
 
 ## Installation
+
+Download the file for your system from the [page of the latest version](https://github.com/rWin-exe/rettungsanker/releases/latest) and run the command in the folder with your downloads. The package brings in everything the program needs.
+
+| System | File | Install |
+|---|---|---|
+| Debian 13, Ubuntu 24.04 or later, Linux Mint 22 | `.deb` | `sudo apt install ./rettungsanker_*.deb` |
+| Fedora | `.rpm` | `sudo dnf install ./rettungsanker-*.rpm` |
+| Red Hat 10, AlmaLinux 10, Rocky Linux 10 | `.rpm` | like Fedora, after enabling the [package source EPEL](https://docs.fedoraproject.org/en-US/epel/getting-started/) |
+| openSUSE | `.rpm` | `sudo zypper install --allow-unsigned-rpm ./rettungsanker-*.rpm` |
+| Arch Linux, Manjaro | `.pkg.tar.zst` | `sudo pacman -U rettungsanker-*.pkg.tar.zst` |
+| Void Linux | `.xbps` | `xbps-rindex -a rettungsanker-*.xbps`, then `sudo xbps-install -R . rettungsanker` |
+| Solus | `.eopkg` | `sudo eopkg install rettungsanker-*.eopkg` |
+| PisiLinux | `.pisi` | `sudo pisi install rettungsanker-*.pisi` |
+| Gentoo | `.gpkg.tar` | [three commands](docs/MANUAL.md#gentoo) |
+| Slackware-current | `.txz` | as `root`: `upgradepkg --install-new rettungsanker-*.txz` |
+| Alpine Linux | `.apk` | `sudo apk add --allow-untrusted ./rettungsanker-*.apk` |
+| FreeBSD 14 and 15 | `.pkg` | as `root`: `pkg install ./rettungsanker-*.pkg` |
+| any other, even without administrator rights | `Setup … .run` | make it executable and open it: a [wizard](https://github.com/rWin-exe/installwerk) guides you through the installation |
+| live system, or just to try it | `Portable … .tar.gz` | unpack it and start `./rettungsanker` |
+
+You can try everything safely with the exercise on the start page or with `rettungsanker practice`.
+
+<details>
+<summary>From the source code, and what the program needs</summary>
 
 ```sh
 git clone https://github.com/rWin-exe/rettungsanker.git
@@ -35,19 +60,9 @@ cd rettungsanker
 ./install.sh
 ```
 
-`install.sh` sets up the menu entry and the command for your user. If something is missing, it names the right command for Arch, Debian, Ubuntu, Fedora, openSUSE, Solus, Void Linux or FreeBSD. `./install.sh --uninstall` removes everything again.
+`install.sh` sets up the menu entry and the command for your user. If something is missing, it names the right command for your package manager; with `--get` it runs it as well. `./install.sh --uninstall` removes everything again. Without installation, `./rettungsanker` starts the program.
 
-It also works without installation:
-
-```sh
-./rettungsanker             # open the window
-./rettungsanker practice    # practise safely on an artificially damaged drive
-```
-
-<details>
-<summary>Requirements</summary>
-
-Python 3.11 or later with numpy 1.26 and Pillow 10 or later, a C compiler and polkit. The window also needs PyGObject, GTK 4.14 and libadwaita 1.5 or later, as included in Ubuntu 24.04, Debian 13 and Fedora 40; on older systems the command line works. smartmontools is recommended for the drives' own health data. Everything comes from the package manager.
+It needs Python 3.11 or later with numpy 1.26 and Pillow 10 or later, polkit and, for the source code, a C compiler. The window also needs PyGObject, GTK 4.14 and libadwaita 1.5 or later; on older systems the command line works. smartmontools is recommended for the drives' own health data.
 
 Two safeguards are missing on FreeBSD: the additional write protection at device level, which the system does not offer, and the warning if source and target share a USB dock.
 </details>

@@ -37,29 +37,29 @@ commands = ["rettungsanker"]
 # Die Namen sind mit den Verzeichnissen der Distributionen abgeglichen, und jedes Paket wird dort wirklich installiert.
 [requirements]
 deb = [
-  "python3 (>= 3.11)", "python3-numpy (>= 1:1.26)", "python3-pil (>= 10)", "python3-gi (>= 3.48)",
+  "python3 (>= 3.11)", "python3-numpy (>= 1:1.26)", "python3-pil (>= 10)", "python3-gi (>= 3.46)",
   "gir1.2-gtk-4.0 (>= 4.14)", "gir1.2-adw-1 (>= 1.5)", "adwaita-icon-theme", "pkexec", "util-linux", "smartmontools",
 ]
 # Fedora und openSUSE verteilen GTK verschieden: Dort gehört die Beschreibung für Python zu einem eigenen Paket.
 rpm = [
-  "python3 >= 3.11", "python3-numpy >= 1.26", "(python3-pillow >= 10 or python3-Pillow >= 10)", "python3-gobject >= 3.48",
+  "python3 >= 3.11", "python3-numpy >= 1.26", "(python3-pillow >= 10 or python3-Pillow >= 10)", "python3-gobject >= 3.46",
   "gtk4 >= 4.14", "(typelib-1_0-Gtk-4_0 if libgtk-4-1)", "libadwaita >= 1.5", "(typelib-1_0-Adw-1 if libadwaita-1-0)",
   "adwaita-icon-theme", "/usr/bin/pkexec", "/usr/bin/lsblk", "smartmontools",
 ]
 pacman = [
-  "python>=3.11", "python-numpy>=1.26", "python-pillow>=10", "python-gobject>=3.48", "gtk4>=4.14", "libadwaita>=1.5",
+  "python>=3.11", "python-numpy>=1.26", "python-pillow>=10", "python-gobject>=3.46", "gtk4>=4.14", "libadwaita>=1.5",
   "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
 ]
 xbps = [
-  "python3>=3.11", "python3-numpy>=1.26", "python3-Pillow>=10", "python3-gobject>=3.48", "gtk4>=4.14", "libadwaita>=1.5",
+  "python3>=3.11", "python3-numpy>=1.26", "python3-Pillow>=10", "python3-gobject>=3.46", "gtk4>=4.14", "libadwaita>=1.5",
   "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
 ]
 eopkg = [
-  "python3 >= 3.11", "numpy >= 1.26", "python-pillow >= 10", "python-gobject >= 3.48", "libgtk-4 >= 4.14",
+  "python3 >= 3.11", "numpy >= 1.26", "python-pillow >= 10", "python-gobject >= 3.46", "libgtk-4 >= 4.14",
   "libadwaita >= 1.5", "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
 ]
 pisi = [
-  "python3 >= 3.11", "python3-numpy >= 1.26", "python3-pillow >= 10", "python3-pygobject3 >= 3.48", "gtk4 >= 4.14",
+  "python3 >= 3.11", "python3-numpy >= 1.26", "python3-pillow >= 10", "python3-pygobject3 >= 3.46", "gtk4 >= 4.14",
   "libadwaita >= 1.5", "icon-theme-adwaita", "polkit", "util-linux", "smartmontools",
 ]
 gpkg = [
@@ -73,7 +73,7 @@ slackware = [
   "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
 ]
 apk = [
-  "python3>=3.11", "py3-numpy>=1.26", "py3-pillow>=10", "py3-gobject3>=3.48", "gtk4.0>=4.14", "libadwaita>=1.5",
+  "python3>=3.11", "py3-numpy>=1.26", "py3-pillow>=10", "py3-gobject3>=3.46", "gtk4.0>=4.14", "libadwaita>=1.5",
   "adwaita-icon-theme", "cmd:pkexec", "cmd:lsblk", "smartmontools",
 ]
 # Die Namen enthalten die Fassung von Python, mit der die Pakete von FreeBSD gebaut sind.

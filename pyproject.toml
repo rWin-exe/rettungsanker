@@ -16,7 +16,7 @@ dynamic = ["version"]
 dependencies = ["numpy>=1.26", "Pillow>=10"]
 
 [project.optional-dependencies]
-oberflaeche = ["PyGObject>=3.48"]
+oberflaeche = ["PyGObject>=3.46"]
 
 [project.urls]
 Quelltext = "https://github.com/rWin-exe/rettungsanker"

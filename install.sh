@@ -47,7 +47,7 @@ case ${1:-} in
 esac
 
 # Wie die Pakete heißen. Viele Namen sind überall gleich.
-fenster="gtk4 libadwaita" symbole=adwaita-icon-theme compiler=gcc rechte=polkit laufwerke=util-linux sqlite='' vorher=''
+fenster="gtk4 libadwaita" symbole=adwaita-icon-theme compiler=gcc rechte=polkit laufwerke=util-linux sqlite='' vorher='' quelle=''
 if command -v apt; then
     holen="apt install" still="apt-get install -y" vorher="apt-get update -q"
     python=python3 numpy=python3-numpy pillow=python3-pil fenster="python3-gi gir1.2-gtk-4.0 gir1.2-adw-1" compiler="gcc libc6-dev" rechte=pkexec
@@ -56,6 +56,10 @@ elif command -v zypper; then
     python=python3 numpy=python3-numpy pillow=python3-Pillow fenster="python3-gobject typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1" rechte=pkexec
 elif command -v dnf; then
     holen="dnf install" still="dnf install -y" python=python3 numpy=python3-numpy pillow=python3-pillow fenster="python3-gobject $fenster"
+    # Red Hat und seine Verwandten haben Pillow nur in der Zusatzquelle EPEL. Unter Fedora bleibt %rhel stehen.
+    case $(rpm -E %rhel 2>/dev/null) in [0-9]*)
+        rpm -q epel-release || quelle="https://dl.fedoraproject.org/pub/epel/epel-release-latest-$(rpm -E %rhel).noarch.rpm" ;;
+    esac
 elif command -v eopkg; then
     holen="eopkg install" still="eopkg install -y" python=python3 numpy=numpy pillow=python-pillow fenster="python-gobject libgtk-4 libadwaita"
     compiler="gcc binutils glibc-devel linux-headers"
@@ -105,7 +109,7 @@ gibt_es 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$ordner/src/rettungsanke
 command -v pkexec >/dev/null || braucht "$rechte"
 [ "$(uname)" != Linux ] || command -v lsblk >/dev/null || braucht "$laufwerke"
 if [ -n "$fehlt" ] && [ $was = holen ]; then
-    befehl="${vorher:+$vorher && }$still$fehlt"
+    befehl="${vorher:+$vorher && }${quelle:+$still $quelle && }$still$fehlt"
     if [ -z "$still" ]; then exit 1
     elif [ "$(id -u)" = 0 ]; then sh -c "$befehl"
     else pkexec sh -c "$befehl"; fi
@@ -113,7 +117,9 @@ if [ -n "$fehlt" ] && [ $was = holen ]; then
 elif [ -n "$fehlt" ]; then
     sage "Es fehlen noch Programme. Bitte zuerst ausführen:" "Some programs are missing. Please run this first:"
     if [ -z "$holen" ]; then sage "  Mit der Paketverwaltung installieren:$fehlt" "  Install with the package manager:$fehlt"
-    elif [ "$(uname)" = Linux ]; then echo "  sudo $holen$fehlt"
+    elif [ "$(uname)" = Linux ]; then
+        if [ -n "$quelle" ]; then echo "  sudo $holen $quelle"; fi
+        echo "  sudo $holen$fehlt"
     else echo "  $holen$fehlt"; fi
     exit 1
 fi

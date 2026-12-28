@@ -9,6 +9,7 @@ case $datei in
 *.rpm)
     case $abbild in
     *suse*) holen="zypper -q --non-interactive install --allow-unsigned-rpm ./$datei" weg="zypper -q --non-interactive remove rettungsanker" ;;
+    almalinux*) holen="dnf install -q -y epel-release && dnf install -q -y ./$datei" weg="dnf remove -q -y rettungsanker" ;;
     *) holen="dnf install -q -y ./$datei" weg="dnf remove -q -y rettungsanker" ;;
     esac ;;
 *.pkg.tar.zst) holen="pacman -Syu --noconfirm && pacman -U --noconfirm $datei" weg="pacman -R --noconfirm rettungsanker" ;;
@@ -17,9 +18,11 @@ case $datei in
     weg="xbps-remove -y rettungsanker" ;;
 *.eopkg) holen="eopkg update-repo && eopkg install -y $datei" weg="eopkg remove -y rettungsanker" ;;
 *.pisi)
-    # Skripte von Paketen führt ein Dienst aus, und den hat hier noch niemand gestartet.
+    # Skripte von Paketen führt ein Dienst aus, und den hat hier noch niemand gestartet. Dem Abbild fehlt ein Teil des
+    # Grundsystems. Den holte pisi sonst zuerst, aber in einer Reihenfolge, die nicht aufgeht.
     holen="mkdir -p /run/dbus /run/lock/subsys /run/lock/files.ldb && dbus-uuidgen --ensure && dbus-daemon --system"
-    holen="$holen && pisi add-repo -y pisi https://ftp.linux.org.tr/pisilinux/stable2/pisi-index.xml.xz && pisi install -y $datei"
+    holen="$holen && pisi add-repo -y pisi https://ftp.linux.org.tr/pisilinux/stable2/pisi-index.xml.xz"
+    holen="$holen && pisi upgrade -y --ignore-safety && pisi install -y --ignore-safety $datei"
     weg="pisi remove -y rettungsanker" ;;
 *.gpkg.tar)
     # Die Baupläne aller Pakete liegen in einem eigenen Abbild. Mit diesen Einstellungen gibt es alles fertig übersetzt.
@@ -42,7 +45,7 @@ case $datei in
 esac
 
 # Ohne Bildschirm kommt die Oberfläche genau bis zu dieser Meldung, wenn GTK und libadwaita da und neu genug sind.
-fenster="LANGUAGE=de rettungsanker oberflaeche | grep 'kein Bildschirm'"
+fenster="LANGUAGE=de rettungsanker oberflaeche > /tmp/fenster 2>&1 || cat /tmp/fenster; grep -q 'kein Bildschirm' /tmp/fenster"
 case $datei in *.txz) fenster=true ;; esac
 programm=/opt/rettungsanker/src/rettungsanker
 echo "$datei in $abbild"

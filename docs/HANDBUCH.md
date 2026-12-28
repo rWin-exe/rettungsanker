@@ -11,6 +11,8 @@
 
 Am besten machst du einmal die Übung („Erst einmal üben“). Dabei kann nichts passieren.
 
+**Installiere nichts auf dem Laufwerk, das gerettet werden soll.** Sind darauf Dateien gelöscht worden, könnte schon das sie überschreiben. Ist es das Laufwerk mit deinem System, starte ein Live-System von einem USB-Stick und nimm dort das Archiv zum Entpacken (`Rettungsanker-Portable-…`).
+
 ## Dateien retten
 
 1. **Laufwerk wählen.** Kranke Laufwerke melden sich manchmal erst nach einer Minute.
@@ -19,9 +21,9 @@ Am besten machst du einmal die Übung („Erst einmal üben“). Dabei kann nich
 4. **Vorgehen wählen.** Die Empfehlung richtet sich nach dem Zustand:
    - *Dateien auswählen* bei verstreuten Schäden: lieber wenige wichtige Dateien als alles.
    - *Ganzes Laufwerk sichern*, solange es noch gut lesbar ist. Danach brauchst du das alte Laufwerk nicht mehr. Leere Bereiche belegen auf dem Ziel keinen Platz.
-   - *Verlorene Dateien suchen* bei gelöschten Dateien, nach dem Formatieren oder ohne lesbares Verzeichnis.
+   - *Verlorene Dateien suchen* bei gelöschten Dateien, nach dem Formatieren oder ohne lesbares Verzeichnis. Dabei findet das Programm auch frühere Dateisysteme.
 5. **Auswählen und starten.** „Eigene Dateien vorschlagen“ kreuzt Desktop, Dokumente, Bilder usw. an. Mehrere Partitionen, etwa C: und D:, rettest du nacheinander: Oben links lässt sich die Partition wechseln, und ab der zweiten bekommt jede im Ergebnis einen eigenen Ordner, zum Beispiel `Partition 4 (Daten)`. Mit der Tastatur: Leertaste kreuzt an, Pfeil rechts und links klappen auf und zu, Buchstaben springen zum nächsten passenden Namen.
-6. **Laufen lassen.** Der Rechner geht dabei nicht in den Ruhezustand. Anhalten geht jederzeit. Das alte Laufwerk ist bis zum nächsten Anstecken schreibgeschützt. Fällt es aus, wartet das Programm bis zu 15 Minuten auf seine Rückkehr.
+6. **Laufen lassen.** Der Rechner geht dabei nicht in den Ruhezustand. Anhalten geht jederzeit. Das alte Laufwerk ist bis zum nächsten Anstecken schreibgeschützt. Fällt es aus, wartet das Programm bis zu 15 Minuten auf seine Rückkehr. Du musst nicht davor sitzen bleiben: Der Desktop meldet, wenn die Rettung fertig ist oder das Laufwerk Hilfe braucht. Fertige Dateien liegen nach wenigen Sekunden an ihrem Platz, und „Bericht ansehen“ zeigt den Stand schon unterwegs.
 
 Am Ende liegen im Rettungsordner:
 
@@ -29,15 +31,19 @@ Am Ende liegen im Rettungsordner:
 |---|---|
 | `1_Vollständig` | Dateien, die Byte für Byte dem Original entsprechen |
 | `2_Repariert` | benutzbare Fassungen; ein Teil ist berechnet oder aus Kopien ergänzt |
-| `3_Beschädigt` | Rohfassungen mit Lücken (Nullen). Bitte aufheben, falls später mehr lesbar wird |
+| `3_Beschädigt` | Rohfassungen mit Lücken (Nullen) und Funde, deren Inhalt nachweislich nicht mehr stimmt. Bitte aufheben, falls später mehr lesbar wird |
 | `BERICHT.html` | alle Dateien mit Zustand, durchsuchbar |
+
+Bei gelöschten Dateien, Funden der Suche und früheren Dateisystemen kann der Platz inzwischen anders benutzt sein. Das Programm prüft sie deshalb am Inhalt. Was sich weder bestätigen noch widerlegen lässt, heißt im Bericht „ungewiss“ und liegt bei den vollständigen: bitte einmal ansehen.
 
 **Kopiere die wichtigen Dateien danach auf ein zweites Laufwerk.** Der ganze Rettungsordner darf umziehen; fortsetzen lässt er sich auch am neuen Ort. Wurde aus einer Abbilddatei gerettet, die daneben liegt, zieht sie am besten mit um.
 
 ## Mehr herausholen
 
-- **Gelöschte Dateien:** In der Dateiauswahl unter „Gelöschte Dateien …“, bei NTFS, FAT und exFAT mit Namen und Ordner, auch wenn der ganze Ordner gelöscht wurde. Der Bericht nennt, wenn ihr Platz schon neu vergeben und der Inhalt deshalb wahrscheinlich überschrieben ist.
-- **Verlorene Dateien suchen:** Durchsucht wird alles, was zu keiner vorhandenen Datei gehört, auch gelöschte und unlesbare Partitionen. Auf der Befehlszeile nimmt `--ueberall` die vorhandenen Dateien dazu, `--partition` beschränkt die Suche.
+- **Gelöschte Dateien:** In der Dateiauswahl unter „Gelöschte Dateien …“, mit Namen und Ordner, auch wenn der ganze Ordner gelöscht wurde. Bei NTFS, FAT und exFAT stehen sie noch im Verzeichnis, bei ext3 und ext4 im Journal, das nur die letzten Änderungen kennt: Dort zählt jede Stunde. ext2 hat keines. Der Bericht nennt, wenn ihr Platz schon neu vergeben und der Inhalt deshalb wahrscheinlich überschrieben ist.
+- **Verlorene Dateien suchen:** Durchsucht wird alles, was zu keiner vorhandenen Datei gehört, auch gelöschte und unlesbare Partitionen. Die Suche erkennt rund 80 Dateiarten an ihrem Aufbau und setzt zerstückelte Dateien zusammen, wenn das Dazwischen zu anderen Funden gehört. Die Ergebnisse liegen in `Ohne Verzeichnis`, geordnet nach Art und Jahr; Aufnahmezeit und Titel aus dem Inhalt werden zum Namen. Auf der Befehlszeile nimmt `--ueberall` die vorhandenen Dateien dazu, `--partition` beschränkt die Suche.
+- **Nach dem Formatieren:** Von NTFS, FAT, exFAT und ext bleibt beim schnellen Formatieren fast alles stehen, bis neue Dateien dorthin kommen. Die Suche sammelt diese Reste ein. Findet sie ein früheres Dateisystem, steht es danach bei den Partitionen („Frühere Dateisysteme ansehen“, auf der Befehlszeile `dateien`), und seine Dateien lassen sich mit Namen und Ordnern auswählen wie alle anderen. Gelöschte Partitionen erscheinen dort meist sofort, ganz ohne Suche.
+- **Tote Bereiche:** Ein defekter Lesekopf oder ein Kratzer macht oft viele Gigabyte am Stück unlesbar. Das Programm liest deshalb zuerst alles andere, dann die Ränder solcher Bereiche, und geht nur hinein, wenn Stichproben etwas Lesbares finden. Was ausgelassen wurde, steht im Bericht. „Ausgelassene Fehlerzonen trotzdem lesen“ oder `--gruendlich` holt es nach; das kann Tage dauern und belastet das Laufwerk.
 - **Kaputte Stellen weiter versuchen:** Bei SSDs, die lange ohne Strom lagen, kommen manche Stellen erst nach mehreren Versuchen zurück. Hat das Laufwerk 512-Byte-Sektoren, werden sie in gescheiterten 4-KB-Stücken zusätzlich einzeln gelesen; nur die wirklich unlesbaren bleiben Lücke.
 - **Mit einer alten Sicherung vergleichen:** Findet Kopien derselben Dateien auch unter anderem Namen und füllt damit Lücken. Stellen, an denen die Kopie nur Nullen enthält, gelten nicht als Beleg: Sie könnten dort ebenfalls fehlen. Was einmal ergänzt ist, bleibt erhalten, auch wenn die Sicherung später nicht mehr angeschlossen ist.
 - **Vorhandenes ddrescue-Abbild weiterverwenden:** Ein Abbild von `ddrescue` lässt sich mit seinem Mapfile öffnen (`--karte /pfad/abbild.mapfile`). Nur Bereiche, die im Mapfile mit `+` abgeschlossen sind, gelten als gelesen; Lücken werden nie als Nullen gewertet, auch nicht beim späteren Fortsetzen. Liegt das Mapfile neben dem Abbild, weist das Programm darauf hin; in der Oberfläche fragt es, ob es das Mapfile verwenden soll, und über `Abbild mit Mapfile öffnen …` lässt es sich ausdrücklich auswählen. Umgekehrt legt `abbild --datei` neben der Abbilddatei ein Mapfile ab, das auch ddrescue lesen kann. Solange sie noch nicht fertig ist, endet ihr Name auf `.part`.
@@ -81,7 +87,7 @@ rettungsanker reparieren foto.jpg brief.docx --nach repariert
 rettungsanker pruefen *.png *.zip
 ```
 
-`Strg+C` hält an und sichert den Stand; `weiter` setzt auch eine Suche oder ein Abbild fort, samt der Abbilddatei aus `--datei`. `--karte` gilt bei einer Abbilddatei und übernimmt die Zustände aus einem ddrescue-Mapfile. `bericht --json` oder `--csv` liefert die Dateiliste maschinenlesbar, mit SHA-256 je vorhandener Ergebnisdatei. `**` steht für beliebig viele Ordner. `rettungsanker BEFEHL --help` erklärt alle Angaben.
+`Strg+C` hält an und sichert den Stand; `weiter` setzt auch eine Suche oder ein Abbild fort, samt der Abbilddatei aus `--datei`. `bericht` geht auch, während eine Rettung läuft, und verändert nichts. Endet ein längerer Vorgang oder fällt das Laufwerk aus, meldet es der Desktop, außer mit `--ohne-meldungen`. `--karte` gilt bei einer Abbilddatei und übernimmt die Zustände aus einem ddrescue-Mapfile. `bericht --json` oder `--csv` liefert die Dateiliste maschinenlesbar, mit SHA-256 je vorhandener Ergebnisdatei. `**` steht für beliebig viele Ordner. `rettungsanker BEFEHL --help` erklärt alle Angaben.
 
 ## Sprache
 
@@ -98,7 +104,8 @@ Befehle und Angaben haben in beiden Sprachen einen Namen, etwa `retten --ziel` u
 - **Noch nicht unterstützt:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, LVM, RAID, Windows-Speicherplätze, von Windows gepackte Systemdateien (CompactOS), Schattenkopien, Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. HEIC-Dateien lassen sich nicht reparieren, progressive JPEGs nur einfach.
 - **SQLite-Datenbanken** (etwa von Browsern, Messengern und Fotoverwaltungen) werden nicht repariert. Aus der Rohfassung in `3_Beschädigt` holt das Programm `sqlite3` von [sqlite.org](https://sqlite.org/download.html) meist alles Lesbare heraus: `sqlite3 kaputt.sqlite .recover | sqlite3 neu.sqlite`. Was sich keiner Tabelle zuordnen lässt, steht danach in `lost_and_found`. Manchen Paketen fehlt `.recover`, etwa dem von Ubuntu 24.04.
 - **Unter FreeBSD** gibt es keinen zusätzlichen Schreibschutz auf Geräteebene (bitte das Laufwerk während der Rettung nicht einhängen) und keine Warnung vor einem gemeinsamen USB-Dock.
-- **Die Suche ohne Verzeichnis** findet nur zusammenhängend gespeicherte Dateien, ohne Namen und Ordner.
+- **Die Suche ohne Verzeichnis** kennt weder Namen noch Ordner, außer ein früheres Dateisystem nennt sie noch. Zerstückelte Dateien gelingen nicht immer: Liegt ein Stück vor dem Anfang oder steht dazwischen etwas, das sich nicht erkennen lässt, ist der Rest verloren.
+- **Gelöschtes bei ext3 und ext4** steht nur so lange im Journal, bis neuere Änderungen es überschreiben. Danach und bei ext2 hilft nur die Suche.
 - **Gelöschte Dateien auf SSDs** sind meist schon nach Minuten endgültig weg (TRIM).
 
 ## Wenn etwas nicht klappt
@@ -112,6 +119,32 @@ Befehle und Angaben haben in beiden Sprachen einen Namen, etwa `retten --ziel` u
 | „… hat einen anderen Inhalt als das in dieser Sitzung“ | Es ist ein anderes Laufwerk. Viele USB-Adapter melden für jedes denselben Namen |
 | „Das Ziel ist voll“ | Platz schaffen und fortsetzen, oder den Rettungsordner auf ein größeres Laufwerk kopieren und dort fortsetzen |
 | „Zur Sicherheit angehalten: Auf dem Ziellaufwerk …“ | Das Ziel wird selbst krank. Rettungsordner auf ein anderes Laufwerk kopieren und dort fortsetzen |
-| „Für die Oberfläche fehlen GTK 4 und libadwaita“ | `./install.sh` im Programmordner nennt die fehlenden Pakete |
+| „Für die Oberfläche fehlen GTK 4 und libadwaita“ | Den genannten Befehl ausführen. Mit einem Paket deiner Distribution kann das nicht passieren |
 
 Was genau passiert ist, steht im Rettungsordner in `protokoll.log`.
+
+## Installieren und aktualisieren
+
+Welche Datei zu welchem System gehört, steht in der [Übersicht](../README.md#installation). Eine neue Version installierst du genauso über die alte; angefangene Rettungen gehen mit ihr weiter. Für ARM-Prozessoren gibt es eigene Dateien (`arm64` oder `aarch64`, bei Gentoo die mit `-2` am Ende). Ob eine Datei unversehrt angekommen ist, zeigt `sha256sum -c SHA256SUMS --ignore-missing`.
+
+Die Pakete legen das Programm nach `/opt/rettungsanker` (FreeBSD: `/usr/local/lib/rettungsanker`). Dort kann es nur der Administrator ändern, auch das kleine Hilfsprogramm, das nach der Passwortabfrage Laufwerke zum Lesen öffnet. Bei einer Installation im eigenen Benutzerordner fehlt dieser Schutz.
+
+### Gentoo
+
+Portage installiert fertige Pakete nur aus seinem eigenen Ordner:
+
+```sh
+sudo install -Dt /var/cache/binpkgs/app-misc/rettungsanker rettungsanker-*-1.gpkg.tar
+sudo emaint binhost --fix
+sudo emerge --usepkg app-misc/rettungsanker
+```
+
+Bei jeder Aktualisierung des Systems erwähnt Portage danach, dass es für dieses Paket keinen Bauplan kennt. Das ist nur ein Hinweis.
+
+### Slackware
+
+Gemeint ist Slackware-current; Slackware 15.0 hat ein zu altes Python. Fehlt etwas, nennt es das Paket beim Installieren. Bei einer vollständigen Installation, wie Slackware sie empfiehlt, ist alles da.
+
+### Assistent
+
+Der Assistent (`….run`) installiert nur für dich oder für alle. Fehlende Programme holt er auf Wunsch über die Paketverwaltung. Klappt das nicht, sagt Rettungsanker beim Start, welcher Befehl fehlt. Entfernen lässt es sich im Anwendungsmenü über das Menü des Eintrags oder mit `./Rettungsanker-Setup-….run --uninstall`.

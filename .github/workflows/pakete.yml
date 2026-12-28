@@ -95,8 +95,8 @@ jobs:
           rettungsanker --version
           LANGUAGE=de rettungsanker oberflaeche | grep 'kein Bildschirm'
           mkdir ziel && rettungsanker ueben --ziel ziel
-          sudo fertig/*-linux-x64.run --uninstall --silent --scope machine
-          test ! -e /opt/rettungsanker
+          sudo fertig/*-linux-x64.run --uninstall --silent --scope machine --log weg.log || { cat weg.log; exit 1; }
+          test ! -e /opt/rettungsanker || { cat weg.log; ls -lR /opt/rettungsanker; exit 1; }
       - run: |
           tar xzf fertig/*Portable*-linux-x64.tar.gz
           cd Rettungsanker*/ && ./rettungsanker --version && ./install.sh && ~/.local/bin/rettungsanker laufwerke
