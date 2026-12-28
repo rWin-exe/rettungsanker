@@ -40,12 +40,11 @@ def _extend(x: np.ndarray, n: int) -> np.ndarray:
 
 def bridge(left: np.ndarray, right: np.ndarray, n: int, rate: int) -> np.ndarray:
     """n fehlende Werte zwischen left und right berechnen."""
-    if not len(left) and not len(right):
-        return np.zeros(n)
-    a = _extend(left, n) if len(left) else None
-    b = _extend(right[::-1], n)[::-1] if len(right) else None
-    fade = np.cos(np.linspace(0, np.pi / 2, n)) ** 2
-    y = a * fade if b is None else b * (1 - fade) if a is None else a * fade + b * (1 - fade)
+    y, fade = np.zeros(n), np.cos(np.linspace(0, np.pi / 2, n)) ** 2
+    if len(left):
+        y += _extend(left, n) * fade
+    if len(right):
+        y += _extend(right[::-1], n)[::-1] * (1 - fade)
     if n > rate * 0.026:  # längere Lücken klingen besser, wenn sie zur Mitte leiser werden
         y = y * (1 - 0.85 * np.sin(np.linspace(0, np.pi, n)) ** 2)
     return y

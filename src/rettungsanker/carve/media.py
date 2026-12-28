@@ -241,8 +241,8 @@ def transport_stream(v: View) -> Shape | None:
             return Shape(o, ext=ext, open_end=True, checked=o - size, loose=True)
         # nur ein kurzes Stück; acht Pakete mit glaubhaftem Kopf sind aber kein Zufall
         heads = [v(lead + k * size + 1, 3) for k in range(8)]
-        good = all(not h[0] & 0x80 and h[2] & 0x30 for h in heads) and len(set(heads)) > 2
-        return Shape(0, False, ext, loose=True) if good else None
+        real = all(not h[0] & 0x80 and h[2] & 0x30 for h in heads) and len(set(heads)) > 2
+        return Shape(0, False, ext, loose=True) if real else None
     return None
 
 
