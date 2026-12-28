@@ -730,6 +730,7 @@ class Seiten(Fenster):
         es noch.
         """
         self.addCleanup(locale.setlocale, locale.LC_MESSAGES, locale.setlocale(locale.LC_MESSAGES))
+        locale.setlocale(locale.LC_MESSAGES, "C.UTF-8")  # irgendeine andere als die, die gleich gelten soll
         self.addCleanup(language.use, "de")
         self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.tmp / "config"), "LANGUAGE": "de"}))
 

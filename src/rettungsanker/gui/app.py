@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
-import locale
 from collections.abc import Callable
 from pathlib import Path
 
@@ -19,20 +17,9 @@ ICONS = Path(__file__).resolve().parents[3] / "daten"
 HOME = "https://github.com/rWin-exe/rettungsanker"
 
 
-def localise() -> None:
-    """GTK und das Betriebssystem sprechen die Sprache des Systems. Ist hier eine andere eingestellt, sollen sie ihr
-    folgen, etwa im Dateidialog.
-    """
-    names = {"de": ("de_DE.UTF-8", "de_AT.UTF-8", "de_CH.UTF-8"), "en": ("C",)}.get(language.current, ())
-    for name in ("", *names) if language.current == language.system() else names:  # "" ist die des Systems
-        with contextlib.suppress(locale.Error):  # auf diesem Rechner nicht eingerichtet
-            locale.setlocale(locale.LC_MESSAGES, name)
-            return
-
-
 def prepare() -> None:
     """Farben, Symbole und Sprache einrichten; einmal vor dem ersten Fenster"""
-    localise()
+    language.localise()
     load_css()
     Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(ICONS))
 

@@ -90,6 +90,7 @@ class StartPage(Page):
     def _speak(self, b: Gtk.ToggleButton, code: str) -> None:
         if b.get_active():
             language.choose(code)
+            language.localise()
             self.flow.restart()
 
 

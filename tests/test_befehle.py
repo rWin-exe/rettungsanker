@@ -383,17 +383,18 @@ class Befehle(unittest.TestCase):
         from rettungsanker.core import workshop
 
         o = io.BytesIO()
-        with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as z:
+        with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
             z.writestr("a.txt", b"hallo " * 5000)
             with z.open("null.bin", "w") as f:
-                for _ in range(40):
+                for _ in range(128):
                     f.write(bytes(8 << 20))
         d = bytearray(o.getvalue())
         at = d.find(b"a.txt") + 10
         d[at : at + 20] = bytes(20)
         (self.tmp / "bombe.zip").write_bytes(d)
         (self.tmp / "b.png").write_bytes(hilfe.punch(encode(desktop(), "PNG"), [5])[0])
-        with mock.patch.object(workshop, "_share", lambda total, workers: 500 << 20):
+        # unter FreeBSD belegt schon numpy mehrere Hundert MB Adressraum
+        with mock.patch.object(workshop, "_share", lambda total, workers: 1 << 30):
             one, two = workshop.repair_files([self.tmp / "bombe.zip", self.tmp / "b.png"], gaps=[(4096, 8192)])
         self.assertIsNone(one.target)
         self.assertIn("Arbeitsspeicher", one.reason)

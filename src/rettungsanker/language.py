@@ -7,7 +7,9 @@ Für eine weitere Sprache genügen eine Tabelle wie in english.py und die Eintr�
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import locale
 import os
 import re
 from pathlib import Path
@@ -49,8 +51,8 @@ def system() -> str:
     """Sprache des Systems, gesucht in derselben Reihenfolge wie bei gettext. Wer keine der vorhandenen eingestellt hat,
     bekommt Englisch.
     """
-    locale = next(filter(None, map(os.environ.get, ("LC_ALL", "LC_MESSAGES", "LANG"))), "")
-    codes = (re.split("[_.@]", x)[0].casefold() for x in [*os.environ.get("LANGUAGE", "").split(":"), locale])
+    lang = next(filter(None, map(os.environ.get, ("LC_ALL", "LC_MESSAGES", "LANG"))), "")
+    codes = (re.split("[_.@]", x)[0].casefold() for x in [*os.environ.get("LANGUAGE", "").split(":"), lang])
     return next((x for x in codes if x in NAMES), "en")
 
 
@@ -80,6 +82,17 @@ def choose(code: str) -> None:
         _choice().write_text(code + "\n", encoding="utf-8")
     except (OSError, RuntimeError):
         pass  # dann gilt sie nur bis zum Beenden
+
+
+def localise() -> None:
+    """GTK und das Betriebssystem sprechen die Sprache des Systems. Ist hier eine andere eingestellt, sollen sie ihr
+    folgen, etwa im Dateidialog.
+    """
+    names = {"de": ("de_DE.UTF-8", "de_AT.UTF-8", "de_CH.UTF-8"), "en": ("C",)}.get(current, ())
+    for name in ("", *names) if current == system() else names:  # "" ist die des Systems
+        with contextlib.suppress(locale.Error):  # auf diesem Rechner nicht eingerichtet
+            locale.setlocale(locale.LC_MESSAGES, name)
+            return
 
 
 def word(text: str, code: str) -> str:
