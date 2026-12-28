@@ -4,8 +4,11 @@ import json
 import os
 import random
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,7 +17,7 @@ import hilfe  # noqa: F401 – richtet den Suchpfad ein
 
 from rettungsanker import helper
 from rettungsanker.core import devices, freebsd, health
-from rettungsanker.core.privileges import Access
+from rettungsanker.core.privileges import HELPER, Access
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.session import Session
 from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
@@ -185,6 +188,74 @@ class Laufwerke(unittest.TestCase):
             with mock.patch.object(os, "access", lambda *_: False), self.assertRaisesRegex(SafetyError, "geschrieben"):
                 devices.check_target(folder / "neu", source)
 
+    def test_moegliche_ziele(self):
+        """Ungeeignetes steht mit dem Grund dabei, statt zu fehlen."""
+        good, full, own = (
+            devices.Drive(
+                f"/dev/sd{x}", 1 << 40, name, partitions=[devices.Partition(f"/dev/sd{x}1", 1, "ext4", label, [at])]
+            )
+            for x, name, label, at in (
+                ("b", "Toshiba", "Sicherung", "/run/media/ich/Sicherung"),
+                ("c", "Stick", "", "/media/ich/VOLL"),
+                ("d", "System", "", "/"),
+            )
+        )
+
+        def check(folder, source):
+            if "VOLL" in str(folder):
+                raise SafetyError("In /media/ich/VOLL darf nicht geschrieben werden.")
+            if folder == Path.home():
+                return devices.TargetCheck(5, ["Auf dem Ziel sind nur noch 5 Bytes frei."])
+            return devices.TargetCheck(3 << 40)
+
+        with (
+            mock.patch.object(devices, "drives", lambda: [good, full, own]),
+            mock.patch.object(devices, "check_target", check),
+        ):
+            found = devices.places(None)
+        self.assertEqual(
+            [(str(x.folder), x.title, x.note, x.usable) for x in found],
+            [
+                ("/run/media/ich/Sicherung", "Sicherung auf Toshiba", "3,3 TB frei", True),
+                ("/media/ich/VOLL", "VOLL auf Stick", "In /media/ich/VOLL darf nicht geschrieben werden.", False),
+                (
+                    str(Path.home()),
+                    "Persönlicher Ordner auf diesem Rechner",
+                    "Auf dem Ziel sind nur noch 5 Bytes frei.",
+                    True,
+                ),
+            ],
+        )
+
+    def test_aushaengen(self):
+        drive = devices.Drive(
+            "/dev/sdx",
+            1,
+            "Alt",
+            partitions=[devices.Partition("/dev/sdx1", 1, "ntfs", "", ["/run/media/ich/A", "/mnt/b"])],
+        )
+        done = subprocess.CompletedProcess([], 0, "", "")
+        for tool, want in (
+            (True, [["udisksctl", "unmount", "--no-user-interaction", "-b", "/dev/sdx1"]]),
+            (False, [["umount", "/run/media/ich/A"], ["umount", "/mnt/b"]]),
+        ):
+            with (
+                mock.patch.object(devices.shutil, "which", lambda _, tool=tool: tool),
+                mock.patch.object(devices.subprocess, "run", return_value=done) as run,
+            ):
+                devices.unmount(drive)
+            self.assertEqual([c.args[0] for c in run.call_args_list], want)
+        for outcome, words in (
+            (subprocess.TimeoutExpired("umount", 120), "antwortet nicht"),
+            (subprocess.CompletedProcess([], 1, "", "target is busy\n"), "target is busy"),
+            (subprocess.CompletedProcess([], 1, "", ""), "benutzt das Laufwerk noch"),
+        ):
+            with (
+                mock.patch.object(devices.subprocess, "run", side_effect=[outcome]),
+                self.assertRaisesRegex(RettungError, words),
+            ):
+                devices.unmount(drive)
+
     def test_urteil(self):
         self.assertEqual(health.judge(attributes(a5=0, a197=0)).level, health.GOOD)
         worn = health.judge(attributes(a5=0, a197=24, a198=24))
@@ -288,11 +359,35 @@ class Hilfsprogramm(unittest.TestCase):
             self.assertFalse(t.is_alive(), "endet, wenn die Gegenseite auflegt")
 
     def test_als_eigener_prozess(self):
-        import sys
-
-        from rettungsanker.core.privileges import HELPER
-
         a = Access([sys.executable, "-I", str(HELPER)])
+        self.assertEqual(a.ask("hallo", "")[0]["version"], helper.VERSION)
+        a.close()
+
+    def test_nicht_laenger_auf_das_passwort_warten(self):
+        """Wer abbricht, während das Passwortfenster offen ist, blockierte sonst jeden weiteren Versuch."""
+        a = Access(["sleep", "60"])
+        failed = []
+
+        def ask():
+            try:
+                a.ask("hallo", "")
+            except RettungError as e:
+                failed.append(str(e))
+
+        t = threading.Thread(target=ask)
+        start = time.monotonic()
+        t.start()
+        while not a._asking:
+            time.sleep(0.01)
+        process = a._process
+        a.give_up()
+        t.join(10)
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertIn("Passwort", failed[0])
+        self.assertIsNotNone(process.wait(5), "das Passwortfenster muss mit verschwinden")
+        a._command = [sys.executable, "-I", str(HELPER)]
+        self.assertEqual(a.ask("hallo", "")[0]["version"], helper.VERSION, "danach geht es ganz normal")
+        a.give_up()  # läuft schon: nichts aufzugeben
         self.assertEqual(a.ask("hallo", "")[0]["version"], helper.VERSION)
         a.close()
 

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import itertools
 import queue
+import sqlite3
 import threading
 import traceback
 from collections.abc import Callable
+from typing import TypeVar
 
 from gi.repository import GLib
 
@@ -14,55 +16,89 @@ from ..errors import Cancelled, RettungError, SourceGone
 from ..language import os_error, tr
 
 NOW, NORMAL, LATER = 0, 1, 9
+T = TypeVar("T")
+
+
+def in_window(call: Callable[..., object], *args: object) -> None:
+    """Aus einem anderen Thread: call(*args) im Thread der Oberfläche ausführen"""
+    GLib.idle_add(lambda: call(*args) and False)
 
 
 class Worker:
-    def __init__(self) -> None:
+    """Nimmt Aufträge an und meldet ihr Ergebnis im Thread der Oberfläche.
+
+    Nach forget() meldet sich keiner der bisherigen Aufträge mehr, auch keiner, der gerade läuft oder eben fertig
+    geworden ist. Sonst könnte ein längst verlassener Vorgang noch die Seite wechseln.
+    """
+
+    def __init__(self, name: str = "Rettung") -> None:
         self._queue: queue.PriorityQueue = queue.PriorityQueue()
         self._order = itertools.count()
         self._generation = 0
-        threading.Thread(target=self._run, daemon=True, name="Rettung").start()
+        threading.Thread(target=self._run, daemon=True, name=name).start()
 
     def submit(
         self,
-        work: Callable[[], object],
-        done: Callable[[object], None] | None = None,
-        failed: Callable[[str], None] | None = None,
+        work: Callable[[], T],
+        done: Callable[[T], object] = lambda result: None,
+        failed: Callable[[str], object] = lambda text: None,
+        *,
         priority: int = NORMAL,
+        discard: Callable[[T], object] | None = None,
     ) -> None:
-        """work läuft im Hintergrund; done und failed werden im Oberflächen-Thread aufgerufen."""
-        self._queue.put((priority, next(self._order), self._generation, work, done, failed))
+        """work läuft im Hintergrund, danach folgt done(Ergebnis) oder failed(Meldung). Die Meldung ist leer, wenn der
+        Anwender angehalten hat. discard(Ergebnis) räumt im Hintergrund auf, wenn es niemand mehr haben will.
+        """
+        self._queue.put((priority, next(self._order), self._generation, work, done, failed, discard))
 
     def forget(self) -> None:
-        """Noch nicht begonnene Arbeiten verwerfen (z. B. beim Verlassen einer Seite)."""
         self._generation += 1
 
     def _run(self) -> None:
         while True:
-            _, _, generation, work, done, failed = self._queue.get()
+            _, _, generation, work, done, failed, discard = self._queue.get()
             if generation != self._generation:
                 continue
             try:
                 result = work()
             except Cancelled:
-                self._report(failed, "")
+                self._report(generation, failed, "")
             except SourceGone:
                 self._report(
+                    generation,
                     failed,
                     tr(
                         "Das Laufwerk antwortet nicht mehr. Der Stand ist gespeichert. Bitte Kabel und Strom prüfen und danach die Rettung fortsetzen."
                     ),
                 )
+            except sqlite3.Error as e:
+                self._report(
+                    generation,
+                    failed,
+                    tr(
+                        "Der Stand der Rettung lässt sich nicht speichern ({}). Ist das Ziel voll oder schreibgeschützt?",
+                        e,
+                    ),
+                )
             except (RettungError, OSError) as e:
-                self._report(failed, str(e) if isinstance(e, RettungError) else os_error(e))
+                self._report(generation, failed, str(e) if isinstance(e, RettungError) else os_error(e))
             except Exception as e:  # noqa: BLE001 – ein Programmfehler darf die Oberfläche nicht lahmlegen
                 traceback.print_exc()
-                self._report(failed, tr("Unerwarteter Fehler: {}: {}", type(e).__name__, e))
+                self._report(generation, failed, tr("Unerwarteter Fehler: {}: {}", type(e).__name__, e))
             else:
-                if done:
-                    GLib.idle_add(lambda d=done, r=result: d(r) and False)
+                self._report(generation, done, result, discard)
 
-    @staticmethod
-    def _report(failed: Callable[[str], None] | None, text: str) -> None:
-        if failed:
-            GLib.idle_add(lambda: failed(text) and False)
+    def _report(
+        self,
+        generation: int,
+        call: Callable[[T], object],
+        value: T,
+        discard: Callable[[T], object] | None = None,
+    ) -> None:
+        def deliver() -> None:  # erst hier prüfen: Bis dahin kann der Anwender die Seite verlassen haben
+            if generation == self._generation:
+                call(value)
+            elif discard:
+                self.submit(lambda: discard(value), priority=NOW)
+
+        in_window(deliver)

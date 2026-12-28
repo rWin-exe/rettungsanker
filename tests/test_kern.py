@@ -4,12 +4,13 @@ import hashlib
 import random
 import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 import hilfe  # noqa: F401 – richtet den Suchpfad ein
 
-from rettungsanker.core.blockmap import BlockMap
+from rettungsanker.core.blockmap import CHUNK, BlockMap
 from rettungsanker.core.reader import Reader, SpeedModel
 from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
 from rettungsanker.errors import Cancelled, RettungError, Unreadable
@@ -146,6 +147,29 @@ class Kern(unittest.TestCase):
         self.assertGreaterEqual(m.best(256), 64)
         m.fail_rate, m.t_fail = 0.09, 2.5  # gemessen an der SSD aus der ersten Rettung
         self.assertEqual(m.best(256), 1)
+
+    def test_karte_zum_anzeigen(self):
+        """Die Anzeige rechnet im Fenster. Bei 2 TB mit verstreuten Schäden stand es dafür alle 1,5 Sekunden fast 0,7
+        Sekunden still.
+        """
+        m = BlockMap(3 * CHUNK + 100)
+        m.mark_ok(0, CHUNK)
+        m.mark_bad_range(CHUNK, CHUNK // 2)
+        m.mark_ok(3 * CHUNK, 100)
+        self.assertEqual(m.summary(4).tolist(), [[1, 0, 0], [0, 0.5, 0.5], [0, 0, 1], [1, 0, 0]])  # je ein Abschnitt
+        fine = m.summary((3 * CHUNK + 100) // 4)
+        self.assertEqual(fine[:1024].tolist(), [[1, 0, 0]] * 1024)
+        self.assertEqual(fine[1024:1536].tolist(), [[0, 1, 0]] * 512)
+        for got, want in zip(m.summary(1)[0], (CHUNK + 100, CHUNK // 2, CHUNK // 2 + CHUNK)):
+            self.assertAlmostEqual(float(got), want / m.blocks, 6)
+        self.assertEqual(BlockMap(1).summary(3).tolist(), [[0, 0, 1]] * 3)
+        large = BlockMap(int(2e12) // BLOCK)
+        for c in range(0, large.blocks // CHUNK, 7):
+            large.mark_bad(c * CHUNK + 5)
+        start = time.perf_counter()
+        parts = large.summary(630)
+        self.assertLess(time.perf_counter() - start, 0.05)
+        self.assertAlmostEqual(float(parts[:, 1].mean()), 1 / 7 / CHUNK, 6)
 
     def test_mapfile_aller_ddrescue_versionen(self):
         """Kopfzeilen, wie sie GNU ddrescue 1.17, 1.19, 1.22 und 1.30 wirklich schreiben. Den ersten beiden fehlt in der

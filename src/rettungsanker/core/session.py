@@ -149,6 +149,7 @@ class Session:
             raise RettungError(tr("Die Sitzung ist beschädigt: Eintrag „{}“ lässt sich nicht lesen.", key)) from e
 
     def log(self, text: str, level: str = "info") -> None:
+        """level: info, warnung oder pause (nur solange auf das Laufwerk gewartet wird)"""
         assert self._log is not None
         self._log.write(f"{time.strftime(tr('%d.%m.%Y %H:%M:%S'))}  {tr(level).upper():7s} {text}\n")
         if self._observer:

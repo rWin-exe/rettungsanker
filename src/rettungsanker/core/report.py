@@ -41,8 +41,16 @@ class Line:
     file: str = ""
 
 
+def unrepaired(session: Session) -> int:
+    """So viele beschädigte Dateien hat noch keine Reparatur gesehen, etwa weil die Rettung vorher angehalten wurde."""
+    rows = session.db.execute(
+        "SELECT ausgabe FROM dateien WHERE zustand = ? AND ausgabe IS NOT NULL AND bewertung IS NULL", (PARTIAL,)
+    )
+    return sum(Path(o).is_file() for (o,) in rows)
+
+
 def meaning(session: Session, state: str) -> str:
-    if state == "beschädigt" and not session.get("nachbereitet"):
+    if state == "beschädigt" and unrepaired(session):
         return tr("mit Lücken, noch nicht repariert")
     return tr(MEANING[state])
 
@@ -92,6 +100,29 @@ def summary(items: list[Line]) -> list[tuple[str, int, int]]:
     for x in items:
         total[x.state] += x.size
     return [(s, count[s], total[s]) for s in ORDER if count[s]]
+
+
+@dataclass(slots=True)
+class Overview:
+    """Das Ergebnis in Kürze"""
+
+    states: list[tuple[str, int, int, str]]  # Zustand, Dateien, Bytes, Bedeutung
+    usable: int
+    wanted: int  # alle außer denen, die nur online liegen
+    unrepaired: int
+    improvable: list[str]  # Pfade, bei denen weiteres Lesen oder eine Kopie helfen kann
+
+
+def overview(session: Session) -> Overview:
+    items = lines(session)
+    states = summary(items)
+    return Overview(
+        [(s, n, total, meaning(session, s)) for s, n, total in states],
+        sum(n for s, n, _ in states if s in ("vollständig", "ergänzt", "repariert")),
+        sum(n for s, n, _ in states if s != ONLINE),
+        unrepaired(session),
+        [x.path for x in items if x.state in ("beschädigt", "repariert", "nicht gefunden")],
+    )
 
 
 def text(session: Session, items: list[Line] | None = None) -> str:

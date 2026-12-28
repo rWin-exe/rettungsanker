@@ -375,7 +375,7 @@ class FileRescue:
             assert out is not None
             self._add_to(ident, out, layout, node.mtime, gp.subtract(before, after), gp.total(after))
         self._stands[ident] = gp.total(after)
-        self._planned += self._effort(1, layout.size)
+        self._planned += self.reader.model.estimate(1, layout.size)
 
     def _located(self, node: Node, part: int, known: str | None, *, retry: bool) -> tuple[Layout, bool]:
         """Lage einer Datei: gemerkt oder neu bestimmt. Neu auch dann, wenn die gemerkte beschädigt ist oder ein Teil
@@ -558,14 +558,9 @@ class FileRescue:
         )
         if p.round <= 1:  # das Modell kennt weder Kopfbewegungen noch das Ziel: an der bisher gebrauchten Zeit eichen
             spent = now - self._began
-            p.remaining = self._effort(*g(OPEN)) * (
+            p.remaining = m.estimate(*g(OPEN)) * (
                 max(1.0, spent / self._planned) if spent > 5 and self._planned else 1.0
             )
         else:
             p.remaining = self._missing() / BLOCK * m.t_fail
         self._notify(p)
-
-    def _effort(self, files: int, size: int) -> float:
-        """Geschätzte Lesezeit in Sekunden"""
-        m = self.reader.model
-        return files * 1e-3 + size / BLOCK * (m.t_block + m.t_request / m.best(256) + m.fail_rate * m.t_fail)

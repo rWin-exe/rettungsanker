@@ -116,8 +116,8 @@ def size(n: float) -> str:
 
 
 def files(n: int, width: int = 0) -> str:
-    """ "1 Datei", "2 Dateien"; mit width für Spalten, in denen die Zahlen untereinander stehen"""
-    count = f"{n:{width}d}"
+    """ "1 Datei", "1.200 Dateien"; mit width für Spalten, in denen die Zahlen untereinander stehen"""
+    count = number(n).rjust(width)
     return (tr("{} Datei", count) if n == 1 else tr("{} Dateien", count)).ljust(width + 8 if width else 0)
 
 

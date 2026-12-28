@@ -10,6 +10,7 @@ import re
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 from .. import language
 from ..errors import Cancelled, RettungError, SafetyError, SourceGone, TargetError
@@ -29,6 +30,14 @@ from .session import Session, free_name, numbered, safe_name
 from .source import BLOCK, DeviceSource, ImageSource, MapfileSource, Source
 
 WATCH = 600  # so oft (Sekunden) wird das Ziellaufwerk überprüft
+
+
+class Opened(NamedTuple):
+    """Partition und, falls lesbar, ihr Dateisystem"""
+
+    volume: Volume
+    fs: FileSystem | None
+    reason: str = ""  # warum es nicht lesbar ist
 
 
 class Recovery:
@@ -61,7 +70,6 @@ class Recovery:
             and session.db.execute("SELECT count(*) FROM auswahl").fetchone()[0]
         ):
             session.set("partitionen", [[*used, ""]])  # Version 1.0.0 hielt Partitionen noch nicht auseinander
-        self.hint = ""  # warum eine Sitzung nur ohne Laufwerk geöffnet wurde
 
     # -- Beginn
     @classmethod
@@ -336,7 +344,7 @@ class Recovery:
             )
             if waiting
             else tr("Das Laufwerk ist wieder da, es geht weiter."),
-            "warnung",
+            "pause",
         )
 
     def _returned(self, node: str) -> None:
@@ -355,6 +363,16 @@ class Recovery:
     def _job(self, kind: str | None, **options: object) -> None:
         """Merken, was gerade läuft, damit 'weiter' an der richtigen Stelle fortsetzt."""
         self.session.set("auftrag", {"art": kind, **options} if kind else None)
+
+    @property
+    def practising(self) -> bool:
+        return self.session.get("herkunft") == "übung"
+
+    @property
+    def saved(self) -> bool:
+        """Wurde das ganze Laufwerk schon einmal gelesen, soweit es ging?"""
+        m = self.reader.map
+        return m.ok + m.bad == m.blocks
 
     @property
     def job(self) -> dict:
@@ -446,7 +464,12 @@ class Recovery:
         # leere Bereiche einer SSD antworten immer fehlerfrei und verfälschen das Bild
         if self.fs and (used := self.fs.used()):
             areas = used
-        p = health.probe(self.reader, seconds, areas=areas, on_step=on_step)
+
+        def step(p: health.Probe) -> None:
+            self.tick()  # sonst wirkte Anhalten erst nach der Leseprobe
+            on_step(p)
+
+        p = health.probe(self.reader, seconds, areas=areas, on_step=step)
         a = health.advise(h, p, self.drive.ssd if self.drive else True)
         self.session.set(
             "diagnose", {"stufe": h.level, "hinweise": h.notes, "probe": [p.tried, p.failed], "empfehlung": a.title}
@@ -463,6 +486,25 @@ class Recovery:
         return h, p, a
 
     # -- Dateisystem
+    def partitions(self) -> list[Opened]:
+        """Alle Partitionen samt Dateisystem, soweit lesbar. Ausgewählt ist damit noch keine, siehe use und pick."""
+        out = []
+        for v in self.volumes():
+            try:
+                out.append(Opened(v, open_fs(self.reader, v.start, v.size)))
+            except RettungError as e:
+                out.append(Opened(v, None, str(e)))
+        return out
+
+    def pick(self, found: Iterable[Opened]) -> FileSystem | None:
+        """Mit der zuletzt benutzten Partition weiterarbeiten, sonst mit der größten lesbaren"""
+        readable = [(x.volume.size, x.fs) for x in found if x.fs]
+        if not readable:
+            return None
+        before = self.session.get("partition") or [None]
+        same = next((fs for _, fs in readable if fs.start == before[0]), None)
+        return self.use(same or max(readable, key=lambda x: x[0])[1])
+
     def volumes(self) -> list[Volume]:
         found = self._found = find_volumes(self.reader, self.tick)
         lost = max((v.start + v.size for v in found), default=0) - self.reader.size
@@ -706,6 +748,11 @@ class Recovery:
             "retries": int(job.get("wiederholungen") or 0),
             "target": Path(job["datei"]) if job.get("datei") else None,
         }
+
+    def export_name(self, folder: Path) -> Path:
+        """Noch unbenutzter Name für eine Abbilddatei samt Mapfile"""
+        names = map(Path, numbered(str(folder / f"{tr('laufwerk')}.img")))
+        return next(p for p in names if not p.exists() and not p.with_suffix(".mapfile").exists())
 
     def check_export(self, target: Path) -> None:
         """Lässt sich die Abbilddatei dort ablegen? Das soll sich vor dem Lesen zeigen, nicht erst nach Stunden."""

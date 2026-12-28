@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .. import language
 from ..errors import RettungError, SafetyError
-from ..language import tr
+from ..language import os_error, tr
 from . import freebsd
 from .store import free_space
 
@@ -212,6 +212,25 @@ def mount_of(path: Path) -> tuple[str, str, str]:
     return best[1:]
 
 
+def unmount(drive: Drive) -> None:
+    """Alle Partitionen aushängen. Kranke Laufwerke lassen sich damit Zeit."""
+    for x in drive.partitions:
+        for at in x.mounts:
+            command = (
+                ["udisksctl", "unmount", "--no-user-interaction", "-b", x.node]
+                if shutil.which("udisksctl")
+                else ["umount", at]
+            )
+            try:
+                r = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+            except subprocess.TimeoutExpired as e:
+                raise RettungError(tr("Das Laufwerk antwortet nicht. Bitte Kabel und Stromversorgung prüfen.")) from e
+            if r.returncode:
+                raise RettungError((r.stderr or r.stdout).strip() or tr("Ein Programm benutzt das Laufwerk noch."))
+            if command[0] == "udisksctl":  # hängt die Partition überall aus
+                break
+
+
 @dataclass(slots=True)
 class TargetCheck:
     free: int
@@ -266,4 +285,35 @@ def check_target(folder: Path, source: Drive | None, need: int = 0, *, allow_sam
         )
     if out.free < 2 << 30:
         out.warnings.append(tr("Auf dem Ziel sind nur noch {} frei.", language.size(out.free)))
+    return out
+
+
+@dataclass(slots=True)
+class Place:
+    """Mögliches Ziel einer Rettung"""
+
+    folder: Path
+    title: str
+    note: str  # freier Platz und Bedenken, sonst der Hinderungsgrund
+    usable: bool
+
+
+def places(source: Drive | None) -> list[Place]:
+    """Wohin gerettet werden kann: eingehängte Laufwerke, zuletzt der persönliche Ordner"""
+    found: dict[Path, str] = {}
+    for d in drives():
+        for x in d.partitions:
+            for m in x.mounts:
+                if m.startswith(("/run/media/", "/media/", "/mnt")):
+                    found.setdefault(Path(m), tr("{} auf {}", x.label or Path(m).name, d.name))
+    out = []
+    for folder, title in [*found.items(), (Path.home(), tr("Persönlicher Ordner auf diesem Rechner"))]:
+        try:
+            check = check_target(folder, source)
+        except RettungError as e:
+            out.append(Place(folder, title, str(e), False))
+        except OSError as e:
+            out.append(Place(folder, title, os_error(e), False))
+        else:
+            out.append(Place(folder, title, " ".join(check.warnings) or tr("{} frei", language.size(check.free)), True))
     return out

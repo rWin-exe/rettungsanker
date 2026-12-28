@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import shutil
+import signal
 import sqlite3
 import subprocess
 import tempfile
@@ -20,6 +21,7 @@ from test_reparatur import desktop, encode, pixels
 from rettungsanker import cli
 from rettungsanker.core import practice
 from rettungsanker.core.blockmap import BlockMap
+from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery, match
 from rettungsanker.core.rescue import Policy
 from rettungsanker.errors import Cancelled
@@ -118,6 +120,21 @@ class Befehle(unittest.TestCase):
             call("reparieren", self.tmp / "a.png", "--karte", self.tmp / "a.mapfile", "--nach", self.tmp / "neu")[0], 0
         )
         self.assertTrue((self.tmp / "neu" / "a.png").exists())
+
+    def test_anhalten_waehrend_der_leseprobe(self):
+        """Strg+C wirkte erst, wenn die Probe nach bis zu 40 Sekunden von selbst fertig war."""
+        real, tried = Reader.attempt, []
+
+        def attempt(reader, *args, **more):
+            tried.append(args)
+            if len(tried) == 3:
+                signal.raise_signal(signal.SIGINT)
+            return real(reader, *args, **more)
+
+        with mock.patch.object(Reader, "attempt", attempt):
+            code, text = call("diagnose", self.shared / "gut.img", "--ziel", self.tmp)
+        self.assertEqual((code, len(tried)), (130, 3), text)
+        self.assertIn("rettungsanker weiter", text)
 
     def test_verstaendliche_fehler(self):
         self.assertIn("fehlt das Ziel", call("retten", self.shared / "gut.img")[1])

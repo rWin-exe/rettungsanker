@@ -40,7 +40,7 @@ class Screen:
         self._width = len(text)
 
     def log(self, level: str, text: str) -> None:
-        if level == "warnung":
+        if level != "info":
             self.line(tr("Achtung: {}", text))
 
     def files(self, p: Progress) -> None:

@@ -1,357 +1,333 @@
-"""Auswahlbaum: Ordner werden beim Aufklappen gelesen, Größen nebenbei im Hintergrund ermittelt.
-
-Zeilen entstehen erst beim Aufklappen. Ein Windows-Laufwerk hat leicht 300.000 Dateien, damit stünde das Fenster sonst
-minutenlang still.
-"""
+"""Auswahlbaum: zeigt eine Selection an und liest ihre Ordner im Hintergrund."""
 
 from __future__ import annotations
 
 import time
+import unicodedata
 from collections.abc import Callable
 
-from gi.repository import Gtk, Pango
+from gi.repository import Gdk, GLib, Gtk, Pango
 
-from ..fs.base import FileSystem, Listing, Node
-from ..language import number, tr
-from ..language import size as human
+from ..fs.base import FileSystem, Listing
+from ..language import number, size, tr
+from .rows import Item, Rows
+from .selection import MIXED, ON, Entry, Selection
+from .widgets import clean, name_for_reader, titles_right
 from .worker import LATER, NOW, Worker
 
-OFF, ON, MIXED = 0, 1, 2
-# Spalten: an, teilweise, Symbol, Name, Größe, Dateien, Datum, Hinweis, Nummer
-OWN = (
-    "desktop",
-    "documents",
-    "pictures",
-    "music",
-    "videos",
-    "downloads",
-    "schreibtisch",
-    "dokumente",
-    "bilder",
-    "musik",
-    "onedrive",
-    "dcim",
-)
-SYSTEM = {
-    "windows",
-    "program files",
-    "program files (x86)",
-    "programdata",
-    "$recycle.bin",
-    "system volume information",
-    "recovery",
-    "perflogs",
-    "$extend",
-    "proc",
-    "sys",
-    "usr",
-    "lib",
-    "bin",
-    "sbin",
-    "boot",
-    "dev",
-    "run",
-}
+READING = "wird gelesen …"  # Zeile in einem aufgeklappten Ordner, dessen Inhalt noch fehlt
 
 
-class Entry:
-    __slots__ = (
-        "asked",
-        "children",
-        "damaged",
-        "files",
-        "node",
-        "number",
-        "parent",
-        "path",
-        "row",
-        "scanned",
-        "shown",
-        "size",
-        "state",
-        "waiting",
-    )
-
-    def __init__(self, node: Node, path: str, parent: Entry | None, number: int = -1):
-        # number: Stelle in SelectionTree.entries
-        self.node, self.path, self.parent, self.number = node, path, parent, number
-        folder = node.is_dir and not node.link
-        self.children: list[Entry] | None = None if folder else []
-        self.state = parent.state if parent and parent.state != MIXED else OFF
-        self.size, self.files, self.damaged = (0, 0, 0) if node.is_dir else (node.size, 1, 0)
-        self.row: Gtk.TreeIter | None = None  # erst vorhanden, wenn der Ordner darüber aufgeklappt wurde
-        self.scanned, self.asked, self.shown = not folder, False, False
-        self.waiting = 0  # Unterordner, deren Größe noch fehlt
-
-
-class SelectionTree(Gtk.Box):
-    def __init__(self, worker: Worker, on_change: Callable[[], None]):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.worker, self.on_change = worker, on_change
-        self.fs: FileSystem | None = None  # dazu gehören alle Einträge; die Rettung bekommt es mit der Auswahl
-        self.entries: list[Entry] = []
-        self.root: Entry | None = None
-        self.scanning = False
-        self._changed = False
-        self.store = Gtk.TreeStore(bool, bool, str, str, str, str, str, str, int)
-        self.view = view = Gtk.TreeView(model=self.store, search_column=3, enable_tree_lines=True)
-        column = Gtk.TreeViewColumn(tr("Name"))
-        column.set_expand(True)
-        column.set_resizable(True)
-        column.set_min_width(320)
-        check, icon, text = (
-            Gtk.CellRendererToggle(),
-            Gtk.CellRendererPixbuf(),
-            Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.MIDDLE),
-        )
-        for cell, attributes, grow in (
-            (check, {"active": 0, "inconsistent": 1}, False),
-            (icon, {"icon-name": 2}, False),
-            (text, {"text": 3}, True),
+class SelectionTree(Gtk.ScrolledWindow):
+    def __init__(self, worker: Worker, on_change: Callable[[], object], on_trouble: Callable[[str], object]):
+        """on_change: Auswahl oder Größen haben sich geändert. on_trouble(Meldung): Das Einlesen kam zum Stehen."""
+        super().__init__(vexpand=True, hexpand=True)
+        self._worker, self._on_change, self._on_trouble = worker, on_change, on_trouble
+        self.selection: Selection | None = None
+        self._cells: dict[Gtk.ColumnViewCell, tuple[Callable[[Gtk.Widget, Entry], None], Entry]] = {}
+        self._changed: set[Entry] = set()  # noch nicht neu gezeichnet
+        self._timer = 0
+        self._step = 0  # unterscheidet den laufenden Leseschritt von überholten
+        self._reading: list[Entry] = []
+        self._typed, self._typed_at = "", 0.0
+        self.view = Gtk.ColumnView(css_classes=["data-table"], reorderable=False)
+        self.view.update_property([Gtk.AccessibleProperty.LABEL], [tr("Dateien und Ordner")])
+        self.view.append_column(self._name_column())
+        for title, text, right, width in (
+            (tr("Größe"), self._size, True, 110),
+            (tr("Dateien"), self._count, True, 100),
+            (tr("Geändert"), self._date, False, 110),
+            (tr("Hinweis"), self._hint, False, 220),
         ):
-            column.pack_start(cell, grow)
-            for k, v in attributes.items():
-                column.add_attribute(cell, k, v)
-        check.connect("toggled", lambda _, p: self.toggle(self.entries[self.store[p][8]]))
-        view.append_column(column)
-        for title, i, x in (
-            (tr("Größe"), 4, 1.0),
-            (tr("Dateien"), 5, 1.0),
-            (tr("Geändert"), 6, 0.0),
-            (tr("Hinweis"), 7, 0.0),
-        ):
-            view.append_column(Gtk.TreeViewColumn(title, Gtk.CellRendererText(xalign=x), text=i))
-        view.connect("row-expanded", self._expanded)
-        view.connect("row-activated", self._activated)
-        view.connect("key-press-event", self._key)
-        window = Gtk.ScrolledWindow(shadow_type=Gtk.ShadowType.IN)
-        window.add(view)
-        self.pack_start(window, True, True, 0)
+            self.view.append_column(self._text_column(title, text, right, width))
+        titles_right(self.view, tr("Größe"), tr("Dateien"))
+        self.view.connect("activate", self._activated)
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self._key)
+        self.view.add_controller(keys)
+        self.set_child(self.view)
 
-    # -- Aufbau
-    def load(self, fs: FileSystem) -> None:
-        self.store.clear()
-        self.entries.clear()
-        self.fs, self.scanning = fs, True
-        self.root = Entry(fs.root(), "", None)
-        self.root.asked = True
-        self.on_change()
-        self._list(self.root, lambda: self._scan_later())
+    # -- Spalten
+    def _name_column(self) -> Gtk.ColumnViewColumn:
+        def setup(_: Gtk.SignalListItemFactory, cell: Gtk.ColumnViewCell) -> None:
+            box = Gtk.Box(spacing=8)
+            box.check = Gtk.CheckButton(focusable=False)  # die Leertaste wirkt auf die ganze Zeile
+            box.check.connect("toggled", self._clicked, cell)
+            box.icon = Gtk.Image()
+            box.name = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
+            for w in (box.check, box.icon, box.name):
+                box.append(w)
+            cell.set_child(Gtk.TreeExpander(child=box, focusable=False))
+            cell.opened = 0
 
-    def _list(self, e: Entry, then: Callable[[], None] | None = None) -> None:
-        fs, root = self.fs, self.root
+        def bind(_: Gtk.SignalListItemFactory, cell: Gtk.ColumnViewCell) -> None:
+            row = cell.get_item()
+            entry = row.get_item().value
+            cell.get_child().set_list_row(row)
+            if isinstance(entry, Entry):
+                cell.opened = row.connect("notify::expanded", lambda row, _: self._opened(row))
+                self._cells[cell] = self._draw_name, entry
+                self._draw_name(cell.get_child(), entry)
+            else:
+                box = cell.get_child().get_child()
+                box.check.set_visible(False)
+                box.icon.set_visible(False)
+                box.name.set_text(tr(READING))
 
-        def done(listing: Listing) -> None:
-            if self.root is root:  # sonst wurde inzwischen eine andere Partition gewählt
-                self._fill(e, listing)
-                if then:
-                    then()
+        def unbind(_: Gtk.SignalListItemFactory, cell: Gtk.ColumnViewCell) -> None:
+            if cell.opened:
+                cell.get_item().disconnect(cell.opened)
+                cell.opened = 0
+            cell.get_child().set_list_row(None)
+            self._cells.pop(cell, None)
 
-        self.worker.submit(lambda: fs.listdir(e.node), done, lambda text: done(Listing([], 1)), NOW)
+        return self._column(tr("Name"), setup, bind, unbind, expand=True, fixed_width=320)
 
-    def _row(self, e: Entry) -> list:
-        n = e.node
-        name = n.name + (" →" if n.link == "Verknüpfung" else "")
-        icon = "folder" if n.is_dir else "text-x-generic"
-        when = time.strftime(tr("%d.%m.%Y"), time.localtime(n.mtime)) if n.mtime and 0 < n.mtime < 4e9 else ""
-        return [
-            e.state == ON,
-            e.state == MIXED,
-            icon,
-            name,
-            self._size(e),
-            self._count(e),
-            when,
-            self._hint(e),
-            e.number,
-        ]
+    def _text_column(self, title: str, text: Callable[[Entry], str], right: bool, width: int) -> Gtk.ColumnViewColumn:
+        def draw(widget: Gtk.Label, entry: Entry) -> None:
+            widget.set_text(text(entry))
+
+        def setup(_: Gtk.SignalListItemFactory, cell: Gtk.ColumnViewCell) -> None:
+            cell.set_child(
+                Gtk.Label(
+                    xalign=1 if right else 0,
+                    ellipsize=Pango.EllipsizeMode.END,
+                    css_classes=["numeric", "dim-label"] if right else ["dim-label"],
+                )
+            )
+
+        def bind(_: Gtk.SignalListItemFactory, cell: Gtk.ColumnViewCell) -> None:
+            entry = cell.get_item().get_item().value
+            if isinstance(entry, Entry):
+                self._cells[cell] = draw, entry
+                draw(cell.get_child(), entry)
+            else:
+                cell.get_child().set_text("")
+
+        def unbind(_: Gtk.SignalListItemFactory, cell: Gtk.ColumnViewCell) -> None:
+            self._cells.pop(cell, None)
+
+        return self._column(title, setup, bind, unbind, fixed_width=width)
+
+    @staticmethod
+    def _column(title: str, setup: Callable, bind: Callable, unbind: Callable, **more: object) -> Gtk.ColumnViewColumn:
+        factory = Gtk.SignalListItemFactory()
+        factory.connect("setup", setup)
+        factory.connect("bind", bind)
+        factory.connect("unbind", unbind)
+        return Gtk.ColumnViewColumn(title=title, factory=factory, resizable=True, **more)
+
+    def _draw_name(self, expander: Gtk.TreeExpander, e: Entry) -> None:
+        box = expander.get_child()
+        expander.set_hide_expander(not e.children if e.children is not None else False)
+        box.drawing = True  # nur Klicks sollen etwas umschalten
+        box.check.set_visible(True)
+        box.check.set_active(e.state == ON)
+        box.check.set_inconsistent(e.state == MIXED)
+        box.drawing = False
+        box.icon.set_visible(True)
+        box.icon.set_from_icon_name("folder-symbolic" if e.node.is_dir else "text-x-generic-symbolic")
+        name = clean(e.name) + (" →" if e.node.link == "Verknüpfung" else "")
+        box.name.set_text(name)
+        box.name.set_tooltip_text(name)
+        name_for_reader(box.check, name)
+
+    @staticmethod
+    def _size(e: Entry) -> str:
+        return size(e.size) + ("" if e.scanned else " …") if e.scanned or e.size else "…"
+
+    @staticmethod
+    def _count(e: Entry) -> str:
+        return number(e.files) if e.node.is_dir and (e.scanned or e.files) else ""
+
+    @staticmethod
+    def _date(e: Entry) -> str:
+        t = e.node.mtime
+        return time.strftime(tr("%d.%m.%Y"), time.localtime(t)) if t and 0 < t < 4e9 else ""
 
     @staticmethod
     def _hint(e: Entry) -> str:
         return tr("{} Listenteile unlesbar", e.damaged) if e.damaged else tr(e.node.link)
 
-    @staticmethod
-    def _size(e: Entry) -> str:
-        return human(e.size) + ("" if e.scanned or not e.node.is_dir else " …") if e.scanned or e.size else "…"
+    # -- Aufbau
+    def load(self, fs: FileSystem) -> None:
+        self.selection = Selection(fs, self._changed.add)
+        self._changed.clear()
+        self._cells.clear()
+        self._reading, root = [], self.selection.root
+        root.rows = Rows([READING])
+        self._model = Gtk.TreeListModel.new(root.rows, False, False, self._inside)
+        self._cursor = Gtk.SingleSelection(model=self._model, autoselect=False)
+        self.view.set_model(self._cursor)
+        self.scan()
 
     @staticmethod
-    def _count(e: Entry) -> str:
-        return "" if not e.node.is_dir else number(e.files) if e.scanned or e.files else ""
+    def _inside(item: Item) -> Rows | None:
+        """Zeilen für den Inhalt eines Ordners; None, wenn es nichts aufzuklappen gibt"""
+        e = item.value
+        if not isinstance(e, Entry) or e.children == [] or not e.is_folder:
+            return None
+        if e.rows is None:
+            e.rows = Rows([READING] if e.children is None else e.children)
+        return e.rows
 
-    def _fill(self, e: Entry, listing: Listing) -> None:
-        if e.children is not None:
-            return
-        first = len(self.entries)
-        e.children = [
-            Entry(n, f"{e.path}/{n.name}".lstrip("/"), e, first + i)
-            for i, n in enumerate(sorted(listing.nodes, key=lambda n: (not n.is_dir, n.name.casefold())))
-        ]
-        self.entries += e.children
-        e.waiting = sum(not c.scanned for c in e.children)
-        if e.asked:
-            self._show(e)
-        elif e.row and not e.children:
-            self.store.remove(self.store.iter_children(e.row))  # leerer Ordner: nichts zum Aufklappen
-        self._add(e, sum(c.size for c in e.children), sum(c.files for c in e.children), listing.damaged)
-        self._settle(e)
+    def _fill(self, e: Entry, children: list[Entry], damaged: int) -> None:
+        if self.selection and e.children is None:
+            self.selection.fill(e, children, damaged)
+            if e.rows is not None:
+                e.rows.replace(children)
+            if not self._timer:  # die Zahlen ändern sich sonst hundertmal in der Sekunde
+                self._timer = GLib.timeout_add(150, self._redraw)
 
-    def _show(self, e: Entry) -> None:
-        """Zeilen für den Inhalt eines Ordners anlegen, von hinten nach vorn: Anhängen wird bei großen Ordnern immer
-        langsamer.
+    def _redraw(self) -> bool:
+        self._timer = 0
+        for cell, (draw, entry) in list(self._cells.items()):
+            if entry in self._changed:
+                draw(cell.get_child(), entry)
+        self._changed.clear()
+        self._on_change()
+        return False
+
+    # -- Einlesen
+    def scan(self) -> None:
+        """Alle Ordner nach und nach lesen, damit Größen und Dateizahlen stimmen. Aufklappen hat immer Vorrang. Nach
+        Worker.forget() geht es hiermit weiter.
         """
-        waiting = self.store.iter_children(e.row) if e.row else None
-        for c in reversed(e.children or []):
-            c.row = self.store.prepend(e.row, self._row(c))
-            if c.children is None or c.children:
-                self.store.append(c.row, [False, False, "", tr("wird gelesen …"), "", "", "", "", 0])
-        if waiting:
-            self.store.remove(waiting)
-        e.shown = True
-
-    # -- Größen
-    def _add(self, e: Entry | None, size: int, files: int, damaged: int) -> None:
-        while e:
-            e.size, e.files, e.damaged = e.size + size, e.files + files, e.damaged + damaged
-            self._update(e)
-            e = e.parent
-
-    def _settle(self, e: Entry | None) -> None:
-        while e and e.children is not None and not e.waiting:
-            e.scanned = True
-            self._update(e)
-            e = e.parent
-            if e:
-                e.waiting -= 1
-
-    def _update(self, e: Entry) -> None:
-        if e.row:
-            self.store.set(
-                e.row, [0, 1, 4, 5, 7], [e.state == ON, e.state == MIXED, self._size(e), self._count(e), self._hint(e)]
-            )
-        self._changed = True
-
-    def _scan_later(self) -> None:
-        """Alle Ordner nach und nach lesen, damit Größen und Dateizahlen stimmen. Aufklappen hat immer Vorrang."""
-        todo = [e for e in self.entries if e.node.is_dir and not e.node.link and e.children is None]
-        todo.sort(key=lambda e: (e.path.split("/")[0].casefold() in SYSTEM, e.path.count("/")), reverse=True)
-        self._todo = todo
-        self._scan_step()
-
-    def _scan_step(self) -> None:
-        batch = []
-        while self._todo and len(batch) < 40:
-            e = self._todo.pop()
-            if e.children is None:
-                batch.append(e)
-        if not batch:
-            self.scanning = False
-            self.on_change()
+        if not (s := self.selection):
             return
-        fs, root = self.fs, self.root
+        s.put_back(self._reading)
+        self._step += 1
+        step, batch = self._step, s.next(40)
+        self._reading = batch
+        if not batch:
+            self._redraw()
+            return
 
-        def work() -> list[tuple[Entry, Listing]]:
+        def work() -> list[tuple[Entry, list[Entry], int]]:
             out, end = [], time.monotonic() + 0.15
             for e in batch:
-                out.append((e, fs.listdir(e.node)))
+                out.append(self._read(s, e))
                 if time.monotonic() > end:
                     break
             return out
 
-        def done(found: list[tuple[Entry, Listing]]) -> None:
-            if self.root is not root:
-                return
-            finished = {id(e) for e, _ in found}
-            self._todo += [e for e in reversed(batch) if id(e) not in finished]
-            for e, listing in found:
-                self._fill(e, listing)
-                self._todo += [
-                    c for c in reversed(e.children or []) if c.node.is_dir and not c.node.link and c.children is None
-                ]
-            if self._changed:
-                self._changed = False
-                self.on_change()
-            self._scan_step()
+        def done(found: list[tuple[Entry, list[Entry], int]]) -> None:
+            if s is self.selection:  # sonst wurde inzwischen eine andere Partition gewählt
+                for x in found:
+                    self._fill(*x)
+                if step == self._step:
+                    self.scan()
 
-        self.worker.submit(work, done, lambda text: self.root is root and self._scan_step(), LATER)
+        def failed(text: str) -> None:
+            if step == self._step and s is self.selection:
+                s.put_back(self._reading)
+                self._reading = []
+                if text:
+                    self._on_trouble(text)
+
+        self._worker.submit(work, done, failed, priority=LATER)
+
+    @staticmethod
+    def _read(s: Selection, e: Entry) -> tuple[Entry, list[Entry], int]:
+        listing: Listing = s.fs.listdir(e.node)
+        return e, s.entries(e, listing), listing.damaged
+
+    def _opened(self, row: Gtk.TreeListRow) -> None:
+        if row.get_expanded() and (e := row.get_item().value).children is None:
+            self.read_now(e)
+
+    def read_now(self, e: Entry, then: Callable[[], object] = lambda: None) -> None:
+        """Diesen Ordner vor allen anderen lesen"""
+        s = self.selection
+        assert s is not None
+
+        def done(x: tuple[Entry, list[Entry], int]) -> None:
+            if s is self.selection:
+                self._fill(*x)
+                then()
+
+        self._worker.submit(lambda: self._read(s, e), done, lambda text: text and self._on_trouble(text), priority=NOW)
 
     # -- Bedienung
-    def _expanded(self, _: Gtk.TreeView, it: Gtk.TreeIter, __: Gtk.TreePath) -> None:
-        e = self.entries[self.store[it][8]]
-        if e.children is None and not e.asked:
-            e.asked = True
-            self._list(e)
-        elif e.children is not None and not e.shown:
-            self._show(e)
-
-    def _activated(self, view: Gtk.TreeView, path: Gtk.TreePath, _: Gtk.TreeViewColumn) -> None:
-        if not view.row_expanded(path):
-            view.expand_row(path, False)
-        else:
-            view.collapse_row(path)
-
-    def _key(self, view: Gtk.TreeView, event) -> bool:
-        if event.string != " ":
-            return False
-        path, _ = view.get_cursor()
-        if path:
-            self.toggle(self.entries[self.store[path][8]])
-        return True
+    def _clicked(self, check: Gtk.CheckButton, cell: Gtk.ColumnViewCell) -> None:
+        if not getattr(check.get_parent(), "drawing", False) and cell in self._cells:
+            self.toggle(self._cells[cell][1])
 
     def toggle(self, e: Entry, state: int | None = None) -> None:
-        state = (OFF if e.state == ON else ON) if state is None else state
-        stack = [e]
-        while stack:
-            x = stack.pop()
-            x.state = state
-            self._update(x)
-            stack += x.children or []
-        p = e.parent
-        while p:
-            states = {c.state for c in p.children or []}
-            p.state = states.pop() if len(states) == 1 else MIXED
-            self._update(p)
-            p = p.parent
-        self._changed = False
-        self.on_change()
+        if self.selection:
+            self.selection.toggle(e, state)
+            self._redraw_now()
 
-    def clear_all(self) -> None:
-        if self.root:
-            self.toggle(self.root, OFF)
+    def clear(self) -> None:
+        if self.selection:
+            self.toggle(self.selection.root, 0)
 
-    def suggest(self) -> int:
-        """Persönliche Ordner ankreuzen: Desktop, Dokumente, Bilder … in Users, home oder ganz oben."""
-        count = 0
-        for e in list(self.entries):
-            parts = e.path.casefold().split("/")
-            personal = parts[0] in ("users", "home", "documents and settings", "dokumente und einstellungen")
-            own = parts[-1] in OWN or parts[-1].startswith("onedrive")  # bei Firmenkonten heißt er "OneDrive - Firma"
-            wanted = own and (
-                len(parts) == 1 or personal and len(parts) == 3 and parts[1] not in ("public", "default", "all users")
-            )
-            if e.node.is_dir and wanted and not e.node.link:
-                self.toggle(e, ON)
-                count += 1
-        return count
+    def suggest(self, then: Callable[[int], object]) -> None:
+        """Persönliche Ordner ankreuzen. Was dafür noch nicht gelesen ist, kommt zuerst dran. then(Anzahl)"""
+        s = self.selection
+        if not s:
+            return
+        if unread := s.unread_homes():
+            self.read_now(unread[0], lambda: self.suggest(then))
+            return
+        count = s.suggest()
+        self._redraw_now()
+        then(count)
 
-    def selected(self) -> list[tuple[str, Node]]:
-        """Möglichst wenige Einträge: ganze Ordner statt aller Dateien darin"""
-        out, stack = [], [self.root] if self.root else []
-        while stack:
-            e = stack.pop()
-            if e.state == ON:
-                out.append((e.path, e.node))
-            elif e.state == MIXED:
-                stack += e.children or []
-        return out
+    def _redraw_now(self) -> None:
+        if self._timer:
+            GLib.source_remove(self._timer)
+        self._redraw()
 
-    def total(self) -> tuple[int, int, bool]:
-        """(Dateien, Bytes, vollständig ermittelt)"""
-        files = size = 0
-        whole, stack = True, [self.root] if self.root else []
-        while stack:
-            e = stack.pop()
-            if e.state == ON:
-                files, size, whole = files + e.files, size + e.size, whole and e.scanned
-            elif e.state == MIXED:
-                stack += e.children or []
-        return files, size, whole
+    def _go(self, at: int) -> None:
+        self.view.scroll_to(at, None, Gtk.ListScrollFlags.FOCUS | Gtk.ListScrollFlags.SELECT, None)
+
+    def _activated(self, _: Gtk.ColumnView, at: int) -> None:
+        if row := self._model.get_item(at):
+            row.set_expanded(not row.get_expanded())
+
+    def _key(self, _: Gtk.EventControllerKey, key: int, __: int, mask: Gdk.ModifierType) -> bool:
+        """Leertaste: ankreuzen. Pfeile: auf- und zuklappen wie in jedem Dateibaum. Buchstaben: zum nächsten passenden
+        Namen im selben Ordner
+        """
+        at = self._cursor.get_selected()
+        row = self._cursor.get_selected_item()
+        if row is None or mask & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
+            return False
+        e = row.get_item().value
+        if key == Gdk.KEY_space and not self._typing():
+            if isinstance(e, Entry):
+                self.toggle(e)
+            return True
+        if key in (Gdk.KEY_Right, Gdk.KEY_KP_Right) and row.is_expandable():
+            if row.get_expanded():
+                self._go(at + 1)
+            else:
+                row.set_expanded(True)
+            return True
+        if key in (Gdk.KEY_Left, Gdk.KEY_KP_Left):
+            if row.get_expanded():
+                row.set_expanded(False)
+            elif parent := row.get_parent():
+                self._go(parent.get_position())
+            return True
+        letter = chr(Gdk.keyval_to_unicode(key))
+        if not isinstance(e, Entry) or unicodedata.category(letter)[0] in "CZ" and letter != " ":
+            return False
+        self._typed = (self._typed if self._typing() else "") + letter.casefold()
+        self._typed_at = time.monotonic()
+        self._jump(row, e)
+        return True
+
+    def _typing(self) -> bool:
+        return bool(self._typed) and time.monotonic() - self._typed_at < 1
+
+    def _jump(self, row: Gtk.TreeListRow, e: Entry) -> None:
+        assert e.parent and e.parent.children
+        others, here = e.parent.children, e.parent.children.index(e)
+        first = here + (len(self._typed) == 1)  # derselbe Buchstabe noch einmal: der nächste Treffer
+        for k in (*range(first, len(others)), *range(first)):
+            if others[k].name.casefold().startswith(self._typed):
+                parent = row.get_parent()
+                self._go((parent.get_child_row(k) if parent else self._model.get_child_row(k)).get_position())
+                return

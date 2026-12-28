@@ -20,7 +20,6 @@ from ..core.session import Session
 from ..core.source import BLOCK
 from ..core.workshop import LIMIT, repair_files
 from ..errors import Cancelled, RettungError
-from ..fs import open_fs
 from ..fs.base import FileSystem
 from ..language import files, os_error, size, tr
 from ..repair.verify import verify
@@ -62,32 +61,26 @@ def _volume(r: Recovery, a: Namespace, screen: Screen, *, show: bool = False) ->
 
     show: dabei alle auflisten
     """
-    before = r.session.get("partition")
-    if before and not a.partition and not show:
+    if r.session.get("partition") and not a.partition and not show:
         return r.reopen_volume()
     screen.status(tr("Partitionen werden gelesen …"))
-    found = r.volumes()
+    found = r.partitions()
     if not found:
         raise RettungError(
             tr("Keine Partition gefunden. Mit 'suchen' lassen sich Dateien auch ohne Verzeichnis retten.")
         )
-    usable: dict[int, FileSystem] = {}
-    for i, v in enumerate(found, 1):
-        try:
-            usable[i] = open_fs(r.reader, v.start, v.size)
-            kind = usable[i].kind
-        except RettungError as e:
-            kind = tr("nicht lesbar ({})", e)
-        if show:
+    if show:
+        for i, (v, fs, reason) in enumerate(found, 1):
+            kind = fs.kind if fs else tr("nicht lesbar ({})", reason)
             screen.line(f"{i:3d}  {size(v.size):>9s}  {kind:10s} {v.label}")
-    if not usable:
-        raise RettungError(tr("Auf keiner Partition ist ein Dateisystem lesbar."))
     if a.partition:
-        if a.partition not in usable:
+        wanted = found[a.partition - 1].fs if a.partition <= len(found) else None
+        if not wanted:
             raise RettungError(tr("Partition {} gibt es nicht oder sie ist nicht lesbar.", a.partition))
-        return r.use(usable[a.partition])
-    same = (fs for fs in usable.values() if before and fs.start == before[0])
-    return r.use(next(same, None) or usable[max(usable, key=lambda i: found[i - 1].size)])
+        return r.use(wanted)
+    if not (chosen := r.pick(found)):
+        raise RettungError(tr("Auf keiner Partition ist ein Dateisystem lesbar."))
+    return chosen
 
 
 def _finish(r: Recovery, screen: Screen, extra: Iterable[Path] = (), *, repair: bool = True) -> int:
@@ -164,7 +157,8 @@ def diagnose(a: Namespace, screen: Screen) -> int:
             on_step=lambda p: screen.status(tr("Leseprobe: {} Stücke, {} unlesbar", p.tried, p.failed))
         )
         screen.line(f"{r.session.get('quelle')}: {advice.title}\n\n{advice.text}\n")
-        screen.line(tr("Eigenangaben: {} – {}", tr(h.level), "; ".join(h.notes)))
+        if h.notes:  # ein Abbild macht keine
+            screen.line(tr("Eigenangaben: {} – {}", tr(h.level), "; ".join(h.notes)))
         screen.line(
             tr(
                 "Leseprobe: {} von {} Stücken unlesbar, {} ms je lesbarem Stück",

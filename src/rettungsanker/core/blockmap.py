@@ -29,6 +29,8 @@ class BlockMap:
         self._full: set[int] = set()  # vollständig gelesene Abschnitte brauchen keinen Speicher
         self._dirty: set[int] = set()
         self.ok = self.bad = self.pending = 0  # laufende Zähler
+        # dieselben je Abschnitt; ohne sie müsste jede Anzeige der Karte alle Stücke durchzählen
+        self._counts = np.zeros((-(-blocks // CHUNK), 3), np.int32)
 
     # -- Zugriff
     def _chunk(self, c: int) -> np.ndarray:
@@ -62,14 +64,16 @@ class BlockMap:
             before = self._tally(part)
             change(part)
             after = self._tally(part)
-            self.ok += after[0] - before[0]
-            self.bad += after[1] - before[1]
-            self.pending += after[2] - before[2]
+            self._count(c, after[0] - before[0], after[1] - before[1], after[2] - before[2])
             self._dirty.add(c)
             if after[0] == n and bool((a == OK).all()):
                 self._full.add(c)  # erst eintragen, dann austragen: Die Anzeige liest nebenher
                 del self._chunks[c]
             first += n
+
+    def _count(self, chunk: int, ok: int, bad: int, pending: int) -> None:
+        self.ok, self.bad, self.pending = self.ok + ok, self.bad + bad, self.pending + pending
+        self._counts[chunk] += (ok, bad, pending)
 
     @staticmethod
     def _tally(a: np.ndarray) -> tuple[int, int, int]:
@@ -135,28 +139,19 @@ class BlockMap:
     def is_ok(self, first: int, count: int) -> bool:
         return bool((self.view(first, count) == OK).all())
 
-    def summary(self, cells: int, first: int = 0, count: int | None = None) -> np.ndarray:
-        """Verdichtete Karte für die Anzeige: je Zelle Anteile (ok, kaputt, offen)."""
-        count = self.blocks - first if count is None else count
-        out, edges = np.zeros((cells, 3), np.float32), np.linspace(0, count, cells + 1).astype(np.int64)
-        for i in range(cells):
-            a, n = int(edges[i]), int(edges[i + 1] - edges[i])
-            if n <= 0:
-                out[i] = out[i - 1] if i else 0
-                continue
-            ok = bad = 0
-            pos = a
-            while pos < a + n:
-                c, o = divmod(first + pos, CHUNK)
-                m = min(CHUNK - o, a + n - pos)
-                if c in self._full:
-                    ok += m
-                elif (states := self._chunks.get(c)) is not None:
-                    t = self._tally(states[o : o + m])
-                    ok, bad = ok + t[0], bad + t[1] + t[2]
-                pos += m
-            out[i] = ok / n, bad / n, (n - ok - bad) / n
-        return out
+    def summary(self, cells: int) -> np.ndarray:
+        """Verdichtete Karte für die Anzeige: je Zelle Anteile (gelesen, kaputt oder gescheitert, offen)"""
+        chunks = len(self._counts)
+        if chunks >= cells:  # ganze Abschnitte je Zelle, dafür genügen die Zähler
+            edges = np.linspace(0, chunks, cells + 1).astype(np.int64)
+            sums = np.add.reduceat(self._counts, edges[:-1], dtype=np.int64)
+            ok, bad, edges = sums[:, 0], sums[:, 1] + sums[:, 2], np.minimum(edges * CHUNK, self.blocks)
+        else:
+            edges, states = np.linspace(0, self.blocks, cells + 1).astype(np.int64), self.view(0, self.blocks)
+            ok = np.add.reduceat(states == OK, edges[:-1], dtype=np.int64)
+            bad = np.add.reduceat((states != OK) & (states != UNTRIED), edges[:-1], dtype=np.int64)
+        n = np.maximum(1, np.diff(edges))
+        return np.stack((ok / n, bad / n, (n - ok - bad) / n), 1).astype(np.float32)
 
     # -- Speichern
     def save(self, db: sqlite3.Connection, table: str = "karte") -> None:
@@ -181,12 +176,12 @@ class BlockMap:
                     self._full.add(c)
                     continue
             raise RettungError(tr("Die Blockkarte der Sitzung ist beschädigt."))
-        last, rest = divmod(self.blocks, CHUNK)
-        self.ok = sum(rest if c == last and rest else CHUNK for c in self._full)
-        self.bad = self.pending = 0
-        for a in self._chunks.values():
-            t = self._tally(a)
-            self.ok, self.bad, self.pending = self.ok + t[0], self.bad + t[1], self.pending + t[2]
+        self.ok = self.bad = self.pending = 0
+        self._counts[:] = 0
+        for c in self._full:
+            self._count(c, min(CHUNK, self.blocks - c * CHUNK), 0, 0)
+        for c, a in self._chunks.items():
+            self._count(c, *self._tally(a))
 
     def seed_gaps(self, other: BlockMap) -> None:
         """Lücken einer anderen Karte übernehmen (nur in eine leere Karte).
@@ -201,9 +196,7 @@ class BlockMap:
             a = np.where(arr == OK, UNTRIED, np.maximum(arr, FIRST_BAD)).astype(np.uint8)
             self._chunks[c] = a
             self._dirty.add(c)
-            t = self._tally(a)
-            self.bad += t[1]
-            self.pending += t[2]
+            self._count(c, *self._tally(a))
 
     # -- Austausch mit GNU ddrescue
     def to_ddrescue(self, block: int, size: int) -> str:

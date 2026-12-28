@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -35,6 +36,7 @@ class Access:
 
     def __init__(self, command: list[str] | None = None):
         self._command, self._lock = command, threading.Lock()
+        self._asking = False  # wartet das Passwortfenster auf eine Antwort?
         self._sock: socket.socket | None = None
         self._process: subprocess.Popen | None = None
 
@@ -56,12 +58,14 @@ class Access:
             raise RettungError(tr("Das Hilfsprogramm lässt sich nicht starten: {}", os_error(e))) from e
         finally:
             theirs.close()
-        self._sock = ours
+        self._sock, self._asking = ours, True
         try:
             hello, _ = self._exchange({"befehl": "hallo"})
         except RettungError as e:
             self.close()
             raise RettungError(tr("Ohne Passwort kann das Programm nicht auf das Laufwerk zugreifen.")) from e
+        finally:
+            self._asking = False
         if hello.get("version") != helper.VERSION:
             self.close()
             raise RettungError(tr("Das Hilfsprogramm passt nicht zu dieser Programmversion."))
@@ -122,6 +126,16 @@ class Access:
 
     def revive(self, node: str) -> None:
         self.ask("wecken", node)
+
+    def give_up(self) -> None:
+        """Von außen (anderer Thread): nicht länger auf das Passwort warten. Läuft das Hilfsprogramm schon, ändert sich
+        nichts.
+        """
+        if self._asking and (sock := self._sock) and (process := self._process):
+            with contextlib.suppress(OSError):
+                process.terminate()  # schließt auch das Passwortfenster
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
 
     def close(self) -> None:
         if self._sock:

@@ -37,6 +37,11 @@ class SpeedModel:
     def best(self, limit: int) -> int:
         return min((n for n in self.SIZES if n <= max(1, limit)), key=self._cost)
 
+    def estimate(self, files: int, size: int) -> float:
+        """Geschätzte Lesezeit in Sekunden"""
+        per_block = self.t_block + self.t_request / self.best(256) + self.fail_rate * self.t_fail
+        return files * 1e-3 + size / BLOCK * per_block
+
     def observe(self, blocks: int, bad: int) -> None:
         weight = min(0.5, blocks / 400)
         self.fail_rate = min(0.9, max(1e-6, (1 - weight) * self.fail_rate + weight * bad / blocks))
