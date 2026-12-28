@@ -222,7 +222,7 @@ class RowSolver:
         img, known = native.png_unfilter(R, self.bpp)
         full = known.all(1)
         self.model, self.known = PixelModel.learn(img, full, self.bpp), (img.copy(), full.copy())
-        have = R[:: max(1, self.H // 1500), 1:]
+        have: np.ndarray = R[:: max(1, self.H // 1500), 1:]
         if self.alpha:
             have = have.reshape(len(have), -1, 4)[..., :3]
         have = have[have >= 0]
