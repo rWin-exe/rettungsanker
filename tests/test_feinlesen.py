@@ -1,4 +1,5 @@
 """Feinlesen: Scheitert ein 4-KB-Stück, werden die acht 512-Byte-Sektoren einzeln versucht."""
+
 import errno
 import os
 import random
@@ -83,7 +84,7 @@ class Feinlesen(unittest.TestCase):
     def expected(self, bad):
         out = bytearray(self.data)
         for sector in bad:
-            out[sector * SECTOR:(sector + 1) * SECTOR] = bytes(SECTOR)
+            out[sector * SECTOR : (sector + 1) * SECTOR] = bytes(SECTOR)
         return bytes(out), normalize((s * SECTOR, (s + 1) * SECTOR) for s in bad)
 
     def test_teilweise_lesbare_stuecke_ergeben_bytegenaue_luecken(self):
@@ -102,10 +103,10 @@ class Feinlesen(unittest.TestCase):
         for _ in range(150):
             at = rng.randrange(len(self.data))
             n = rng.randrange(1, min(9000, len(self.data) - at) + 1)
-            self.assertEqual(r.get(at, n), (want[at:at + n], clip(gaps, at, at + n)))
+            self.assertEqual(r.get(at, n), (want[at : at + n], clip(gaps, at, at + n)))
             self.assertEqual(r.gaps(at, n), clip(gaps, at, at + n))
         # Verwaltungsdaten in den heilen Sektoren eines teilgelesenen Stücks sind lesbar, über eine Lücke nicht.
-        self.assertEqual(r.meta(2 * BLOCK, 3 * SECTOR), self.data[2 * BLOCK:2 * BLOCK + 3 * SECTOR])
+        self.assertEqual(r.meta(2 * BLOCK, 3 * SECTOR), self.data[2 * BLOCK : 2 * BLOCK + 3 * SECTOR])
         with self.assertRaises(Unreadable):
             r.meta(2 * BLOCK + 2 * SECTOR, 3 * SECTOR)
 
@@ -120,7 +121,9 @@ class Feinlesen(unittest.TestCase):
         source.bad.discard(3 * 8 + 2)
         r.fetch(3 * BLOCK, BLOCK, retry=True)
         # Zuerst das ganze Stück, dann nur die fehlenden Sektoren 2 und 5 – nicht die schon bekannten.
-        self.assertEqual(source.reads, [(3 * BLOCK, BLOCK), (3 * BLOCK + 2 * SECTOR, SECTOR), (3 * BLOCK + 5 * SECTOR, SECTOR)])
+        self.assertEqual(
+            source.reads, [(3 * BLOCK, BLOCK), (3 * BLOCK + 2 * SECTOR, SECTOR), (3 * BLOCK + 5 * SECTOR, SECTOR)]
+        )
         self.assertEqual(r.partial.get(3)[1], 0b11011111)
         self.assertEqual(r.gaps(3 * BLOCK, BLOCK), [(5 * SECTOR, 6 * SECTOR)])
         source.bad.clear()
@@ -129,7 +132,7 @@ class Feinlesen(unittest.TestCase):
         self.assertEqual(source.reads, [(3 * BLOCK, BLOCK)], "wenn das ganze Stück wieder geht, ist Schluss")
         self.assertIsNone(r.partial.get(3))
         self.assertEqual(int(r.map.view(3, 1)[0]), 255)
-        self.assertEqual(r.get(3 * BLOCK, BLOCK), (self.data[3 * BLOCK:4 * BLOCK], []))
+        self.assertEqual(r.get(3 * BLOCK, BLOCK), (self.data[3 * BLOCK : 4 * BLOCK], []))
 
     def test_bleibt_nach_dem_schliessen_erhalten(self):
         bad = {4 * 8 + 1, 4 * 8 + 6, 7 * 8}
@@ -153,25 +156,27 @@ class Feinlesen(unittest.TestCase):
         r2.fetch(4 * BLOCK, BLOCK, retry=True)
         self.assertEqual(source2.reads[0], (4 * BLOCK, BLOCK))
         self.assertEqual(len(source2.reads), 1, "alle Sektoren waren schon bekannt, das Stück ist nun heil")
-        self.assertEqual(r2.get(4 * BLOCK, BLOCK), (self.data[4 * BLOCK:5 * BLOCK], []))
+        self.assertEqual(r2.get(4 * BLOCK, BLOCK), (self.data[4 * BLOCK : 5 * BLOCK], []))
         self.assertIsNone(r2.partial.get(4))
         r2.checkpoint()
         self.assertEqual(db.execute("SELECT count(*) FROM fein").fetchone()[0], 1)
 
     def test_die_physische_sektorgroesse_zaehlt(self):
         """Fast jede Festplatte seit 2011 lässt sich mit 512 ansprechen, speichert aber in 4096."""
-        answers = {0x1268: 512, 0x127B: 4096, 0x40046480: 512, 0x4008648B: 4096}   # Linux: BLKSSZGET, BLKPBSZGET; FreeBSD: DIOCGSECTORSIZE, DIOCGSTRIPESIZE
+        # Linux: BLKSSZGET, BLKPBSZGET; FreeBSD: DIOCGSECTORSIZE, DIOCGSTRIPESIZE
+        answers = {0x1268: 512, 0x127B: 4096, 0x40046480: 512, 0x4008648B: 4096}
 
         def ioctl(fd, request, buffer):
             if request not in answers:
                 raise OSError(errno.ENOTTY, "kein Gerät")
             return answers[request].to_bytes(len(buffer), sys.byteorder)
+
         for want in (4096, 512):
             with mock.patch("rettungsanker.core.source.fcntl.ioctl", ioctl):
                 source = DeviceSource(str(self.image), lambda node: os.open(node, os.O_RDONLY))
             source.close()
             self.assertEqual(source.sector_size, want)
-            answers.clear()                                # antwortet das System nicht, gilt 512
+            answers.clear()  # antwortet das System nicht, gilt 512
 
     def test_4kn_laufwerk_versucht_keine_512_byte_zugriffe(self):
         source = SectorFaulty(ImageSource(self.image), {2 * 8 + 1}, sector_size=4096)
@@ -207,25 +212,37 @@ class Feinlesen(unittest.TestCase):
         source, r = self.groesseres_laufwerk({b * 8 + i for b in dead for i in range(8)})
         r.fetch(0, len(self.data), retry=True)
         self.assertEqual(self.einzeln_versucht(source), list(dead)[:8], "nach acht vergeblichen Stücken ist Schluss")
-        self.assertEqual([x for x in source.reads if x[1] == BLOCK], [(b * BLOCK, BLOCK) for b in dead], "die üblichen Wiederholungen bleiben")
+        self.assertEqual(
+            [x for x in source.reads if x[1] == BLOCK],
+            [(b * BLOCK, BLOCK) for b in dead],
+            "die üblichen Wiederholungen bleiben",
+        )
         self.assertEqual(r.gaps(0, len(self.data)), [(b * BLOCK, (b + 1) * BLOCK) for b in dead])
 
     def test_einzelne_ganz_tote_stuecke_beenden_das_feinlesen_nicht(self):
         """Solange mehr Stücke teilweise lesbar als ganz tot sind, hat das Laufwerk wirklich 512-Byte-Sektoren."""
         partly, dead = range(4, 200, 8), range(8, 200, 16)
-        source, r = self.groesseres_laufwerk({b * 8 + b % 8 for b in partly} | {b * 8 + i for b in dead for i in range(8)})
+        source, r = self.groesseres_laufwerk(
+            {b * 8 + b % 8 for b in partly} | {b * 8 + i for b in dead for i in range(8)}
+        )
         self.assertGreater(len(dead), Reader.DEAD)
         r.fetch(0, len(self.data), retry=True)
         self.assertEqual(self.einzeln_versucht(source), sorted([*partly, *dead]))
         self.assertEqual(r.partial.between(0, r.map.blocks), list(partly))
 
     def test_mitten_in_einer_fehlerzone_wird_nicht_gefeilt(self):
-        """An den Rändern eines Kratzers ist oft noch etwas zu holen, dazwischen nicht. Dort kostete jedes Stück acht weitere Fehlversuche."""
+        """An den Rändern eines Kratzers ist oft noch etwas zu holen, dazwischen nicht. Dort kostete jedes Stück acht
+        weitere Fehlversuche.
+        """
         zone = set(range(20 * 8 + 5, 60 * 8 + 3))
         source, r = self.groesseres_laufwerk(zone)
         r.fetch(0, len(self.data), retry=True)
         self.assertEqual(self.einzeln_versucht(source), [20, 21, 60])
-        self.assertEqual(r.gaps(0, len(self.data)), [((20 * 8 + 5) * SECTOR, (60 * 8 + 3) * SECTOR)], "die Ränder sind trotzdem bytegenau")
+        self.assertEqual(
+            r.gaps(0, len(self.data)),
+            [((20 * 8 + 5) * SECTOR, (60 * 8 + 3) * SECTOR)],
+            "die Ränder sind trotzdem bytegenau",
+        )
 
     def test_dichte_schaeden_werden_weiter_gefeilt(self):
         """Hat jedes Stück einer Zone nur einen kaputten Sektor, lohnt sich jedes."""
@@ -261,7 +278,9 @@ class Feinlesen(unittest.TestCase):
         out = folder / "abbild.img"
         self.assertEqual(export_image(r, out), BLOCK)
         self.assertIn("-", out.with_suffix(".mapfile").read_text().split("status")[-1])
-        self.assertEqual(out.read_bytes()[BLOCK:2 * BLOCK], bytes(BLOCK), "das Abbild übernimmt nur vollständige 4-KB-Stücke")
+        self.assertEqual(
+            out.read_bytes()[BLOCK : 2 * BLOCK], bytes(BLOCK), "das Abbild übernimmt nur vollständige 4-KB-Stücke"
+        )
         self.assertEqual(r.get(BLOCK, BLOCK)[1], [(2 * SECTOR, 3 * SECTOR)], "die Teilsektoren bleiben in der Sitzung")
 
     def test_kaputte_teilbloecke_ergeben_klare_meldung(self):
@@ -301,7 +320,7 @@ class FeinlesenRettung(unittest.TestCase):
                 layout = fs.layout(node)
                 start, length = max(layout.ranges(), key=lambda r: r[1])
                 self.assertGreaterEqual(length, 3 * BLOCK)
-                bad_sector = start // SECTOR + 9                 # im zweiten 4-KB-Stück
+                bad_sector = start // SECTOR + 9  # im zweiten 4-KB-Stück
                 gap_at = bad_sector * SECTOR - start
                 reader.close()
                 good.close()
@@ -316,15 +335,19 @@ class FeinlesenRettung(unittest.TestCase):
             rescue = FileRescue(s, reader, fs, policy=Policy(retries=1))
             rescue.select([("", fs.root()) if path == "" else match(fs, path)[0]])
             rescue.run()
-            state, fehlt, out, _ = s.db.execute("SELECT zustand, fehlt, ausgabe, lage FROM dateien WHERE pfad = ?", (path,)).fetchone()
+            state, fehlt, out, _ = s.db.execute(
+                "SELECT zustand, fehlt, ausgabe, lage FROM dateien WHERE pfad = ?", (path,)
+            ).fetchone()
             self.assertEqual((state, fehlt), (PARTIAL, SECTOR), "nur der eine kaputte Sektor fehlt")
             self.assertIn(DAMAGED, out)
             got = Path(out).read_bytes()
             want = self.files[path]
             self.assertEqual(len(got), len(want))
             self.assertEqual(got[:gap_at], want[:gap_at])
-            self.assertEqual(got[gap_at:gap_at + SECTOR], bytes(SECTOR))
-            self.assertEqual(got[gap_at + SECTOR:], want[gap_at + SECTOR:], "der Rest desselben 4-KB-Stücks ist erhalten")
+            self.assertEqual(got[gap_at : gap_at + SECTOR], bytes(SECTOR))
+            self.assertEqual(
+                got[gap_at + SECTOR :], want[gap_at + SECTOR :], "der Rest desselben 4-KB-Stücks ist erhalten"
+            )
             self.assertNotEqual(int(reader.map.view(start // BLOCK + 1, 1)[0]), 255)
             self.assertIn(start // BLOCK + 1, reader.partial.between(0, reader.map.blocks))
 
@@ -356,11 +379,17 @@ class FeinlesenRettung(unittest.TestCase):
             rescue = FileRescue(s, reader, fs, policy=Policy(retries=1))
             rescue.select(match(fs, name))
             rescue.run()
-            state, fehlt, out, _ = s.db.execute("SELECT zustand, fehlt, ausgabe, lage FROM dateien WHERE pfad = ?", (name,)).fetchone()
+            state, fehlt, out, _ = s.db.execute(
+                "SELECT zustand, fehlt, ausgabe, lage FROM dateien WHERE pfad = ?", (name,)
+            ).fetchone()
             self.assertEqual((state, fehlt), ("vollständig", 0))
             self.assertIn("1_Vollständig", out)
             self.assertEqual(Path(out).read_bytes(), self.files[name])
-            self.assertEqual(reader.partial.between(block, block + 1), [block], "der Schaden im Füllrest bleibt als Teilblock vermerkt")
+            self.assertEqual(
+                reader.partial.between(block, block + 1),
+                [block],
+                "der Schaden im Füllrest bleibt als Teilblock vermerkt",
+            )
 
 
 if __name__ == "__main__":

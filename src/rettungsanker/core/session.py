@@ -1,4 +1,5 @@
 """Sitzung: ein Ordner auf dem Ziel mit Stand, Blockspeicher, Protokoll und Ergebnissen. Jederzeit fortsetzbar."""
+
 from __future__ import annotations
 
 import errno
@@ -21,8 +22,9 @@ from ..language import os_error, tr
 from . import devices
 
 DB_NAME = "sitzung.sqlite"
-COMPLETE, REPAIRED, DAMAGED = "1_Vollständig", "2_Repariert", "3_Beschädigt"   # auf dem Ziel heißen die Ordner wie in der Sprache der Sitzung
-WORK = ".arbeit"                                          # unfertige Reparaturen; wird bei jedem Öffnen geleert
+# auf dem Ziel heißen die Ordner wie in der Sprache der Sitzung
+COMPLETE, REPAIRED, DAMAGED = "1_Vollständig", "2_Repariert", "3_Beschädigt"
+WORK = ".arbeit"  # unfertige Reparaturen; wird bei jedem Öffnen geleert
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS karte (id INTEGER PRIMARY KEY, daten BLOB);
@@ -44,10 +46,10 @@ def safe_name(name: str, strict: bool = False) -> str:
         if RESERVED.match(name):
             name = "_" + name
     raw = name.encode()
-    if len(raw) > 240:                                     # Dateisysteme erlauben höchstens 255 Bytes
+    if len(raw) > 240:  # Dateisysteme erlauben höchstens 255 Bytes
         _, dot, ext = name.rpartition(".")
         ext = dot + ext if dot and len(ext) < 12 else ""
-        name = raw[:240 - len(ext.encode())].decode("utf-8", "ignore") + ext
+        name = raw[: 240 - len(ext.encode())].decode("utf-8", "ignore") + ext
     return name if name not in ("", ".", "..") else tr("_unbenannt")
 
 
@@ -65,26 +67,31 @@ def free_name(target: Path, name: str) -> Path:
 
 class Session:
     def __init__(self, folder: Path, *, create: bool = False, observer: Callable[[str, str], None] | None = None):
-        folder = folder.absolute()                         # ein relativer Pfad gälte nur bis zum nächsten Aufruf aus einem anderen Ordner
+        folder = folder.absolute()  # ein relativer Pfad gälte nur bis zum nächsten Aufruf aus einem anderen Ordner
         self.folder, self._observer = folder, observer
         try:
             str(folder).encode()
-        except UnicodeEncodeError as e:                    # stammt von einem alten System; der Stand ließe sich dort nicht speichern
-            raise RettungError(tr("Der Name dieses Ordners enthält Zeichen, die kein gültiges UTF-8 sind. Bitte umbenennen oder einen anderen Ordner wählen.")) from e
+        except UnicodeEncodeError as e:  # stammt von einem alten System; der Stand ließe sich dort nicht speichern
+            raise RettungError(
+                tr(
+                    "Der Name dieses Ordners enthält Zeichen, die kein gültiges UTF-8 sind. Bitte umbenennen oder einen anderen Ordner wählen."
+                )
+            ) from e
         if create:
             try:
-                folder.mkdir(parents=False)                # schlägt absichtlich fehl, wenn es den Ordner schon gibt
+                folder.mkdir(parents=False)  # schlägt absichtlich fehl, wenn es den Ordner schon gibt
             except FileExistsError as e:
                 raise SafetyError(tr("Der Ordner {} existiert bereits. Es wird nichts überschrieben.", folder)) from e
             except OSError as e:
                 raise TargetError(tr("Der Rettungsordner lässt sich nicht anlegen: {}", os_error(e))) from e
         elif not (folder / DB_NAME).is_file():
             raise RettungError(tr("In {} liegt keine Rettungssitzung.", folder))
-        self._lock = open(folder / ".sperre", "w")         # noqa: SIM115 – bleibt für die ganze Sitzung offen
+        self._lock = open(folder / ".sperre", "w")  # noqa: SIM115 – bleibt für die ganze Sitzung offen
         try:
             fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
-            if e.errno in (errno.EWOULDBLOCK, errno.EACCES):   # alles andere heißt nur, dass eine Netzwerkfreigabe keine Sperren kennt
+            # alles andere heißt nur, dass eine Netzwerkfreigabe keine Sperren kennt
+            if e.errno in (errno.EWOULDBLOCK, errno.EACCES):
                 self._lock.close()
                 raise InUse(tr("Diese Sitzung ist bereits in einem anderen Fenster geöffnet.")) from e
         try:
@@ -92,19 +99,25 @@ class Session:
             self.db.executescript(SCHEMA)
         except sqlite3.Error as e:
             self._lock.close()
-            raise RettungError(tr("{} lässt sich nicht öffnen ({}). Ohne diese Datei kann die Rettung nicht fortgesetzt werden; die bisherigen Ergebnisse sind davon nicht betroffen.", DB_NAME, e)) from e
+            raise RettungError(
+                tr(
+                    "{} lässt sich nicht öffnen ({}). Ohne diese Datei kann die Rettung nicht fortgesetzt werden; die bisherigen Ergebnisse sind davon nicht betroffen.",
+                    DB_NAME,
+                    e,
+                )
+            ) from e
         self._log = None
         try:
             if create:
                 self.set("version", __version__)
                 self.set("erstellt", time.strftime("%d.%m.%Y %H:%M"))
                 self.set("sprache", language.current)
-            self.language = self.get("sprache", "de")      # bis Version 1.1.0 gab es nur Deutsch
+            self.language = self.get("sprache", "de")  # bis Version 1.1.0 gab es nur Deutsch
             self._log = open(folder / self.tr("protokoll.log"), "a", encoding="utf-8", buffering=1)  # noqa: SIM115
             if not create and self.get("ordner") != str(folder):
                 self._relocate()
             self.set("ordner", str(folder))
-            self._ready: set[Path] = set()                 # schon angelegte und geprüfte Ergebnisordner
+            self._ready: set[Path] = set()  # schon angelegte und geprüfte Ergebnisordner
             self.strict = self._target_is_strict()
             shutil.rmtree(folder / WORK, ignore_errors=True)
         except BaseException:
@@ -115,7 +128,9 @@ class Session:
             raise
 
     def tr(self, name: str) -> str:
-        """Name eines Ordners oder Berichts in der Sprache, in der die Sitzung angelegt wurde. Nach einem Wechsel läge Gleiches sonst doppelt da."""
+        """Name eines Ordners oder Berichts in der Sprache, in der die Sitzung angelegt wurde. Nach einem Wechsel läge
+        Gleiches sonst doppelt da.
+        """
         return language.word(name, self.language)
 
     # -- Einstellungen und Protokoll
@@ -146,12 +161,19 @@ class Session:
             spots = [Path(*parts[i:]) for i, p in enumerate(parts) if p in areas]
             inside = next((p for p in spots if (self.folder / p).exists()), spots[0] if spots else None)
             return str(self.folder / inside) if inside else text
-        rows = self.db.execute("SELECT ausgabe, repariert, id FROM dateien WHERE ausgabe IS NOT NULL OR repariert IS NOT NULL").fetchall()
-        self.db.executemany("UPDATE dateien SET ausgabe = ?, repariert = ? WHERE id = ?", [(here(a), here(b), i) for a, b, i in rows])
+
+        rows = self.db.execute(
+            "SELECT ausgabe, repariert, id FROM dateien WHERE ausgabe IS NOT NULL OR repariert IS NOT NULL"
+        ).fetchall()
+        self.db.executemany(
+            "UPDATE dateien SET ausgabe = ?, repariert = ? WHERE id = ?", [(here(a), here(b), i) for a, b, i in rows]
+        )
 
     # -- Ausgabe
     def _target_is_strict(self) -> bool:
-        """Verträgt das Ziel keine Sonderzeichen in Namen? Linux erlaubt sie auch auf NTFS, unter Windows ließen sich solche Dateien aber nicht öffnen."""
+        """Verträgt das Ziel keine Sonderzeichen in Namen? Linux erlaubt sie auch auf NTFS, unter Windows ließen sich
+        solche Dateien aber nicht öffnen.
+        """
         if devices.mount_of(self.folder)[1].startswith(devices.WINDOWS):
             return True
         probe = self.folder / ".namensprobe:?"
@@ -171,8 +193,10 @@ class Session:
         except OSError as e:
             if e.errno != errno.ENAMETOOLONG:
                 raise TargetError(tr("Datei lässt sich nicht anlegen: {} ({})", path, os_error(e))) from e
-        try:                                               # Windows erlaubt viel längere Pfade als Linux: kürzen statt aufgeben
-            return self._place(base, [self.tr("Zu lange Pfade"), f"{zlib.crc32(path.encode('utf-8', 'replace')):08x}", parts[-1]], path)
+        try:  # Windows erlaubt viel längere Pfade als Linux: kürzen statt aufgeben
+            return self._place(
+                base, [self.tr("Zu lange Pfade"), f"{zlib.crc32(path.encode('utf-8', 'replace')):08x}", parts[-1]], path
+            )
         except OSError as e:
             raise TargetError(tr("Datei lässt sich nicht anlegen: {} ({})", path, os_error(e))) from e
 
@@ -198,7 +222,7 @@ class Session:
         folder = current.parent
         while folder != self.folder and folder.parent != self.folder:
             try:
-                folder.rmdir()                             # nur leere Ordner lassen sich so entfernen
+                folder.rmdir()  # nur leere Ordner lassen sich so entfernen
             except OSError:
                 break
             folder = folder.parent

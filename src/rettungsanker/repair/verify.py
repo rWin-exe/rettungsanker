@@ -1,4 +1,5 @@
 """Prüfen, ob eine Datei unversehrt ist – wo möglich mit den eingebauten Prüfsummen."""
+
 from __future__ import annotations
 
 import gzip
@@ -18,16 +19,16 @@ from ..language import tr
 
 @dataclass(slots=True, frozen=True)
 class Verdict:
-    good: bool | None              # None: nicht prüfbar
-    strong: bool = False           # durch Prüfsummen belegt (sonst nur Aufbau geprüft)
+    good: bool | None  # None: nicht prüfbar
+    strong: bool = False  # durch Prüfsummen belegt (sonst nur Aufbau geprüft)
     text: str = ""
 
 
 def _png(d: bytes) -> Verdict:
     o = 8
     while o + 12 <= len(d):
-        n, kind = struct.unpack(">I4s", d[o:o + 8])
-        if o + 12 + n > len(d) or zlib.crc32(d[o + 4:o + 8 + n]) != struct.unpack(">I", d[o + 8 + n:o + 12 + n])[0]:
+        n, kind = struct.unpack(">I4s", d[o : o + 8])
+        if o + 12 + n > len(d) or zlib.crc32(d[o + 4 : o + 8 + n]) != struct.unpack(">I", d[o + 8 + n : o + 12 + n])[0]:
             return Verdict(False, True, tr("Prüfsumme falsch"))
         if kind == b"IEND":
             return Verdict(True, True, tr("alle Prüfsummen stimmen"))
@@ -39,8 +40,19 @@ def _zip(d: bytes) -> Verdict:
     try:
         with zipfile.ZipFile(io.BytesIO(d)) as z:
             bad = z.testzip()
-            return Verdict(bad is None, True, tr("alle Prüfsummen stimmen") if bad is None else tr("beschädigt: {}", bad))
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, OSError, struct.error, ValueError) as e:
+            return Verdict(
+                bad is None, True, tr("alle Prüfsummen stimmen") if bad is None else tr("beschädigt: {}", bad)
+            )
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        EOFError,
+        NotImplementedError,
+        RuntimeError,
+        OSError,
+        struct.error,
+        ValueError,
+    ) as e:
         return Verdict(False, True, tr("Archiv beschädigt ({})", e))
 
 
@@ -56,6 +68,7 @@ def _gzip(d: bytes) -> Verdict:
 
 def _jpeg(d: bytes) -> Verdict:
     from .jpeg import JpegFile
+
     try:
         j = JpegFile.parse(d, [])
     except (ValueError, IndexError, struct.error):
@@ -74,7 +87,14 @@ def _tool(d: bytes, suffix: str, *command: str) -> tuple[int, str] | None:
         f.write(d)
         f.flush()
         try:
-            r = subprocess.run([*command, f.name], capture_output=True, text=True, errors="replace", timeout=120, stdin=subprocess.DEVNULL)
+            r = subprocess.run(
+                [*command, f.name],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=120,
+                stdin=subprocess.DEVNULL,
+            )
         except subprocess.TimeoutExpired:
             return None
         return r.returncode, r.stdout + r.stderr
@@ -82,14 +102,22 @@ def _tool(d: bytes, suffix: str, *command: str) -> tuple[int, str] | None:
 
 def _archive(d: bytes) -> Verdict:
     r = _tool(d, ".7z" if d[:2] == b"7z" else ".rar", "7z", "t", "-y", "-p-", "-bd")
-    return Verdict(None, text=tr("Programm 7z fehlt")) if r is None else Verdict(r[0] == 0, True, tr("alle Prüfsummen stimmen") if r[0] == 0 else tr("Archiv beschädigt"))
+    return (
+        Verdict(None, text=tr("Programm 7z fehlt"))
+        if r is None
+        else Verdict(r[0] == 0, True, tr("alle Prüfsummen stimmen") if r[0] == 0 else tr("Archiv beschädigt"))
+    )
 
 
 def _pdf(d: bytes) -> Verdict:
     if b"%%EOF" not in d[-2048:]:
         return Verdict(False, False, tr("Dateiende fehlt"))
     r = _tool(d, ".pdf", "qpdf", "--check")
-    return Verdict(None, text=tr("Programm qpdf fehlt")) if r is None else Verdict(r[0] == 0, False, tr("Aufbau in Ordnung") if r[0] == 0 else tr("Aufbau beschädigt"))
+    return (
+        Verdict(None, text=tr("Programm qpdf fehlt"))
+        if r is None
+        else Verdict(r[0] == 0, False, tr("Aufbau in Ordnung") if r[0] == 0 else tr("Aufbau beschädigt"))
+    )
 
 
 def _sqlite(d: bytes) -> Verdict:
@@ -104,14 +132,16 @@ def _sqlite(d: bytes) -> Verdict:
                 db.close()
         except sqlite3.DatabaseError as e:
             text = str(e)
-    return Verdict(text == "ok", False, tr("Datenbank in Ordnung") if text == "ok" else tr("Datenbank beschädigt ({})", text[:60]))
+    return Verdict(
+        text == "ok", False, tr("Datenbank in Ordnung") if text == "ok" else tr("Datenbank beschädigt ({})", text[:60])
+    )
 
 
 def _boxes(d: bytes) -> Verdict:
     o, seen = 0, set()
     while o + 8 <= len(d):
-        n, kind = struct.unpack(">I4s", d[o:o + 8])
-        n = struct.unpack(">Q", d[o + 8:o + 16])[0] if n == 1 and o + 16 <= len(d) else len(d) - o if n == 0 else n
+        n, kind = struct.unpack(">I4s", d[o : o + 8])
+        n = struct.unpack(">Q", d[o + 8 : o + 16])[0] if n == 1 and o + 16 <= len(d) else len(d) - o if n == 0 else n
         if n < 8:
             return Verdict(False, False, tr("Aufbau beschädigt"))
         seen.add(kind)
@@ -123,14 +153,15 @@ def _boxes(d: bytes) -> Verdict:
 def _pe(d: bytes) -> Verdict:
     """Windows-Programm: Prüfsumme im Kopf (nicht jedes Programm hat eine)"""
     at = struct.unpack_from("<I", d, 0x3C)[0] if len(d) > 64 else 0
-    if at + 92 > len(d) or d[at:at + 4] != b"PE\0\0":
+    if at + 92 > len(d) or d[at : at + 4] != b"PE\0\0":
         return Verdict(False, False, tr("Programmkopf beschädigt"))
     want = struct.unpack_from("<I", d, at + 88)[0]
     if not want:
         return Verdict(None, text=tr("Programm ohne Prüfsumme"))
     import numpy as np
+
     body = bytearray(d + bytes(len(d) % 2))
-    body[at + 88:at + 92] = bytes(4)
+    body[at + 88 : at + 92] = bytes(4)
     total = int(np.frombuffer(bytes(body), "<u2").astype(np.uint64).sum())
     while total >> 16:
         total = (total & 0xFFFF) + (total >> 16)
@@ -142,7 +173,13 @@ def checkable(data: bytes, name: str = "") -> bool:
     """Gibt es für diese Datei eine Prüfsumme, die den Originalzustand belegen kann?"""
     if data[:2] == b"MZ":
         return _pe(data).good is not None
-    return data[:8] == b"\x89PNG\r\n\x1a\n" or data[:4] == b"PK\x03\x04" or data[:3] == b"\x1f\x8b\x08" or data[:6] == b"7z\xbc\xaf\x27\x1c" or data[:6] == b"Rar!\x1a\x07"
+    return (
+        data[:8] == b"\x89PNG\r\n\x1a\n"
+        or data[:4] == b"PK\x03\x04"
+        or data[:3] == b"\x1f\x8b\x08"
+        or data[:6] == b"7z\xbc\xaf\x27\x1c"
+        or data[:6] == b"Rar!\x1a\x07"
+    )
 
 
 def verify(data: bytes, name: str = "") -> Verdict:
@@ -176,6 +213,7 @@ def _verify(data: bytes, name: str) -> Verdict:
         return _boxes(data)
     if name.rpartition(".")[2].casefold() in ("xml", "svg", "resx", "csproj", "xhtml"):
         import xml.parsers.expat
+
         try:
             xml.parsers.expat.ParserCreate().Parse(data, True)
             return Verdict(True, False, tr("XML-Aufbau in Ordnung"))

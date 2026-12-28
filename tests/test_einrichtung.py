@@ -1,4 +1,5 @@
 """install.sh: Fehlt etwas, nennt es für jedes System den vollständigen Befehl."""
+
 import os
 import shutil
 import subprocess
@@ -22,14 +23,25 @@ COMMANDS = {
 
 class Einrichtung(unittest.TestCase):
     def missing(self, manager: str, **programs: str) -> str:
-        """install.sh auf einem System starten, das nur diese Paketverwaltung und diese Programme (Name -> Skript) kennt. -> genannter Befehl"""
+        """install.sh auf einem System starten, das nur diese Paketverwaltung und diese Programme (Name -> Skript)
+        kennt. -> genannter Befehl
+        """
         with tempfile.TemporaryDirectory() as d:
             for name in ("sh", "dirname", "readlink", "tr"):
                 os.symlink(shutil.which(name), Path(d, name))
-            for name, script in {manager: "", "uname": "echo FreeBSD" if manager == "pkg" else "echo Linux", **programs}.items():
+            for name, script in {
+                manager: "",
+                "uname": "echo FreeBSD" if manager == "pkg" else "echo Linux",
+                **programs,
+            }.items():
                 Path(d, name).write_text(f"#!/bin/sh\n{script}\n")
                 Path(d, name).chmod(0o755)
-            r = subprocess.run(["sh", str(ROOT / "install.sh")], env={"PATH": d, "HOME": d, "LANG": "de_DE.UTF-8"}, capture_output=True, text=True)
+            r = subprocess.run(
+                ["sh", str(ROOT / "install.sh")],
+                env={"PATH": d, "HOME": d, "LANG": "de_DE.UTF-8"},
+                capture_output=True,
+                text=True,
+            )
         head, command = r.stdout.splitlines()
         self.assertEqual((r.returncode, head, r.stderr), (1, "Es fehlen noch Programme. Bitte zuerst ausführen:", ""))
         return command.strip()
@@ -40,7 +52,9 @@ class Einrichtung(unittest.TestCase):
                 self.assertEqual(self.missing(manager), command)
 
     def test_compiler_ohne_zubehoer(self):
-        """Unter Solus bringt gcc weder Header-Dateien noch Linker mit, das genügt nicht. Ein vollständiger Compiler wird dagegen nicht mehr verlangt."""
+        """Unter Solus bringt gcc weder Header-Dateien noch Linker mit, das genügt nicht. Ein vollständiger Compiler
+        wird dagegen nicht mehr verlangt.
+        """
         gcc = f"PATH='{os.environ['PATH']}' exec '{next(filter(None, map(shutil.which, ('cc', 'gcc', 'clang'))))}'"
         self.assertEqual(self.missing("eopkg", gcc=gcc + ' -nostdinc "$@"'), COMMANDS["eopkg"])
         self.assertNotIn("gcc", self.missing("eopkg", gcc=gcc + ' "$@"'))

@@ -1,4 +1,5 @@
 """Zugriff auf Laufwerke: direkt, wenn erlaubt, sonst über das Hilfsprogramm (einmalige Passwortabfrage)."""
+
 from __future__ import annotations
 
 import errno
@@ -43,7 +44,7 @@ class Access:
         if command is None:
             command = [*elevate(), os.path.realpath(sys.executable), "-I", str(HELPER)]
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        for s in (ours, theirs):                           # FreeBSD erlaubt sonst nur 8 KB je Nachricht, SMART-Werte sind länger
+        for s in (ours, theirs):  # FreeBSD erlaubt sonst nur 8 KB je Nachricht, SMART-Werte sind länger
             for option in (socket.SO_SNDBUF, socket.SO_RCVBUF):
                 s.setsockopt(socket.SOL_SOCKET, option, 1 << 18)
         try:
@@ -73,7 +74,11 @@ class Access:
             raise RettungError(tr("Die Verbindung zum Hilfsprogramm ist abgebrochen.")) from e
         if not data:
             raise RettungError(tr("Das Hilfsprogramm wurde beendet."))
-        fds = [int.from_bytes(d[:4], sys.byteorder) for level, kind, d in extra if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS)]
+        fds = [
+            int.from_bytes(d[:4], sys.byteorder)
+            for level, kind, d in extra
+            if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS)
+        ]
         return json.loads(data), fds[0] if fds else -1
 
     def ask(self, command: str, path: str, **more: object) -> tuple[dict, int]:
@@ -92,7 +97,8 @@ class Access:
             raise self._translated(e.errno, os_error(e)) from e
         reply, fd = self.ask("oeffnen", node)
         if fd < 0:
-            raise self._translated(reply.get("errno"), tr(reply.get("fehler", "unbekannter Fehler")))   # das Hilfsprogramm kennt die Sprache nicht
+            # das Hilfsprogramm kennt die Sprache nicht
+            raise self._translated(reply.get("errno"), tr(reply.get("fehler", "unbekannter Fehler")))
         return fd
 
     @staticmethod
@@ -106,7 +112,9 @@ class Access:
         return reply.get("smart", {})
 
     def prepare(self, node: str) -> bool:
-        """Schreibschutz im System setzen und Stromsparen abschalten; Misserfolg ist kein Hindernis. -> Schreibschutz aktiv?"""
+        """Schreibschutz im System setzen und Stromsparen abschalten; Misserfolg ist kein Hindernis. -> Schreibschutz
+        aktiv?
+        """
         replies = [self.ask(command, node)[0] for command in ("schutz", "ruhig")]
         return "fehler" not in replies[0]
 
@@ -115,7 +123,7 @@ class Access:
 
     def close(self) -> None:
         if self._sock:
-            self._sock.close()                             # das Hilfsprogramm beendet sich daraufhin selbst
+            self._sock.close()  # das Hilfsprogramm beendet sich daraufhin selbst
             self._sock = None
         if self._process:
             try:
@@ -131,8 +139,19 @@ class Awake:
     def __init__(self) -> None:
         self._process = None
         if tool := shutil.which("systemd-inhibit"):
-            self._process = subprocess.Popen([tool, "--what=sleep:idle:handle-lid-switch", "--who=Rettungsanker", f"--why={tr('Datenrettung läuft')}", "sleep", "infinity"],
-                                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._process = subprocess.Popen(
+                [
+                    tool,
+                    "--what=sleep:idle:handle-lid-switch",
+                    "--who=Rettungsanker",
+                    f"--why={tr('Datenrettung läuft')}",
+                    "sleep",
+                    "infinity",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
 
     def close(self) -> None:
         if self._process:

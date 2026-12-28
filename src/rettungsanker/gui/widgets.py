@@ -1,4 +1,5 @@
 """Bausteine der Oberfläche"""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -34,8 +35,11 @@ def add_class(w: Gtk.Widget, *names: str) -> Gtk.Widget:
     return w
 
 
-def label(text: str = "", *classes: str, wrap: bool = True, select: bool = False, xalign: float = 0.0, width: int = -1) -> Gtk.Label:
-    x = Gtk.Label(label=text.encode("utf-8", "replace").decode(), xalign=xalign, selectable=select)   # Namen alter Systeme sind nicht immer gültiges UTF-8
+def label(
+    text: str = "", *classes: str, wrap: bool = True, select: bool = False, xalign: float = 0.0, width: int = -1
+) -> Gtk.Label:
+    # Namen alter Systeme sind nicht immer gültiges UTF-8
+    x = Gtk.Label(label=text.encode("utf-8", "replace").decode(), xalign=xalign, selectable=select)
     if wrap:
         x.set_line_wrap(True)
         x.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
@@ -85,7 +89,7 @@ def switch(names: dict[str, str], active: str, action: Callable[[str], object]) 
     for key, name in names.items():
         b = Gtk.RadioButton.new_with_label_from_widget(first, name)
         first = first or b
-        b.set_mode(False)                                  # als Knopf zeichnen, nicht als Punkt mit Beschriftung
+        b.set_mode(False)  # als Knopf zeichnen, nicht als Punkt mit Beschriftung
         b.set_active(key == active)
         b.connect("toggled", lambda b, key=key: b.get_active() and action(key))
         box.pack_start(b, False, False, 0)
@@ -99,7 +103,7 @@ class Page(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.title = title
         head = Gtk.Box(spacing=16, margin_start=28, margin_end=28, margin_top=22, margin_bottom=12)
-        if logo and Gtk.IconTheme.get_default().lookup_icon(logo, 64, 0):    # has_icon kennt nur eingerichtete Symbole
+        if logo and Gtk.IconTheme.get_default().lookup_icon(logo, 64, 0):  # has_icon kennt nur eingerichtete Symbole
             image = Gtk.Image.new_from_icon_name(logo, Gtk.IconSize.DIALOG)
             image.set_pixel_size(64)
             head.pack_start(image, False, False, 0)
@@ -110,7 +114,14 @@ class Page(Gtk.Box):
         head.pack_start(words, True, True, 0)
         self.intro.set_no_show_all(not text)
         self.pack_start(head, False, False, 0)
-        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=28, margin_end=28, margin_top=6, margin_bottom=16)
+        self.body = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=12,
+            margin_start=28,
+            margin_end=28,
+            margin_top=6,
+            margin_bottom=16,
+        )
         if scroll:
             window = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
             window.add(self.body)
@@ -154,7 +165,11 @@ class BlockMapView(Gtk.DrawingArea):
         rest = self.get_style_context().get_color(Gtk.StateFlags.NORMAL)
         n = columns * max(1, a.height // step)
         for i in range(n):
-            ok, bad = (0.0, 0.0) if self.data is None or i * len(self.data) // n >= len(self.data) else self.data[i * len(self.data) // n][:2]
+            ok, bad = (
+                (0.0, 0.0)
+                if self.data is None or i * len(self.data) // n >= len(self.data)
+                else self.data[i * len(self.data) // n][:2]
+            )
             x, y = i % columns * step, i // columns * step
             cr.rectangle(x, y, self.CELL, self.CELL)
             cr.set_source_rgba(rest.red, rest.green, rest.blue, 0.13)

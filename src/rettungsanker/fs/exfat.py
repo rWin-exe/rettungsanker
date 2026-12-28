@@ -1,4 +1,5 @@
 """exFAT – übliches Format großer USB-Sticks und Speicherkarten."""
+
 from __future__ import annotations
 
 import datetime as dt
@@ -19,7 +20,8 @@ class ExFat(FileSystem):
     @staticmethod
     def _boot(reader: Reader, start: int, size: int, copies: bool = True) -> bytes | None:
         from . import try_meta
-        for at in (start, start + 12 * 512, start + 12 * 4096)[:3 if copies else 1]:   # Sicherungskopie ab Sektor 12
+
+        for at in (start, start + 12 * 512, start + 12 * 4096)[: 3 if copies else 1]:  # Sicherungskopie ab Sektor 12
             b = try_meta(reader, at, 512)
             if b and b[3:11] == b"EXFAT   " and 9 <= b[108] <= 12 and b[109] <= 25 - b[108]:
                 return b
@@ -39,7 +41,7 @@ class ExFat(FileSystem):
         self.cluster, self.volume_size = self.sector << b[109], min(size, length * self.sector)
         self.fat_at, self.fat_size, self.heap = fat * self.sector, fat_len * self.sector, heap * self.sector
         self._bitmap: tuple[int, int] | None = None
-        self.listdir(self.root())                          # füllt Bezeichnung und Belegungskarte
+        self.listdir(self.root())  # füllt Bezeichnung und Belegungskarte
 
     def _at(self, c: int) -> int:
         return self.heap + (c - 2) * self.cluster
@@ -61,9 +63,10 @@ class ExFat(FileSystem):
 
     def _clusters(self, node: Node, count: int | None) -> tuple[list[int], bool, str]:
         """-> (Cluster eines Eintrags, vollständig?, Hinweis, falls ihre Lage nur vermutet ist)"""
-        first, _, contiguous, _ = node.key                 # type: ignore[misc]
+        first, _, contiguous, _ = node.key  # type: ignore[misc]
         chain, whole = self._chain(first, count, contiguous)
-        if contiguous or not node.deleted or len(chain) == count:   # Löschen lässt die Kette stehen; sie stimmt, bis jemand den Platz neu vergibt
+        # Löschen lässt die Kette stehen; sie stimmt, bis jemand den Platz neu vergibt
+        if contiguous or not node.deleted or len(chain) == count:
             return chain, whole, ""
         return *self._chain(first, count, True), tr("Lage nach dem Löschen geschätzt")
 
@@ -72,14 +75,14 @@ class ExFat(FileSystem):
 
     def _entries(self, node: Node) -> Iterator[tuple[int, bytes] | None]:
         """32-Byte-Einträge mit ihrer Position; None steht für einen unlesbaren Teil."""
-        size = node.key[1]                                 # type: ignore[index]
+        size = node.key[1]  # type: ignore[index]
         chain, whole, _ = self._clusters(node, None if size is None else -(-size // self.cluster))
         for at, raw in ((a, d) for c in chain for a, d in self.pieces(self._at(c), self.cluster, tr("Ordner"))):
             if raw is None:
                 yield None
                 continue
             for o in range(0, len(raw), 32):
-                yield self.start + at + o, raw[o:o + 32]
+                yield self.start + at + o, raw[o : o + 32]
         if not whole:
             yield None
 
@@ -97,7 +100,7 @@ class ExFat(FileSystem):
                 if kind == 0x81:
                     self._bitmap = struct.unpack_from("<IQ", e, 20)
                 elif kind == 0x83:
-                    self.label = e[2:2 + 2 * min(e[1], 11)].decode("utf-16le", "replace")
+                    self.label = e[2 : 2 + 2 * min(e[1], 11)].decode("utf-16le", "replace")
                 elif kind in (0x85, 0x05):
                     group = [(at, e)] if (kind == 0x05) == deleted else []
                 elif group and kind in ((0x40, 0x41) if deleted else (0xC0, 0xC1)):
@@ -114,7 +117,9 @@ class ExFat(FileSystem):
 
     @staticmethod
     def _sound(group: list[tuple[int, bytes]]) -> bool:
-        """Prüfsumme eines Eintrags; Löschen ändert nur das oberste Bit jeder Zeile. In gelöschten Ordnern steht oft schon etwas anderes."""
+        """Prüfsumme eines Eintrags; Löschen ändert nur das oberste Bit jeder Zeile. In gelöschten Ordnern steht oft
+        schon etwas anderes.
+        """
         total = 0
         for i, b in enumerate(b"".join(bytes([e[0] | 0x80]) + e[1:] for _, e in group)):
             if i not in (2, 3):
@@ -125,18 +130,20 @@ class ExFat(FileSystem):
         if len(group) < 3 or group[1][1][0] & 0x7F != 0x40:
             return None
         head, stream = group[0][1], group[1][1]
-        name = b"".join(e[2:32] for _, e in group[2:]).decode("utf-16le", "replace")[:stream[3]]
+        name = b"".join(e[2:32] for _, e in group[2:]).decode("utf-16le", "replace")[: stream[3]]
         if not name:
             return None
         first, size = struct.unpack_from("<IQ", stream, 20)
         valid, is_dir = struct.unpack_from("<Q", stream, 8)[0], bool(head[4] & 16)
         stamp, zone = struct.unpack_from("<I", head, 12)[0], head[23]
         mtime = dos_time(stamp >> 16, stamp & 0xFFFF)
-        if mtime and zone & 0x80:                          # Zeitzone in Viertelstunden, vorzeichenbehaftet
+        if mtime and zone & 0x80:  # Zeitzone in Viertelstunden, vorzeichenbehaftet
             quarter = (zone & 0x7F) - (128 if zone & 0x40 else 0)
             local = dt.datetime.fromtimestamp(mtime)
             mtime = local.replace(tzinfo=dt.timezone(dt.timedelta(minutes=15 * quarter))).timestamp()
-        return Node(group[0][0], name, is_dir, 0 if is_dir else size, mtime, gone, key=(first, size, bool(stream[1] & 2), valid))
+        return Node(
+            group[0][0], name, is_dir, 0 if is_dir else size, mtime, gone, key=(first, size, bool(stream[1] & 2), valid)
+        )
 
     def _listdir(self, node: Node) -> Listing:
         r = self._scan(node, False)
@@ -144,7 +151,7 @@ class ExFat(FileSystem):
         return r
 
     def _layout(self, node: Node) -> Layout:
-        _, size, _, valid = node.key                       # type: ignore[misc]
+        _, size, _, valid = node.key  # type: ignore[misc]
         if not size:
             return Layout(0, inline=b"")
         need = -(-size // self.cluster)
@@ -154,7 +161,7 @@ class ExFat(FileSystem):
         out, pos = Layout(size, note=note), 0
         for a, n in runs(chain):
             length = min(n * self.cluster, size - pos)
-            real = max(0, min(length, valid - pos))        # hinter der gültigen Länge stehen Nullen
+            real = max(0, min(length, valid - pos))  # hinter der gültigen Länge stehen Nullen
             if real:
                 out.extents.append(Extent(pos, self.start + self._at(a), real))
             if real < length:
@@ -170,7 +177,9 @@ class ExFat(FileSystem):
         spots = [(self._at(c), self.cluster) for c in self._chain(first, -(-size // self.cluster), True)[0]]
         count = self._within(self.clusters, self.heap)
         raw = self.bitmap(spots, -(-count // 8), doubt)
-        return [(self.start, self.heap)] + [(self.start + self._at(2 + a), n * self.cluster) for a, n in areas(bits(raw, count))]
+        return [(self.start, self.heap)] + [
+            (self.start + self._at(2 + a), n * self.cluster) for a, n in areas(bits(raw, count))
+        ]
 
     def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
-        return self._buried(tick, self._scan, lambda n: n.key[0])   # type: ignore[index]
+        return self._buried(tick, self._scan, lambda n: n.key[0])  # type: ignore[index]

@@ -1,4 +1,5 @@
 """Befehlszeile und Übungslaufwerk von Anfang bis Ende."""
+
 import contextlib
 import csv
 import hashlib
@@ -52,7 +53,10 @@ class Befehle(unittest.TestCase):
             fs = r.open_volume(r.volumes()[0])
             r.rescue_files([("", fs.root())], Policy(retries=1))
             r.finish()
-            rows = {p: (z, o, f) for p, z, o, f in r.session.db.execute("SELECT pfad, zustand, ausgabe, repariert FROM dateien")}
+            rows = {
+                p: (z, o, f)
+                for p, z, o, f in r.session.db.execute("SELECT pfad, zustand, ausgabe, repariert FROM dateien")
+            }
         self.assertEqual(set(rows), set(self.files))
         for p, (state, out, fixed) in rows.items():
             if state == "vollständig":
@@ -79,14 +83,19 @@ class Befehle(unittest.TestCase):
         self.assertEqual(code, 1)
 
     def test_abbild(self):
-        code, text = call("abbild", self.shared / "gut.img", "--ziel", self.tmp, "--nur-belegt", "--datei", self.tmp / "kopie.img")
+        code, text = call(
+            "abbild", self.shared / "gut.img", "--ziel", self.tmp, "--nur-belegt", "--datei", self.tmp / "kopie.img"
+        )
         self.assertEqual(code, 0, text)
         self.assertTrue((self.tmp / "kopie.mapfile").exists())
         folder = next(p for p in self.tmp.iterdir() if p.is_dir())
         with Recovery.resume(folder, offline=True) as r:
             r.fs = open_fs(r.reader, 0, r.reader.size)
             r.rescue_files([("", r.fs.root())])
-            self.assertEqual(r.session.db.execute("SELECT count(*) FROM dateien WHERE zustand = 'vollständig'").fetchone()[0], len(self.files))
+            self.assertEqual(
+                r.session.db.execute("SELECT count(*) FROM dateien WHERE zustand = 'vollständig'").fetchone()[0],
+                len(self.files),
+            )
 
     def test_reparieren_und_pruefen(self):
         d = encode(desktop(), "PNG")
@@ -105,7 +114,9 @@ class Befehle(unittest.TestCase):
         m.mark_ok(0, 5)
         m.mark_ok(6, m.blocks - 6)
         (self.tmp / "a.mapfile").write_text(m.to_ddrescue(4096, len(d)))
-        self.assertEqual(call("reparieren", self.tmp / "a.png", "--karte", self.tmp / "a.mapfile", "--nach", self.tmp / "neu")[0], 0)
+        self.assertEqual(
+            call("reparieren", self.tmp / "a.png", "--karte", self.tmp / "a.mapfile", "--nach", self.tmp / "neu")[0], 0
+        )
         self.assertTrue((self.tmp / "neu" / "a.png").exists())
 
     def test_verstaendliche_fehler(self):
@@ -130,7 +141,19 @@ class Befehle(unittest.TestCase):
         mapfile.write_text(m.to_ddrescue(4096, image.stat().st_size))
         out = self.tmp / "out"
         out.mkdir()
-        code, text = call("retten", image, "--ziel", out, "--pfad", "Dokumente/Einkaufsliste.txt", "--karte", mapfile, "--ohne-reparatur", "--wiederholungen", "0")
+        code, text = call(
+            "retten",
+            image,
+            "--ziel",
+            out,
+            "--pfad",
+            "Dokumente/Einkaufsliste.txt",
+            "--karte",
+            mapfile,
+            "--ohne-reparatur",
+            "--wiederholungen",
+            "0",
+        )
         self.assertEqual(code, 0, text)
         folder = next(out.glob("Rettung *"))
         self.assertTrue((folder / "3_Beschädigt" / "Dokumente" / "Einkaufsliste.txt").exists())
@@ -141,7 +164,9 @@ class Befehle(unittest.TestCase):
             state = int(r.reader.map.view(bad, 1)[0])
             r.reader.fetch(bad * 4096, 4096, retry=True)
             self.assertEqual(r.reader.get(bad * 4096, 4096), (bytes(4096), [(0, 4096)]))
-            self.assertEqual(int(r.reader.map.view(bad, 1)[0]), state, "Abbild-Lücken werden nicht endlos erneut versucht")
+            self.assertEqual(
+                int(r.reader.map.view(bad, 1)[0]), state, "Abbild-Lücken werden nicht endlos erneut versucht"
+            )
         code, text = call("dateien", folder, "--karte", mapfile, "--ziel", out)
         self.assertEqual(code, 1)
         self.assertIn("nur beim Öffnen einer Abbilddatei", text)
@@ -162,10 +187,17 @@ class Befehle(unittest.TestCase):
         self.assertIn("Mapfile", text)
 
     def unterbrochenes_abbild(self) -> tuple[Path, Path, dict[str, int]]:
-        """Abbild und Mapfile, wie GNU ddrescue 1.27 sie nach einem Abbruch hinterlässt. -> (Abbild, Mapfile, fehlende Bytes je Datei)"""
+        """Abbild und Mapfile, wie GNU ddrescue 1.27 sie nach einem Abbruch hinterlässt. -> (Abbild, Mapfile, fehlende
+        Bytes je Datei)
+        """
         wav, copy = "Musik/Tonleiter.wav", "Sicherung/Urlaub 2 (Kopie).jpg"
-        hole, end = self.spots[wav][7] * 4096, self.spots[copy].start * 4096          # hier unlesbar, ab hier noch nicht gelesen
-        image, mapfile, size = self.tmp / "platte.img", self.tmp / "platte.mapfile", (self.shared / "gut.img").stat().st_size
+        # hier unlesbar, ab hier noch nicht gelesen
+        hole, end = self.spots[wav][7] * 4096, self.spots[copy].start * 4096
+        image, mapfile, size = (
+            self.tmp / "platte.img",
+            self.tmp / "platte.mapfile",
+            (self.shared / "gut.img").stat().st_size,
+        )
         with open(self.shared / "gut.img", "rb") as good, open(image, "wb") as f:
             f.write(good.read(hole) + bytes(4096))
             good.seek(hole + 4096)
@@ -196,12 +228,14 @@ class Befehle(unittest.TestCase):
                 self.assertEqual((state, Path(out).read_bytes() == self.files[p]), ("vollständig", True), p)
 
     def test_mapfile_gilt_auch_beim_naechsten_befehl(self):
-        """Der Ablauf aus dem Handbuch: erst 'dateien', dann 'retten' im Rettungsordner. Was noch niemand gelesen hat, ist nicht kaputt."""
+        """Der Ablauf aus dem Handbuch: erst 'dateien', dann 'retten' im Rettungsordner. Was noch niemand gelesen hat,
+        ist nicht kaputt.
+        """
         image, mapfile, lost = self.unterbrochenes_abbild()
         code, text = call("dateien", image, "--ziel", self.tmp, "--karte", mapfile)
         self.assertEqual(code, 0, text)
-        folder, = self.tmp.glob("Rettung *")
-        mapfile.unlink()                                    # die Sitzung braucht das Mapfile danach nicht mehr
+        (folder,) = self.tmp.glob("Rettung *")
+        mapfile.unlink()  # die Sitzung braucht das Mapfile danach nicht mehr
         code, text = call("retten", folder, "--ohne-reparatur")
         self.assertEqual(code, 0, text)
         self.pruefe_rettung(folder, lost)
@@ -219,10 +253,12 @@ class Befehle(unittest.TestCase):
         self.pruefe_rettung(folder, lost)
 
     def test_mapfile_rettung_aus_1_3_bis_1_6_wird_nicht_falsch_fortgesetzt(self):
-        """Diese Versionen merkten sich nicht, was im Abbild heil ist. Dann lieber neu beginnen, als Heiles für kaputt zu halten."""
+        """Diese Versionen merkten sich nicht, was im Abbild heil ist. Dann lieber neu beginnen, als Heiles für kaputt
+        zu halten.
+        """
         image, mapfile, _ = self.unterbrochenes_abbild()
         call("dateien", image, "--ziel", self.tmp, "--karte", mapfile)
-        folder, = self.tmp.glob("Rettung *")
+        (folder,) = self.tmp.glob("Rettung *")
         with contextlib.closing(sqlite3.connect(folder / "sitzung.sqlite")) as db:
             db.execute("DROP TABLE IF EXISTS mapfile")
             db.commit()
@@ -254,26 +290,33 @@ class Befehle(unittest.TestCase):
         self.assertEqual(set(data), {"tool", "source", "created", "folder", "summary", "files", "damaged_directories"})
         self.assertTrue(data["tool"].startswith("Rettungsanker "))
         self.assertEqual(data["summary"][0]["state"], "vollständig")
-        row, = [x for x in data["files"] if x["path"] == "Dokumente/Einkaufsliste.txt"]
-        self.assertEqual((row["state"], row["size"], row["missing"], row["sha256"]), ("vollständig", len(want), 0, hashlib.sha256(want).hexdigest()))
+        (row,) = [x for x in data["files"] if x["path"] == "Dokumente/Einkaufsliste.txt"]
+        self.assertEqual(
+            (row["state"], row["size"], row["missing"], row["sha256"]),
+            ("vollständig", len(want), 0, hashlib.sha256(want).hexdigest()),
+        )
         self.assertEqual(Path(row["file"]).read_bytes(), want)
         code, text = call("bericht", folder, "--csv")
         self.assertEqual(code, 0, text)
         rows = list(csv.reader(io.StringIO(text)))
         self.assertEqual(rows[0][-1], "SHA-256")
-        line, = [x for x in rows[1:] if x[0] == "Dokumente/Einkaufsliste.txt"]
-        self.assertEqual((line[1], line[3], line[4], line[-1]), ("vollständig", str(len(want)), "0", hashlib.sha256(want).hexdigest()))
+        (line,) = [x for x in rows[1:] if x[0] == "Dokumente/Einkaufsliste.txt"]
+        self.assertEqual(
+            (line[1], line[3], line[4], line[-1]),
+            ("vollständig", str(len(want)), "0", hashlib.sha256(want).hexdigest()),
+        )
         with self.assertRaises(SystemExit) as e:
             call("bericht", folder, "--json", "--csv")
         self.assertEqual(e.exception.code, 2, "nur ein Format zugleich")
         # Fehlt die Ergebnisdatei, gibt es keine Prüfsumme statt eines Fehlers.
         Path(row["file"]).unlink()
         data = json.loads(call("bericht", folder, "--json")[1])
-        row, = [x for x in data["files"] if x["path"] == "Dokumente/Einkaufsliste.txt"]
+        (row,) = [x for x in data["files"] if x["path"] == "Dokumente/Einkaufsliste.txt"]
         self.assertIsNone(row["sha256"])
 
     def test_zu_grosse_datei_ergibt_klare_meldung(self):
         from rettungsanker.core.workshop import LIMIT
+
         big = self.tmp / "riesig.bin"
         with open(big, "wb") as f:
             f.truncate(LIMIT + 1)
@@ -285,19 +328,25 @@ class Befehle(unittest.TestCase):
 
     def test_reparieren_ueberschreibt_nichts_und_laesst_nichts_halbes_liegen(self):
         from rettungsanker.core import workshop
+
         damaged, _ = hilfe.punch(encode(desktop(), "PNG"), [5])
         source = self.tmp / "a.png"
         source.write_bytes(damaged)
         (self.tmp / "a (repariert).png").write_bytes(b"schon da")
         code, out = call("reparieren", source)
-        self.assertEqual((code, "gibt es schon" in out, (self.tmp / "a (repariert).png").read_bytes()), (1, True, b"schon da"))
-        r, = workshop.repair_files([source], count_up=True)          # so macht es das Fenster
+        self.assertEqual(
+            (code, "gibt es schon" in out, (self.tmp / "a (repariert).png").read_bytes()), (1, True, b"schon da")
+        )
+        (r,) = workshop.repair_files([source], count_up=True)  # so macht es das Fenster
         self.assertEqual(r.target.name, "a (repariert 2).png")
         self.assertEqual(source.read_bytes(), damaged)
         source.chmod(0o640)
         code, out = call("reparieren", source, "--nach", self.tmp / "neu")
         self.assertEqual((code, (self.tmp / "neu/a.png").stat().st_mode & 0o777), (0, 0o640), out)
-        with mock.patch.object(workshop.os, "replace", side_effect=OSError(28, "No space left on device")), self.assertRaises(StopIteration):
+        with (
+            mock.patch.object(workshop.os, "replace", side_effect=OSError(28, "No space left on device")),
+            self.assertRaises(StopIteration),
+        ):
             results = workshop.repair_files([source], self.tmp / "voll")
             (self.tmp / "voll").mkdir()
             self.assertIn("Kein Speicherplatz", next(results).reason)
@@ -315,6 +364,7 @@ class Befehle(unittest.TestCase):
     def test_einzelreparatur_ist_abgeschottet(self):
         """Eine kleine ZIP-Datei, die sich auf mehrere GB entpackt, brachte früher das ganze Programm zum Absturz."""
         from rettungsanker.core import workshop
+
         o = io.BytesIO()
         with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("a.txt", b"hallo " * 5000)
@@ -323,7 +373,7 @@ class Befehle(unittest.TestCase):
                     f.write(bytes(8 << 20))
         d = bytearray(o.getvalue())
         at = d.find(b"a.txt") + 10
-        d[at:at + 20] = bytes(20)
+        d[at : at + 20] = bytes(20)
         (self.tmp / "bombe.zip").write_bytes(d)
         (self.tmp / "b.png").write_bytes(hilfe.punch(encode(desktop(), "PNG"), [5])[0])
         with mock.patch.object(workshop, "_share", lambda total, workers: 500 << 20):
@@ -335,9 +385,16 @@ class Befehle(unittest.TestCase):
     def test_kaputtes_mapfile_ergibt_klare_meldung(self):
         data, _ = hilfe.punch(encode(desktop(), "PNG"), [5])
         (self.tmp / "a.png").write_bytes(data)
-        for text, needle in (("0xZZ 0x10 +\n", "Zeile 1"), ("0x0 0x2000 +\n0x2000 0x10 X\n", "Zeile 2"), ("-1 0x10 -\n", "Zeile 1"), ("0x0\n", "Zeile 1")):
+        for text, needle in (
+            ("0xZZ 0x10 +\n", "Zeile 1"),
+            ("0x0 0x2000 +\n0x2000 0x10 X\n", "Zeile 2"),
+            ("-1 0x10 -\n", "Zeile 1"),
+            ("0x0\n", "Zeile 1"),
+        ):
             (self.tmp / "bad.mapfile").write_text(text)
-            code, out = call("reparieren", self.tmp / "a.png", "--karte", self.tmp / "bad.mapfile", "--nach", self.tmp / "neu")
+            code, out = call(
+                "reparieren", self.tmp / "a.png", "--karte", self.tmp / "bad.mapfile", "--nach", self.tmp / "neu"
+            )
             self.assertEqual(code, 1, text)
             self.assertIn("Mapfile", out)
             self.assertIn(needle, out)

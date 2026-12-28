@@ -1,4 +1,5 @@
 """Photoshop-Dateien (PSD): Ebenen, Masken und Gesamtbild zeilenweise reparieren und die Datei neu zusammensetzen."""
+
 from __future__ import annotations
 
 import struct
@@ -11,14 +12,16 @@ from ..core.gaps import Gap, normalize, overlaps
 from ..language import tr
 from . import NotRepairable, Result, deflate, planes
 
-BLEND = tuple(x.ljust(4) for x in b"norm pass mul scrn over dark lite sLit hLit diss lddg lbrn div idiv colr lum".split())
+BLEND = tuple(
+    x.ljust(4) for x in b"norm pass mul scrn over dark lite sLit hLit diss lddg lbrn div idiv colr lum".split()
+)
 EMPTY = b"8BIM" + struct.pack(">HHI", 0x0FA0, 0, 0)
 
 
 @dataclass(slots=True)
 class _Channel:
-    kind: int                                             # 0.. Farbe, -1 Deckkraft, -2/-3 Masken
-    field: int                                            # Lage des Längenfelds im Ebeneneintrag
+    kind: int  # 0.. Farbe, -1 Deckkraft, -2/-3 Masken
+    field: int  # Lage des Längenfelds im Ebeneneintrag
     size: int
     width: int
     height: int
@@ -29,14 +32,14 @@ class _Doc:
     data: bytes
     gaps: list[Gap]
     notes: list[str] = field(default_factory=list)
-    rows: int = 0                                         # Bildzeilen insgesamt (in allen Kanälen)
+    rows: int = 0  # Bildzeilen insgesamt (in allen Kanälen)
     lost: int = 0
 
     def hit(self, a: int, b: int) -> bool:
         return b > a and overlaps(self.gaps, a, b)
 
     def u(self, at: int, n: int = 4) -> int:
-        return int.from_bytes(self.data[at:at + n], "big")
+        return int.from_bytes(self.data[at : at + n], "big")
 
     # -- eine Farbebene lesen
     def _starts(self, table: int, first: int, end: int, rows: int, width: int) -> list[int | None]:
@@ -59,20 +62,22 @@ class _Doc:
                 pos[i] = p = e
             if i < j:
                 break
-        stop, p = rows, end                                    # von hinten her: Das Ende des Kanals ist bekannt
+        stop, p = rows, end  # von hinten her: Das Ende des Kanals ist bekannt
         pos[rows] = end
         while stop > i and known[stop - 1]:
             p, stop = p - size[stop - 1], stop - 1
             pos[stop] = p
         clear = max((b for a, b in self.gaps if a < p), default=p)
-        for q in range(clear, min(clear + 2 * width + 2, p)):   # hinter der Lücke auf eine Zeilengrenze einrasten
+        for q in range(clear, min(clear + 2 * width + 2, p)):  # hinter der Lücke auf eine Zeilengrenze einrasten
             ends = native.packbits_rows(self.data, q, p, width, stop - i)
             if ends and ends[-1] == p:
-                pos[stop - len(ends):stop] = [q, *ends[:-1]]
+                pos[stop - len(ends) : stop] = [q, *ends[:-1]]
                 break
         return pos
 
-    def plane(self, at: int, size: int, width: int, height: int, table: int | None = None, first: int | None = None) -> tuple[np.ndarray, np.ndarray, int]:
+    def plane(
+        self, at: int, size: int, width: int, height: int, table: int | None = None, first: int | None = None
+    ) -> tuple[np.ndarray, np.ndarray, int]:
         """-> (Zeilen, bekannt, Kompression)"""
         kind = 1 if self.hit(at, at + 2) else self.u(at, 2)
         out, known = np.zeros((height, width), np.uint8), np.zeros((height, width), bool)
@@ -83,13 +88,15 @@ class _Doc:
             flat[:n] = np.frombuffer(self.data, np.uint8, n, at + 2)
             mask[:n] = True
             for a, b in self.gaps:
-                mask[max(0, a - at - 2):max(0, b - at - 2)] = False
+                mask[max(0, a - at - 2) : max(0, b - at - 2)] = False
         elif kind == 1:
-            starts = self._starts(at + 2 if table is None else table, at + 2 + 2 * height if first is None else first, end, height, width)
+            starts = self._starts(
+                at + 2 if table is None else table, at + 2 + 2 * height if first is None else first, end, height, width
+            )
             for y, (a, b) in enumerate(zip(starts, starts[1:])):
                 if a is None or b is None or b < a:
                     continue
-                if self.hit(a, b):                             # Zeile bis zur Lücke entpacken
+                if self.hit(a, b):  # Zeile bis zur Lücke entpacken
                     clear = min(g for g, e in self.gaps if e > a)
                     b, part = max(a, clear), True
                 else:
@@ -100,14 +107,27 @@ class _Doc:
                     out[y, :n], known[y, :n] = row[:n], True
         elif kind in (2, 3):
             local = [(a - at - 2, b - at - 2) for a, b in self.gaps if b > at + 2 and a < end]
-            z = self.data[at + 2:end]
+            z = self.data[at + 2 : end]
             flat, mask = out.ravel(), known.ravel()
-            parts = deflate.groups(deflate.pieces(z, normalize((max(a, 0), min(b, len(z))) for a, b in local), max_values=height * width + 1, strict=False))
+            parts = deflate.groups(
+                deflate.pieces(
+                    z,
+                    normalize((max(a, 0), min(b, len(z))) for a, b in local),
+                    max_values=height * width + 1,
+                    strict=False,
+                )
+            )
             for i, g in enumerate(parts):
-                v = deflate.merge(g)[:len(flat)]
-                o = 0 if g[0].first else len(flat) - len(v) if i == len(parts) - 1 and deflate.reaches_end(g, z) else None
+                v = deflate.merge(g)[: len(flat)]
+                o = (
+                    0
+                    if g[0].first
+                    else len(flat) - len(v)
+                    if i == len(parts) - 1 and deflate.reaches_end(g, z)
+                    else None
+                )
                 if o is not None and o >= 0:
-                    flat[o:o + len(v)], mask[o:o + len(v)] = np.maximum(v, 0), v >= 0
+                    flat[o : o + len(v)], mask[o : o + len(v)] = np.maximum(v, 0), v >= 0
             if kind == 3:
                 out[:] = np.cumsum(out, 1, dtype=np.uint8)
                 known[:] = np.logical_and.accumulate(known, 1)
@@ -167,7 +187,7 @@ def _header(d: _Doc) -> _Doc:
                 continue
             size = d.u(at - 10)
             image = at - 6 + size
-            sizes = {(d.u(at + 8), d.u(at + 12))}               # Unterkante und rechte Kante der ersten Ebene, meist der Hintergrund
+            sizes = {(d.u(at + 8), d.u(at + 12))}  # Unterkante und rechte Kante der ersten Ebene, meist der Hintergrund
             for height, width in sizes:
                 for n in (3, 4, 5, 6):
                     table = image + 2
@@ -177,9 +197,20 @@ def _header(d: _Doc) -> _Doc:
                         total = int(np.frombuffer(d.data, ">u2", n * height, table).astype(np.int64).sum())
                         if table + 2 * n * height + total != len(d.data):
                             continue
-                    head = b"8BPS\0\x01" + bytes(6) + struct.pack(">HIIHH", n, height, width, 8, 3 if n < 5 else 4) + bytes(4) + struct.pack(">I", len(EMPTY)) + EMPTY
+                    head = (
+                        b"8BPS\0\x01"
+                        + bytes(6)
+                        + struct.pack(">HIIHH", n, height, width, 8, 3 if n < 5 else 4)
+                        + bytes(4)
+                        + struct.pack(">I", len(EMPTY))
+                        + EMPTY
+                    )
                     move = len(head) - (at - 10)
-                    out = _Doc(head + d.data[at - 10:], normalize((a + move, b + move) for a, b in d.gaps if a + move >= len(head)), d.notes)
+                    out = _Doc(
+                        head + d.data[at - 10 :],
+                        normalize((a + move, b + move) for a, b in d.gaps if a + move >= len(head)),
+                        d.notes,
+                    )
                     out.notes.append(tr("Dateikopf neu aufgebaut (Farbprofil und Auflösung fehlen)"))
                     return out
     raise NotRepairable(tr("Der Dateikopf fehlt und ließ sich nicht aus den Ebenen ableiten."))
@@ -191,7 +222,7 @@ def _resources(d: _Doc, start: int, end: int) -> bytes:
         return d.data[start:end]
     out, p = [], start
     while p + 12 <= end:
-        ok = d.data[p:p + 4] in (b"8BIM", b"MeSa") and not d.hit(p, p + 12)
+        ok = d.data[p : p + 4] in (b"8BIM", b"MeSa") and not d.hit(p, p + 12)
         if ok:
             q = p + 6 + (d.data[p + 6] + 2 & ~1)
             stop = q + 4 + (d.u(q) + 1 & ~1)
@@ -215,7 +246,7 @@ def _tail(d: _Doc, start: int, end: int) -> bytes:
         return bytes(4)
     p = start + 4 + d.u(start)
     out = [d.data[start:p] if not d.hit(start, p) else bytes(4)]
-    while p + 12 <= end and d.data[p:p + 4] in (b"8BIM", b"8B64") and not d.hit(p, p + 12):
+    while p + 12 <= end and d.data[p : p + 4] in (b"8BIM", b"8B64") and not d.hit(p, p + 12):
         stop = p + 12 + (d.u(p + 8) + 3 & ~3)
         if stop > end or d.hit(p, stop):
             break
@@ -241,10 +272,14 @@ def _layers(d: _Doc, at: int, depth: int) -> bytes | None:
             return None
         top, left, bottom, right, n = struct.unpack_from(">4iH", d.data, p)
         q = p + 18 + 6 * n
-        if n > 60 or d.hit(p, q + 16) or d.data[q:q + 4] != b"8BIM":
+        if n > 60 or d.hit(p, q + 16) or d.data[q : q + 4] != b"8BIM":
             return None
         extra = d.u(q + 12)
-        mask = struct.unpack_from(">4i", d.data, q + 20) if not d.hit(q + 16, q + 36) and d.u(q + 16) >= 16 else (0, 0, 0, 0)
+        mask = (
+            struct.unpack_from(">4i", d.data, q + 20)
+            if not d.hit(q + 16, q + 36) and d.u(q + 16) >= 16
+            else (0, 0, 0, 0)
+        )
         channels = []
         for i in range(n):
             kind, length = struct.unpack_from(">hI", d.data, p + 18 + 6 * i)
@@ -254,7 +289,7 @@ def _layers(d: _Doc, at: int, depth: int) -> bytes | None:
             d.notes.append(tr("Einstellungen einer Ebene (Name, Effekte) beschädigt"))
         layers.append(channels)
         p = q + 16 + extra
-    records, body = bytearray(d.data[at + 8:p]), []
+    records, body = bytearray(d.data[at + 8 : p]), []
     broken = 0
     for channels in layers:
         spots, o = [], p
@@ -269,7 +304,7 @@ def _layers(d: _Doc, at: int, depth: int) -> bytes | None:
         for c, s in zip(channels, spots):
             wide = (c.width * depth + 7) // 8
             if not wide or not c.height:
-                plain.append(d.data[s:s + c.size])
+                plain.append(d.data[s : s + c.size])
                 continue
             rows, known, kind = d.plane(s, c.size, wide, c.height)
             items.append([c, rows, known, kind])
@@ -288,7 +323,7 @@ def _layers(d: _Doc, at: int, depth: int) -> bytes | None:
             if new is None:
                 _, rows, known, kind = next(rest)
                 if known.all() and not d.hit(s, s + c.size):
-                    new = d.data[s:s + c.size]
+                    new = d.data[s : s + c.size]
                 elif kind == 0 or depth == 16 and kind != 1:
                     new = b"\0\0" + rows.tobytes()
                 else:
@@ -328,12 +363,14 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
     if d.hit(image, len(d.data)):
         code = 1 if d.hit(image, image + 2) else d.u(image, 2)
         rows, known, _ = d.plane(image, len(d.data) - image, wide, height * channels)
-        split = lambda a: [a[i * height:(i + 1) * height] for i in range(channels)]
+        split = lambda a: [a[i * height : (i + 1) * height] for i in range(channels)]
         parts = [(i if i < 4 else -1, r, k) for i, (r, k) in enumerate(zip(split(rows), split(known)))]
         if channels == 4 and struct.unpack_from(">H", d.data, 24)[0] == 3:
-            parts[3] = (-1, *parts[3][1:])                      # RGB mit Deckkraft
+            parts[3] = (-1, *parts[3][1:])  # RGB mit Deckkraft
         d.restore(parts, depth)
-        merged = b"\0\0" + rows.tobytes() if code == 0 or depth == 16 and code != 1 else b"\0\x01" + b"".join(d.pack(rows))
+        merged = (
+            b"\0\0" + rows.tobytes() if code == 0 or depth == 16 and code != 1 else b"\0\x01" + b"".join(d.pack(rows))
+        )
         d.notes.append(tr("Gesamtbild ergänzt"))
     else:
         merged = d.data[image:]

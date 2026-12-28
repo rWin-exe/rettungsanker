@@ -1,4 +1,5 @@
 """FAT12, FAT16 und FAT32 mit langen Dateinamen; nutzt bei Schäden die zweite FAT und den Ersatz-Startsektor."""
+
 from __future__ import annotations
 
 import datetime as dt
@@ -18,7 +19,9 @@ ILLEGAL = set('"*/:<>?\\|')
 
 def dos_time(date: int, time: int) -> float | None:
     try:
-        return dt.datetime(1980 + (date >> 9), date >> 5 & 15, date & 31, time >> 11, time >> 5 & 63, min(59, (time & 31) * 2)).timestamp()
+        return dt.datetime(
+            1980 + (date >> 9), date >> 5 & 15, date & 31, time >> 11, time >> 5 & 63, min(59, (time & 31) * 2)
+        ).timestamp()
     except (ValueError, OverflowError):
         return None
 
@@ -41,21 +44,31 @@ class Fat(FileSystem):
     @staticmethod
     def _boot(reader: Reader, start: int, size: int, copies: bool = True) -> bytes | None:
         from . import try_meta
-        for at in (start, start + 6 * 512)[:2 if copies else 1]:
+
+        for at in (start, start + 6 * 512)[: 2 if copies else 1]:
             b = try_meta(reader, at, 512)
             if not b or b[510:512] != b"\x55\xaa" or b[3:11] in (b"NTFS    ", b"EXFAT   "):
                 continue
             sector, per, reserved, fats = struct.unpack_from("<HBHB", b, 11)
-            if sector in (512, 1024, 2048, 4096) and per and not per & (per - 1) and reserved and fats in (1, 2) and (b[21] >= 0xF0):
+            if (
+                sector in (512, 1024, 2048, 4096)
+                and per
+                and not per & (per - 1)
+                and reserved
+                and fats in (1, 2)
+                and (b[21] >= 0xF0)
+            ):
                 if at == start or Fat._current(reader, start, b):
                     return b
         return None
 
     @staticmethod
     def _current(reader: Reader, start: int, b: bytes) -> bool:
-        """Gehört die Kopie des Startsektors noch zum heutigen Inhalt? ext lässt sie beim Formatieren stehen, die Zuordnungstabelle dahinter
-        aber nicht. Sie beginnt immer mit der Kennung aus dem Startsektor."""
+        """Gehört die Kopie des Startsektors noch zum heutigen Inhalt? ext lässt sie beim Formatieren stehen, die
+        Zuordnungstabelle dahinter aber nicht. Sie beginnt immer mit der Kennung aus dem Startsektor.
+        """
         from . import try_meta
+
         sector, _, reserved, fats = struct.unpack_from("<HBHB", b, 11)
         size = (struct.unpack_from("<H", b, 22)[0] or struct.unpack_from("<I", b, 36)[0]) * sector
         heads = [h for h in (try_meta(reader, start + reserved * sector + i * size, 2) for i in range(fats)) if h]
@@ -70,8 +83,13 @@ class Fat(FileSystem):
         b = self._boot(reader, start, size)
         if b is None:
             raise RettungError(tr("Der FAT-Startsektor ist unlesbar."))
-        self.sector, per, reserved, self.fats, self.root_entries, small, _, fat16 = struct.unpack_from("<HBHBHHBH", b, 11)
-        total, self.fat_sectors = small or struct.unpack_from("<I", b, 32)[0], fat16 or struct.unpack_from("<I", b, 36)[0]
+        self.sector, per, reserved, self.fats, self.root_entries, small, _, fat16 = struct.unpack_from(
+            "<HBHBHHBH", b, 11
+        )
+        total, self.fat_sectors = (
+            small or struct.unpack_from("<I", b, 32)[0],
+            fat16 or struct.unpack_from("<I", b, 36)[0],
+        )
         self.cluster, self.fat_at = self.sector * per, reserved * self.sector
         self.root_at = self.fat_at + self.fats * self.fat_sectors * self.sector
         self.data_at = self.root_at + -(-self.root_entries * 32 // self.sector) * self.sector
@@ -81,7 +99,7 @@ class Fat(FileSystem):
             self.bits = 32
         self.kind, self.volume_size = f"FAT{self.bits}", min(size, total * self.sector)
         self.root_cluster = struct.unpack_from("<I", b, 44)[0] if self.bits == 32 else 0
-        self.label = b[71 if self.bits == 32 else 43:][:11].decode("cp850", "replace").strip()
+        self.label = b[71 if self.bits == 32 else 43 :][:11].decode("cp850", "replace").strip()
         self._fat: dict[int, bytes] = {}
 
     # -- Zuordnungstabelle
@@ -93,9 +111,10 @@ class Fat(FileSystem):
             if page not in self._fat:
                 try:
                     self._fat[page] = self._fat_copy(page * 4096, 4096)
-                except Unreadable:                         # die gesuchte Stelle selbst ist vielleicht heil; gemerkt wird nichts, denn später kann es gelingen
+                except Unreadable:
+                    # die gesuchte Stelle selbst ist vielleicht heil; gemerkt wird nichts, denn später kann es gelingen
                     return out + self._fat_copy(pos, length)
-            part = self._fat[page][o:o + length]
+            part = self._fat[page][o : o + length]
             if not part:
                 raise Unreadable(tr("Clusternummer außerhalb der FAT"))
             out, pos, length = out + part, pos + len(part), length - len(part)
@@ -150,21 +169,26 @@ class Fat(FileSystem):
         if node.deleted:
             yield from ((self._at(c), self.cluster) for c in self._grave(node))
             return
-        chain, whole = self._chain(int(node.key or 0), 65536 * 32 // self.cluster + 1)             # type: ignore[call-overload]
+        chain, whole = self._chain(int(node.key or 0), 65536 * 32 // self.cluster + 1)  # type: ignore[call-overload]
         yield from ((self._at(c), self.cluster) for c in chain)
         if not whole:
             raise Unreadable(tr("Die Clusterkette des Ordners ist unvollständig"))
 
     def _grave(self, node: Node) -> Iterator[int]:
-        """Cluster eines gelöschten Ordners. Seine Kette ist gelöscht: Fortsetzungen gelten nur, solange der Inhalt wirklich eine Ordnerliste ist."""
-        c = first = int(node.key or 0)                     # type: ignore[call-overload]
+        """Cluster eines gelöschten Ordners. Seine Kette ist gelöscht: Fortsetzungen gelten nur, solange der Inhalt
+        wirklich eine Ordnerliste ist.
+        """
+        c = first = int(node.key or 0)  # type: ignore[call-overload]
         while 2 <= c < self.clusters + 2 and (c == first or not self._next(c)):
             raw = self.meta(self._at(c), self.cluster, tr("Ordner"))
             if c == first and (raw[:11] != b".          " or raw[32:43] != b"..         "):
-                return                                     # inzwischen überschrieben
-            entries = [raw[o:o + 32] for o in range(0, len(raw), 32)]
+                return  # inzwischen überschrieben
+            entries = [raw[o : o + 32] for o in range(0, len(raw), 32)]
             end = next((i for i, e in enumerate(entries) if not e[0]), len(entries))
-            if not end or not all(e[12:13] + e[26:28] == bytes(3) if e[11] & 0x3F == 0x0F else e[11] < 0x40 and e[1] >= 32 for e in entries[:end]):
+            if not end or not all(
+                e[12:13] + e[26:28] == bytes(3) if e[11] & 0x3F == 0x0F else e[11] < 0x40 and e[1] >= 32
+                for e in entries[:end]
+            ):
                 return
             yield c
             if end < len(entries):
@@ -179,7 +203,7 @@ class Fat(FileSystem):
                     damaged, long = damaged + 1, []
                     continue
                 for o in range(0, len(raw), 32):
-                    e = raw[o:o + 32]
+                    e = raw[o : o + 32]
                     if e[0] == 0:
                         return Listing(out, damaged)
                     gone = e[0] == 0xE5
@@ -202,11 +226,12 @@ class Fat(FileSystem):
         total = 0
         for c in short:
             total = ((total & 1) << 7 | total >> 1) + c & 0xFF
-        total = above[-1][13] if above and gone else total   # beim Löschen geht das erste Zeichen verloren, die Prüfsumme lässt sich nur noch untereinander vergleichen
+        # beim Löschen geht das erste Zeichen verloren, die Prüfsumme lässt sich nur noch untereinander vergleichen
+        total = above[-1][13] if above and gone else total
         raw, whole = b"", gone
         for k, e in enumerate(reversed(above), 1):
             if e[13] != total or not gone and e[0] & 0x3F != k:
-                break                                      # Rest eines anderen Namens
+                break  # Rest eines anderen Namens
             raw += b"".join(e[a:b] for a, b in LFN_PARTS)
             whole = whole or bool(e[0] & 0x40)
         return raw.decode("utf-16le", "replace").split("\0")[0], whole
@@ -216,7 +241,8 @@ class Fat(FileSystem):
         stem, ext = base.decode("cp850").rstrip(), e[8:11].decode("cp850").rstrip()
         stem, ext = (stem.lower() if e[12] & 8 else stem), (ext.lower() if e[12] & 16 else ext)
         name, whole = self._long(above, e[:11], gone)
-        if name and ext and not whole:                     # das Ende stand in einem unlesbaren Stück: wenigstens die Endung stimmt so wieder
+        # das Ende stand in einem unlesbaren Stück: wenigstens die Endung stimmt so wieder
+        if name and ext and not whole:
             start, dot, rest = name.rpartition(".")
             name = f"{start if dot and ext.casefold().startswith(rest.casefold()) else name}.{ext}"
         legal = lambda n: n and not any(c in ILLEGAL or ord(c) < 32 for c in n)
@@ -234,12 +260,15 @@ class Fat(FileSystem):
 
     # -- Inhalt
     def _layout(self, node: Node) -> Layout:
-        first, need = int(node.key or 0), -(-node.size // self.cluster)    # type: ignore[call-overload]
+        first, need = int(node.key or 0), -(-node.size // self.cluster)  # type: ignore[call-overload]
         if not need:
             return Layout(0, inline=b"")
         whole = True
-        if node.deleted:                                   # die Kette ist gelöscht: Datei als zusammenhängend annehmen
-            chain, note = [c for c in range(first, first + need) if 2 <= c < self.clusters + 2], tr("Lage nach dem Löschen geschätzt")
+        if node.deleted:  # die Kette ist gelöscht: Datei als zusammenhängend annehmen
+            chain, note = (
+                [c for c in range(first, first + need) if 2 <= c < self.clusters + 2],
+                tr("Lage nach dem Löschen geschätzt"),
+            )
         else:
             (chain, whole), note = self._chain(first, need), ""
         if whole and len(chain) < need or not chain:
@@ -255,7 +284,7 @@ class Fat(FileSystem):
     def _busy(self, doubt: bool) -> Iterator[np.ndarray]:
         """Ist ein Cluster belegt? Für alle der Reihe nach, stückweise"""
         last = 2 + min(self._within(self.clusters, self.data_at), self.fat_sectors * self.sector * 8 // self.bits - 2)
-        if self.bits == 12:                                # höchstens ein paar Tausend, dafür liegen die Einträge schräg
+        if self.bits == 12:  # höchstens ein paar Tausend, dafür liegen die Einträge schräg
             for c in range(2, last):
                 try:
                     yield np.array([self._next(c) != 0])
@@ -270,16 +299,18 @@ class Fat(FileSystem):
             try:
                 raw = self._fat_copy(at, n)
             except Unreadable:
-                if n > SECTOR:                             # nur die kaputte Stelle selbst ist fraglich
+                if n > SECTOR:  # nur die kaputte Stelle selbst ist fraglich
                     small = 4096 if n > 4096 else SECTOR
                     todo += [(x, min(small, at + n - x)) for x in range(at, at + n, small)][::-1]
                     continue
                 raw = b""
-            table = (np.frombuffer(raw[:len(raw) // width * width], kind) & mask) != 0
+            table = (np.frombuffer(raw[: len(raw) // width * width], kind) & mask) != 0
             yield np.concatenate((table, np.full(n // width - len(table), doubt)))
 
     def _used(self, doubt: bool) -> list[tuple[int, int]] | None:
-        return [(self.start, self.data_at)] + [(self.start + self._at(2 + a), n * self.cluster) for a, n in areas(self._busy(doubt))]
+        return [(self.start, self.data_at)] + [
+            (self.start + self._at(2 + a), n * self.cluster) for a, n in areas(self._busy(doubt))
+        ]
 
     def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
         return self._buried(tick, self._scan, lambda n: n.key)

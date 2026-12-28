@@ -1,4 +1,5 @@
 """XML mit fehlenden Stellen wieder wohlgeformt machen (Word, Excel, OpenDocument, SVG)."""
+
 from __future__ import annotations
 
 import re
@@ -6,23 +7,59 @@ import xml.parsers.expat
 
 from ..language import tr
 
-TAG = re.compile(r"<(?:!--.*?-->|!\[CDATA\[.*?\]\]>|\?.*?\?>|!DOCTYPE[^>]*>|(/?)([A-Za-z_][\w.\-]*(?::[\w.\-]+)?)((?:\s+[\w:.\-]+\s*=\s*(?:\"[^\"<]*\"|'[^'<]*'))*)\s*(/?)>)", re.S)
+TAG = re.compile(
+    r"<(?:!--.*?-->|!\[CDATA\[.*?\]\]>|\?.*?\?>|!DOCTYPE[^>]*>|(/?)([A-Za-z_][\w.\-]*(?::[\w.\-]+)?)((?:\s+[\w:.\-]+\s*=\s*(?:\"[^\"<]*\"|'[^'<]*'))*)\s*(/?)>)",
+    re.S,
+)
 # Wo darf ein Element stehen? Nach einer Lücke wird bis dorthin geschlossen.
 PARENTS = {
-    "w:p": {"w:body", "w:tc", "w:txbxContent", "w:hdr", "w:ftr", "w:footnote", "w:endnote", "w:comment", "w:sdtContent"},
-    "w:tbl": {"w:body", "w:tc", "w:txbxContent", "w:hdr", "w:ftr", "w:sdtContent"}, "w:tr": {"w:tbl", "w:sdtContent"}, "w:tc": {"w:tr", "w:sdtContent"},
-    "w:r": {"w:p", "w:hyperlink", "w:ins", "w:del", "w:smartTag", "w:sdtContent", "w:fldSimple"}, "w:sectPr": {"w:body", "w:pPr"},
-    "text:p": {"office:text", "table:table-cell", "text:list-item", "text:section", "draw:text-box", "text:note-body", "style:header", "style:footer", "office:annotation", "text:index-body"},
-    "text:h": {"office:text", "text:section", "text:list-item", "text:index-body"}, "text:list": {"office:text", "text:list-item", "text:section", "table:table-cell"},
-    "table:table": {"office:text", "office:spreadsheet", "text:section", "table:table-cell"}, "table:table-row": {"table:table", "table:table-rows", "table:table-header-rows"},
-    "table:table-cell": {"table:table-row"}, "row": {"sheetData"}, "c": {"row"}, "si": {"sst"}, "a:p": {"p:txBody", "a:txBody"}, "p:sp": {"p:spTree", "p:grpSp"},
+    "w:p": {
+        "w:body",
+        "w:tc",
+        "w:txbxContent",
+        "w:hdr",
+        "w:ftr",
+        "w:footnote",
+        "w:endnote",
+        "w:comment",
+        "w:sdtContent",
+    },
+    "w:tbl": {"w:body", "w:tc", "w:txbxContent", "w:hdr", "w:ftr", "w:sdtContent"},
+    "w:tr": {"w:tbl", "w:sdtContent"},
+    "w:tc": {"w:tr", "w:sdtContent"},
+    "w:r": {"w:p", "w:hyperlink", "w:ins", "w:del", "w:smartTag", "w:sdtContent", "w:fldSimple"},
+    "w:sectPr": {"w:body", "w:pPr"},
+    "text:p": {
+        "office:text",
+        "table:table-cell",
+        "text:list-item",
+        "text:section",
+        "draw:text-box",
+        "text:note-body",
+        "style:header",
+        "style:footer",
+        "office:annotation",
+        "text:index-body",
+    },
+    "text:h": {"office:text", "text:section", "text:list-item", "text:index-body"},
+    "text:list": {"office:text", "text:list-item", "text:section", "table:table-cell"},
+    "table:table": {"office:text", "office:spreadsheet", "text:section", "table:table-cell"},
+    "table:table-row": {"table:table", "table:table-rows", "table:table-header-rows"},
+    "table:table-cell": {"table:table-row"},
+    "row": {"sheetData"},
+    "c": {"row"},
+    "si": {"sst"},
+    "a:p": {"p:txBody", "a:txBody"},
+    "p:sp": {"p:spTree", "p:grpSp"},
 }
 TEXT = {"w:t", "text:p", "text:h", "text:span", "text:a", "t", "a:t", "v"}
 
 
 def well_formed(text: str | bytes) -> bool:
     try:
-        xml.parsers.expat.ParserCreate(namespace_separator=None).Parse(text if isinstance(text, bytes) else text.encode("utf-8"), True)
+        xml.parsers.expat.ParserCreate(namespace_separator=None).Parse(
+            text if isinstance(text, bytes) else text.encode("utf-8"), True
+        )
         return True
     except xml.parsers.expat.ExpatError:
         return False
@@ -66,7 +103,7 @@ def heal(pieces: list[str]) -> str:
 
     for number, piece in enumerate(pieces):
         pos = 0
-        if number:                                             # Rest eines angeschnittenen Tags überspringen
+        if number:  # Rest eines angeschnittenen Tags überspringen
             lt, gt = piece.find("<"), piece.find(">")
             pos = gt + 1 if gt >= 0 and (lt < 0 or gt < lt) else 0
             if stack and stack[-1] in TEXT and out[-1] != mark:
@@ -75,14 +112,14 @@ def heal(pieces: list[str]) -> str:
                 close(at)
         while True:
             m = TAG.search(piece, pos)
-            text = piece[pos:m.start() if m else len(piece)]
-            if "<" in text:                                    # angeschnittenes Tag
-                text = text[:text.index("<")]
+            text = piece[pos : m.start() if m else len(piece)]
+            if "<" in text:  # angeschnittenes Tag
+                text = text[: text.index("<")]
             text = re.sub(r"&(?!(?:#\d+|#x[0-9A-Fa-f]+|\w+);)", "&amp;", text)
             if text.strip() and (not stack or stack[-1] not in TEXT) and number:
                 inside = next((i for i in range(len(stack) - 1, -1, -1) if stack[i] in TEXT), None)
                 if inside is None:
-                    text = ""                                  # Text ohne Zuordnung würde das Dokument ungültig machen
+                    text = ""  # Text ohne Zuordnung würde das Dokument ungültig machen
             out.append(text)
             if not m:
                 break
@@ -94,7 +131,7 @@ def heal(pieces: list[str]) -> str:
                 continue
             if end:
                 if name in stack:
-                    close(len(stack) - stack[::-1].index(name))   # Inneres schließen, dann das Element selbst
+                    close(len(stack) - stack[::-1].index(name))  # Inneres schließen, dann das Element selbst
                     stack.pop()
                     out.append(m.group())
                 continue

@@ -3,6 +3,7 @@
 Jedes Stück wird höchstens einmal je Durchgang vom Laufwerk gelesen. Die Lesegröße richtet sich nach der beobachteten
 Fehlerquote: gesunde Laufwerke in großen Schritten, verstreute Schäden (Ladungsverlust) Stück für Stück.
 """
+
 from __future__ import annotations
 
 import sqlite3
@@ -45,24 +46,34 @@ class SpeedModel:
 
 
 class Reader:
-    WAIT = 900.0             # so lange auf ein verschwundenes Laufwerk warten (Sekunden)
+    WAIT = 900.0  # so lange auf ein verschwundenes Laufwerk warten (Sekunden)
     CHECKPOINT = 3.0
-    DEAD = 8                 # nach so vielen ganz toten Stücken zeigt sich, ob das Feinlesen etwas bringt
+    DEAD = 8  # nach so vielen ganz toten Stücken zeigt sich, ob das Feinlesen etwas bringt
 
-    def __init__(self, source: Source | None, folder: Path, db: sqlite3.Connection, size: int,
-                 tick: Callable[[], None] = lambda: None, on_wait: Callable[[bool], None] = lambda waiting: None):
+    def __init__(
+        self,
+        source: Source | None,
+        folder: Path,
+        db: sqlite3.Connection,
+        size: int,
+        tick: Callable[[], None] = lambda: None,
+        on_wait: Callable[[bool], None] = lambda waiting: None,
+    ):
         self.source, self.db, self.size, self.tick, self.on_wait = source, db, size, tick, on_wait
-        self.before_save: Callable[[], None] = lambda: None   # was vor dem Speichern des Stands sicher auf dem Ziel liegen muss
+        # was vor dem Speichern des Stands sicher auf dem Ziel liegen muss
+        self.before_save: Callable[[], None] = lambda: None
         db.execute("CREATE TABLE IF NOT EXISTS karte (id INTEGER PRIMARY KEY, daten BLOB)")
         self.map = BlockMap(-(-size // BLOCK))
         self.map.load(db)
         self.store, self.model = BlockStore(folder / "bloecke.dat", db), SpeedModel()
         self.partial = PartialStore(db, self.map.blocks)
-        self.requests = 0                                  # Zugriffe auf die Quelle
-        self.retried = self.gained = 0                     # Bytes, die schon einmal gescheitert waren: noch einmal versucht, davon nachgeholt
-        self.rounds = 0                                    # Wiederholungsrunden bisher
-        self._spent: set[int] | None = None                # in dieser Runde schon versuchte Stücke der Verwaltungsdaten; None außerhalb einer Runde
-        self._dead = 0                                     # Stücke, in denen auch einzeln kein Sektor lesbar war
+        self.requests = 0  # Zugriffe auf die Quelle
+        # Bytes, die schon einmal gescheitert waren: noch einmal versucht, davon nachgeholt
+        self.retried = self.gained = 0
+        self.rounds = 0  # Wiederholungsrunden bisher
+        # in dieser Runde schon versuchte Stücke der Verwaltungsdaten; None außerhalb einer Runde
+        self._spent: set[int] | None = None
+        self._dead = 0  # Stücke, in denen auch einzeln kein Sektor lesbar war
         self._saved = time.monotonic()
 
     # -- vom Laufwerk holen
@@ -87,7 +98,7 @@ class Reader:
         before = total(self._missing_bytes(first, count))
         try:
             self._singles(first, count, fine=True)
-        finally:                                           # auch wenn der Anwender mittendrin anhält
+        finally:  # auch wenn der Anwender mittendrin anhält
             self.retried += before
             self.gained += before - total(self._missing_bytes(first, count))
 
@@ -117,13 +128,17 @@ class Reader:
         self.model.observe(count, bad)
 
     def _promising(self, block: int) -> bool:
-        """Lohnt es, ein gescheitertes Stück Sektor für Sektor zu lesen? Jeder Fehlversuch belastet ein krankes Laufwerk.
+        """Lohnt es, ein gescheitertes Stück Sektor für Sektor zu lesen? Jeder Fehlversuch belastet ein krankes
+        Laufwerk.
 
-        Bei 4096-Byte-Sektoren fällt immer das ganze Stück aus. Über USB erfährt das System das oft nicht, deshalb zählt auch das
-        Ergebnis: Mehr ganz tote als teilweise lesbare Stücke sprechen dagegen. Mitten in einer Fehlerzone ist ebenfalls nichts zu holen.
+        Bei 4096-Byte-Sektoren fällt immer das ganze Stück aus. Über USB erfährt das System das oft nicht, deshalb zählt
+        auch das Ergebnis: Mehr ganz tote als teilweise lesbare Stücke sprechen dagegen. Mitten in einer Fehlerzone ist
+        ebenfalls nichts zu holen.
         """
         assert self.source is not None
-        if self.source.sector_size > PartialStore.SECTOR or (self._dead >= self.DEAD and self._dead > len(self.partial)):
+        if self.source.sector_size > PartialStore.SECTOR or (
+            self._dead >= self.DEAD and self._dead > len(self.partial)
+        ):
             return False
         around = self.map.view(max(0, block - 1), 3)
         return bool(((around < FIRST_BAD) | (around == OK)).any()) or self.partial.get(block - 1) is not None
@@ -142,7 +157,7 @@ class Reader:
             if off >= valid:
                 break
             if (mask >> i) & 1:
-                continue                                   # bei Wiederholungen nur die fehlenden Sektoren lesen
+                continue  # bei Wiederholungen nur die fehlenden Sektoren lesen
             want = min(sector, valid - off)
             while True:
                 self.tick()
@@ -160,7 +175,7 @@ class Reader:
                         self.on_wait(False)
                         continue
                     raise
-                parts[off:off + want] = data
+                parts[off : off + want] = data
                 mask |= 1 << i
                 if mask == (1 << (-(-valid // sector))) - 1:
                     self.partial.remove(block)
@@ -180,7 +195,7 @@ class Reader:
             self.requests += 1
             try:
                 data = self.source.read(first * BLOCK, want)
-                if len(data) < want:                      # hier endet die Quelle früher als angegeben
+                if len(data) < want:  # hier endet die Quelle früher als angegeben
                     raise MediumError(first * BLOCK + len(data), want - len(data))
             except MediumError as e:
                 self.model.observe_failure(e.seconds)
@@ -198,7 +213,7 @@ class Reader:
                 self.on_wait(True)
                 if self.source.wait_back(self.WAIT, self.tick):
                     self.on_wait(False)
-                    continue                              # ein Ausfall des Geräts zählt nie als kaputtes Stück
+                    continue  # ein Ausfall des Geräts zählt nie als kaputtes Stück
                 raise
             self.store.write(first, data)
             if count == 1:
@@ -223,7 +238,7 @@ class Reader:
                 data = self.store.read(at, n)
                 lo, hi = max(offset, run_start), min(end, run_end)
                 if hi > lo:
-                    out[lo - offset:hi - offset] = data[lo - run_start:hi - run_start]
+                    out[lo - offset : hi - offset] = data[lo - run_start : hi - run_start]
             else:
                 cur = at
                 for b in self.partial.between(at, at + n):
@@ -240,7 +255,7 @@ class Reader:
                             continue
                         if (mask >> i) & 1:
                             s = i * sector + (lo - sec_a)
-                            out[lo - offset:hi - offset] = data[s:s + hi - lo]
+                            out[lo - offset : hi - offset] = data[s : s + hi - lo]
                         elif gaps and gaps[-1][1] == lo - offset:
                             gaps[-1] = (gaps[-1][0], hi - offset)
                         else:
@@ -292,8 +307,10 @@ class Reader:
 
     @contextmanager
     def another_round(self) -> Iterator[None]:
-        """Wiederholungsrunde: Jedes gescheiterte Stück der Verwaltungsdaten bekommt darin einen weiteren Versuch. Sonst gäbe die Rettung
-        eine Datei für immer auf, deren Eintrag oder Ordner nur in den ersten beiden Versuchen unlesbar war."""
+        """Wiederholungsrunde: Jedes gescheiterte Stück der Verwaltungsdaten bekommt darin einen weiteren Versuch. Sonst
+        gäbe die Rettung eine Datei für immer auf, deren Eintrag oder Ordner nur in den ersten beiden Versuchen
+        unlesbar war.
+        """
         self.rounds, self._spent = self.rounds + 1, set()
         try:
             yield
@@ -319,7 +336,7 @@ class Reader:
     def meta(self, offset: int, length: int, what: str = "") -> bytes:
         """Verwaltungsdaten vollständig liefern oder Unreadable auslösen."""
         what = what or tr("Verwaltungsdaten")
-        if offset < 0:                                     # verfälschter Verweis
+        if offset < 0:  # verfälschter Verweis
             raise Unreadable(what, offset, length)
         self.insist(offset, length)
         data, gaps = self.get(offset, length)
@@ -330,22 +347,22 @@ class Reader:
     def compare(self, samples: int = 5) -> tuple[int, int]:
         """Bereits gelesene Stücke noch einmal vom Laufwerk holen. -> (gleiche, abweichende)
 
-        Manche USB-Adapter melden für jedes Laufwerk dieselbe Seriennummer. Erst der Inhalt zeigt sicher, ob nach einer Pause
-        wieder dasselbe Laufwerk angeschlossen ist. Gleichförmige Stücke sagen nichts aus und werden übergangen.
+        Manche USB-Adapter melden für jedes Laufwerk dieselbe Seriennummer. Erst der Inhalt zeigt sicher, ob nach einer
+        Pause wieder dasselbe Laufwerk angeschlossen ist. Gleichförmige Stücke sagen nichts aus und werden übergangen.
         """
         same = other = failed = 0
         known = list(islice(self.map.runs(0, self.map.blocks, lambda s: s == OK), 4096))
-        for first, count in known[::max(1, len(known) // 64)]:
+        for first, count in known[:: max(1, len(known) // 64)]:
             expected = self.store.read(first + count // 2)
             if len(set(expected)) < 8 or self.source is None:
                 continue
             offset = (first + count // 2) * BLOCK
             try:
                 data = self.source.read(offset, min(BLOCK, self.size - offset))
-            except MediumError:                            # inzwischen auch hier kaputt: nicht minutenlang weitersuchen
+            except MediumError:  # inzwischen auch hier kaputt: nicht minutenlang weitersuchen
                 failed += 1
             else:
-                same, other = (same + 1, other) if data == expected[:len(data)] else (same, other + 1)
+                same, other = (same + 1, other) if data == expected[: len(data)] else (same, other + 1)
             if same + other >= samples or failed >= samples:
                 break
         return same, other

@@ -1,4 +1,5 @@
 """Ausnahmen. Alle von RettungError abgeleiteten Meldungen sind für Anwender formuliert."""
+
 from __future__ import annotations
 
 

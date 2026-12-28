@@ -1,4 +1,5 @@
 """PDF: Seiteninhalte, Bilder und Aufbau reparieren und die Datei mit neuem Inhaltsverzeichnis schreiben."""
+
 from __future__ import annotations
 
 import re
@@ -21,17 +22,21 @@ OPERATOR = re.compile(rb"(?:\r?\n|\r| )(?=(?:BT|q|/\w+ [\d.]+ Tf|[-\d. ]+(?: Tm|
 @dataclass(slots=True)
 class Obj:
     number: int
-    start: int                                            # Beginn des Inhalts hinter "obj"
+    start: int  # Beginn des Inhalts hinter "obj"
     end: int
-    head: bytes = b""                                     # Wörterbuch bzw. ganzer Inhalt ohne Datenstrom
-    body: tuple[int, int] | None = None                   # Lage des Datenstroms
-    data: bytes | None = None                             # neuer Datenstrom (statt des alten)
+    head: bytes = b""  # Wörterbuch bzw. ganzer Inhalt ohne Datenstrom
+    body: tuple[int, int] | None = None  # Lage des Datenstroms
+    data: bytes | None = None  # neuer Datenstrom (statt des alten)
     whole: bool = True
 
 
 def _value(head: bytes, key: bytes) -> bytes | None:
     """Wert eines Schlüssels im Wörterbuch (einfach: Zahl, Name, Verweis, Feld)."""
-    m = re.search(rb"/" + key + rb"(?![A-Za-z0-9])\s*(\[[^\]]*\]|\d+\s+\d+\s+R|/[^\s/<>\[\]()]+|[-+\d.]+|<<.*?>>|true|false)", head, re.S)
+    m = re.search(
+        rb"/" + key + rb"(?![A-Za-z0-9])\s*(\[[^\]]*\]|\d+\s+\d+\s+R|/[^\s/<>\[\]()]+|[-+\d.]+|<<.*?>>|true|false)",
+        head,
+        re.S,
+    )
     return m.group(1) if m else None
 
 
@@ -39,14 +44,14 @@ def _dictionary(d: bytes, a: int, limit: int) -> int:
     """Ende des Wörterbuchs, das bei a beginnt (berücksichtigt Verschachtelung und Zeichenketten)."""
     depth, i = 0, a
     while i < limit:
-        two = d[i:i + 2]
+        two = d[i : i + 2]
         if two == b"<<":
             depth, i = depth + 1, i + 2
         elif two == b">>":
             depth, i = depth - 1, i + 2
             if depth <= 0:
                 return i
-        elif d[i:i + 1] == b"(":
+        elif d[i : i + 1] == b"(":
             level = 1
             i += 1
             while i < limit and level:
@@ -59,7 +64,8 @@ def _dictionary(d: bytes, a: int, limit: int) -> int:
 
 
 def _column(v: np.ndarray, above: np.ndarray, below: np.ndarray | None, row: int, step: int) -> int | None:
-    """In welcher Spalte beginnt das Bildstück v? Belege: Farbsprung am Zeilenumbruch, Ähnlichkeit mit den Zeilen darüber und darunter.
+    """In welcher Spalte beginnt das Bildstück v? Belege: Farbsprung am Zeilenumbruch, Ähnlichkeit mit den Zeilen
+    darüber und darunter.
 
     Auch unbekannte Bytes helfen: Tragen viele denselben Verweis (negative Werte), haben sie dieselbe Farbe und gehören
     unter eine einfarbige Stelle.
@@ -67,21 +73,23 @@ def _column(v: np.ndarray, above: np.ndarray, below: np.ndarray | None, row: int
     n = min(len(v) // row, 150)
     if n < 2:
         return None
-    evidence = np.zeros(row)                                   # Index: Spalte des ersten Bytes; Kosten in Bit
+    evidence = np.zeros(row)  # Index: Spalte des ersten Bytes; Kosten in Bit
 
     def jumps(x: np.ndarray) -> np.ndarray:
         """Farbsprung zum linken Nachbarn, NaN wo unbekannt"""
         d = np.full(len(x), np.nan, np.float32)
         a, b = x[step:], x[:-step]
-        d[step:] = np.where((a >= 0) & (b >= 0), np.minimum(np.abs(a - b), 80), np.where((a == b) & (a > deflate.LOST), 0, np.nan))
+        d[step:] = np.where(
+            (a >= 0) & (b >= 0), np.minimum(np.abs(a - b), 80), np.where((a == b) & (a > deflate.LOST), 0, np.nan)
+        )
         return d
 
     whole = above[(above >= 0).all(1)][-300:]
     if len(whole) > 8:
         d = jumps(whole.ravel()).reshape(-1, row)[1:]
         wrap, inner = float(d[:, :step].mean()) + 0.5, float(d[:, step:].mean()) + 0.5
-        if wrap > 1.8 * inner:                                 # rechter und linker Bildrand unterscheiden sich deutlich
-            d = jumps(v[:n * row]).reshape(n, row)
+        if wrap > 1.8 * inner:  # rechter und linker Bildrand unterscheiden sich deutlich
+            d = jumps(v[: n * row]).reshape(n, row)
             gain = np.nan_to_num(np.clip(np.log2(inner / wrap) + 1.44 * (d / inner - d / wrap), -3, 6)).sum(0)
             total = sum(np.roll(gain, -j) for j in range(step)) / step
             evidence -= np.minimum(total[(row - np.arange(row)) % row], 60)
@@ -93,9 +101,13 @@ def _column(v: np.ndarray, above: np.ndarray, below: np.ndarray | None, row: int
         x, mx = np.where(known, a, 0).sum(0) / np.maximum(count, 1), (count > 0).astype(float)
         x = x * mx
         fx, fxx, fm = np.fft.rfft(x), np.fft.rfft(x * x), np.fft.rfft(mx)
-        back = lambda f, m: np.fft.irfft(f * np.conj(np.fft.rfft(m)), row)            # [k]: das Stück beginnt in Spalte k
+        back = lambda f, m: np.fft.irfft(f * np.conj(np.fft.rfft(m)), row)  # [k]: das Stück beginnt in Spalte k
         k = b >= 0
-        my, y, yy = k.sum(0).astype(float), np.where(k, b, 0).sum(0).astype(float), (np.where(k, b, 0).astype(float) ** 2).sum(0)
+        my, y, yy = (
+            k.sum(0).astype(float),
+            np.where(k, b, 0).sum(0).astype(float),
+            (np.where(k, b, 0).astype(float) ** 2).sum(0),
+        )
         pairs = np.maximum(back(fm, my), 0)
         error = back(fxx, my) - 2 * back(fx, y) + back(fm, yy)
         names, copies = np.unique(b[(b < 0) & (b > deflate.LOST)], return_counts=True)
@@ -104,7 +116,7 @@ def _column(v: np.ndarray, above: np.ndarray, below: np.ndarray | None, row: int
             if m.sum() < 30:
                 break
             c = np.maximum(back(fm, m), 1e-6)
-            error += np.maximum(back(fxx, m) - back(fx, m) ** 2 / c, 0)              # Streuung der Farben unter gleichen Verweisen
+            error += np.maximum(back(fxx, m) - back(fx, m) ** 2 / c, 0)  # Streuung der Farben unter gleichen Verweisen
             pairs += c
         usable = pairs > 0.15 * row * len(b)
         if not usable.any():
@@ -115,10 +127,14 @@ def _column(v: np.ndarray, above: np.ndarray, below: np.ndarray | None, row: int
         evidence[(np.arange(row) - start) % row] += cost
 
     if len(above) >= 2:
-        similar(above[-6:], v[:min(8, n) * row].reshape(-1, row), 0)
+        similar(above[-6:], v[: min(8, n) * row].reshape(-1, row), 0)
     if below is not None and len(below) >= 2 * row:
         m = min(8, len(v) // row)
-        similar(np.maximum(below[:min(6, len(below) // row) * row], -1).reshape(-1, row), v[len(v) - m * row:].reshape(-1, row), len(v) - m * row)
+        similar(
+            np.maximum(below[: min(6, len(below) // row) * row], -1).reshape(-1, row),
+            v[len(v) - m * row :].reshape(-1, row),
+            len(v) - m * row,
+        )
     return int(evidence.argmin())
 
 
@@ -141,14 +157,14 @@ class Document:
             if o is None:
                 self.lost.append(number)
                 continue
-            self.objects[number] = o                           # spätere Fassungen ersetzen frühere
+            self.objects[number] = o  # spätere Fassungen ersetzen frühere
             pos = max(pos, o.end)
 
     def _object(self, number: int, a: int, nearest: int) -> Obj | None:
         d = self.d
-        while a < len(d) and d[a:a + 1] in b" \r\n\t":
+        while a < len(d) and d[a : a + 1] in b" \r\n\t":
             a += 1
-        if d[a:a + 2] != b"<<":
+        if d[a : a + 2] != b"<<":
             e = d.find(b"endobj", a)
             return None if e < 0 or e - a > 1 << 20 or overlaps(self.gaps, a, e) else Obj(number, a, e, d[a:e].strip())
         limit = min(len(d), a + (1 << 20))
@@ -156,26 +172,34 @@ class Document:
         if end < 0 or overlaps(self.gaps, a, end):
             return None
         head, i = d[a:end], end
-        while d[i:i + 1] in (b" ", b"\r", b"\n", b"\t"):
+        while d[i : i + 1] in (b" ", b"\r", b"\n", b"\t"):
             i += 1
-        if d[i:i + 6] != b"stream":
+        if d[i : i + 6] != b"stream":
             return Obj(number, a, end, head)
         i += 6
-        i += 2 if d[i:i + 2] == b"\r\n" else 1
+        i += 2 if d[i : i + 2] == b"\r\n" else 1
         length = _value(head, b"Length") or b""
-        if (r := REF.fullmatch(length)) and (m := re.search(rb"(?<!\d)" + r.group(1) + rb"\s+" + r.group(2) + rb"\s+obj\s*(\d+)", d)) and not overlaps(self.gaps, m.start(), m.end()):
+        if (
+            (r := REF.fullmatch(length))
+            and (m := re.search(rb"(?<!\d)" + r.group(1) + rb"\s+" + r.group(2) + rb"\s+obj\s*(\d+)", d))
+            and not overlaps(self.gaps, m.start(), m.end())
+        ):
             length = m.group(1)
         size = int(length) if length.isdigit() else -1
-        if size < 0 or i + size > len(d) or (b"endstream" not in d[i + size:i + size + 20] and not overlaps(self.gaps, i + size, i + size + 20)):
-            e = d.find(b"endstream", i)                        # Längenangabe fehlt oder ist falsch
+        if (
+            size < 0
+            or i + size > len(d)
+            or (b"endstream" not in d[i + size : i + size + 20] and not overlaps(self.gaps, i + size, i + size + 20))
+        ):
+            e = d.find(b"endstream", i)  # Längenangabe fehlt oder ist falsch
             size = (e if e >= 0 else min(nearest, len(d))) - i
-            while size > 0 and e >= 0 and d[i + size - 1:i + size] in (b"\r", b"\n"):
+            while size > 0 and e >= 0 and d[i + size - 1 : i + size] in (b"\r", b"\n"):
                 size -= 1
         return Obj(number, a, i + size, head, (i, i + size), whole=not overlaps(self.gaps, i, i + size))
 
     # -- Datenströme
     def stream(self, o: Obj) -> bytes:
-        return o.data if o.data is not None else self.d[o.body[0]:o.body[1]] if o.body else b""
+        return o.data if o.data is not None else self.d[o.body[0] : o.body[1]] if o.body else b""
 
     def holes(self, o: Obj) -> list[Gap]:
         return normalize(clip(self.gaps, *o.body)) if o.body else []
@@ -200,8 +224,10 @@ class Document:
             else:
                 values, known = np.frombuffer(z, np.uint8).astype(np.int32), None
             text = np.maximum(values, 0).astype(np.uint8).tobytes()
-            numbers = text[:first].split()[:2 * count] if first and (values[:first] >= 0).all() else []
-            spots = [(int(a), int(b) + first) for a, b in zip(numbers[::2], numbers[1::2]) if a.isdigit() and b.isdigit()]
+            numbers = text[:first].split()[: 2 * count] if first and (values[:first] >= 0).all() else []
+            spots = [
+                (int(a), int(b) + first) for a, b in zip(numbers[::2], numbers[1::2]) if a.isdigit() and b.isdigit()
+            ]
             for i, (n, at) in enumerate(spots):
                 stop = spots[i + 1][1] if i + 1 < len(spots) else len(text)
                 if at < len(text) and stop <= len(text) and (values[at:stop] >= 0).all():
@@ -234,12 +260,15 @@ class Document:
                     o.data = b" " * (o.body[1] - o.body[0])
                 elif b"DCTDecode" in head and b"FlateDecode" not in head:
                     from . import jpeg
+
                     r = jpeg.repair(self.stream(o), holes, "bild.jpg")
                     o.data = r.data
                     self.notes.append(tr("Bild: {}", r.notes[0]))
                 elif re.search(rb"/Subtype\s*/Image", head) and b"FlateDecode" in head:
                     self._image(o, holes)
-                elif re.search(rb"/(?:FontFile|Length1|Type1C|CIDFontType0C|OpenType)", head) or self._is_font(o.number):
+                elif re.search(rb"/(?:FontFile|Length1|Type1C|CIDFontType0C|OpenType)", head) or self._is_font(
+                    o.number
+                ):
                     self._drop_font(o)
                 elif b"FlateDecode" in head and b"DCTDecode" not in head and not re.search(rb"/Subtype\s*/Image", head):
                     self._content(o, holes)
@@ -254,11 +283,15 @@ class Document:
             except (NotRepairable, ValueError, IndexError, struct.error, zlib.error):
                 gone += 1
                 o.data = b""
-                o.head = re.sub(rb"/(?:Filter|DecodeParms|FFilter)\s*(?:\[[^\]]*\]|/\w+|<<.*?>>)", b"", head, flags=re.S)
+                o.head = re.sub(
+                    rb"/(?:Filter|DecodeParms|FFilter)\s*(?:\[[^\]]*\]|/\w+|<<.*?>>)", b"", head, flags=re.S
+                )
         return fixed, gone
 
     def _is_font(self, number: int) -> bool:
-        return any(re.search(rb"/FontFile[23]?\s+" + str(number).encode() + rb"\s", x.head) for x in self.objects.values())
+        return any(
+            re.search(rb"/FontFile[23]?\s+" + str(number).encode() + rb"\s", x.head) for x in self.objects.values()
+        )
 
     def _drop_font(self, o: Obj) -> None:
         """Beschädigte Schrift: Verweis entfernen, dann zeigt das Leseprogramm eine ähnliche Schrift an."""
@@ -278,13 +311,22 @@ class Document:
         out = b""
         for first, t in texts:
             if first:
-                line = t.rfind(b"\n", -400)                      # bis zur letzten vollständigen Anweisung
-                done = line + 1 if line >= 0 else max((m.end() for m in ENDING.finditer(t, max(0, len(t) - 3000))), default=0)
+                line = t.rfind(b"\n", -400)  # bis zur letzten vollständigen Anweisung
+                done = (
+                    line + 1
+                    if line >= 0
+                    else max((m.end() for m in ENDING.finditer(t, max(0, len(t) - 3000))), default=0)
+                )
                 out = t[:done] if len(holes) else t
                 continue
             m = OPERATOR.search(t[:8000])
-            t = t[m.end():] if m else t[t.find(b"\n") + 1:]
-            out += (b"\nET\n" if len(re.findall(rb"\bBT\b", out)) > len(re.findall(rb"\bET\b", out)) and not t.startswith((b"Td", b"Tj")) else b"\n") + t
+            t = t[m.end() :] if m else t[t.find(b"\n") + 1 :]
+            out += (
+                b"\nET\n"
+                if len(re.findall(rb"\bBT\b", out)) > len(re.findall(rb"\bET\b", out))
+                and not t.startswith((b"Td", b"Tj"))
+                else b"\n"
+            ) + t
         extra = len(re.findall(rb"(?<![\w/])q(?![\w*])", out)) - len(re.findall(rb"(?<![\w/])Q(?![\w*])", out))
         if len(re.findall(rb"\bBT\b", out)) > len(re.findall(rb"\bET\b", out)):
             out += b"\nET"
@@ -305,7 +347,9 @@ class Document:
             space = self.objects[int(r.group(1))].head if r and int(r.group(1)) in self.objects else v
         parameters = _value(o.head, b"DecodeParms") or b""
         colors = self.number(parameters, b"Colors") if parameters else 0
-        colors = colors or (4 if b"CMYK" in space else 1 if b"Gray" in space or b"Indexed" in space or b"/ImageMask" in o.head else 3)
+        colors = colors or (
+            4 if b"CMYK" in space else 1 if b"Gray" in space or b"Indexed" in space or b"/ImageMask" in o.head else 3
+        )
         if b"ICCBased" in space and (r := REF.search(space)) and int(r.group(1)) in self.objects:
             colors = self.number(self.objects[int(r.group(1))].head, b"N", colors)
         if not 0 < width < 1 << 16 or not 0 < height < 1 << 16:
@@ -317,20 +361,28 @@ class Document:
         predictor = self.number(parameters, b"Predictor", 1)
         if predictor >= 10:
             from .png import RowSolver
+
             s = RowSolver(height, row + 1, max(1, colors * bits // 8), discrete=bits < 8 or b"Indexed" in space)
             s.place(parts, deflate.reaches_end(parts, z))
             image, guessed = s.image()
             lines = np.concatenate([np.zeros((height, 1), np.uint8), image], 1)
         else:
-            image, guessed = self._plain_rows(parts, deflate.reaches_end(parts, z), height, row, colors if bits == 8 else 1)
+            image, guessed = self._plain_rows(
+                parts, deflate.reaches_end(parts, z), height, row, colors if bits == 8 else 1
+            )
             lines = image
         self._replace(o, lines.tobytes(), keep_parameters=predictor >= 10)
         self.notes.append(tr("Bild: {} von {} Zeilen ergänzt", guessed, height))
 
     @staticmethod
-    def _plain_rows(parts: list[deflate.Piece], anchored: bool, height: int, row: int, step: int) -> tuple[np.ndarray, int]:
-        """Bild ohne Zeilenfilter: Lage der Stücke bestimmen, dann wie ein PNG lösen, dessen Zeilen alle ungefiltert sind."""
+    def _plain_rows(
+        parts: list[deflate.Piece], anchored: bool, height: int, row: int, step: int
+    ) -> tuple[np.ndarray, int]:
+        """Bild ohne Zeilenfilter: Lage der Stücke bestimmen, dann wie ein PNG lösen, dessen Zeilen alle ungefiltert
+        sind.
+        """
         from .png import RowSolver
+
         flat, ident = np.full(height * row, -1, np.int32), np.full(height * row, -1, np.int64)
         groups = [(deflate.merge(g), g[0].first) for g in deflate.groups(parts)]
         lengths = [len(v) for v, _ in groups]
@@ -346,8 +398,8 @@ class Document:
             else:
                 rest = max(0, len(flat) - pos - sum(lengths[i:]))
                 guess = pos + rest // max(1, len(groups) - i + (last < 0))
-                known = flat[:pos // row * row].reshape(-1, row)
-                next_rows = below[(row - offset) % row:] if i + 1 == last else None
+                known = flat[: pos // row * row].reshape(-1, row)
+                next_rows = below[(row - offset) % row :] if i + 1 == last else None
                 shift = _column(v, known, next_rows, row, step)
                 if shift is None:
                     continue
@@ -362,7 +414,7 @@ class Document:
             v[back] = np.where(ok, flat[near], -1)
             origin = np.full(len(v), -1, np.int64)
             origin[back] = np.where(ok & (v[back] < 0), np.where(ident[near] >= 0, ident[near], near), -1)
-            flat[at:at + len(v)], ident[at:at + len(v)] = v, origin
+            flat[at : at + len(v)], ident[at : at + len(v)] = v, origin
             pos = at + len(v)
         solver = RowSolver(height, row + 1, step)
         raw, names = solver.raw.reshape(height, -1), solver.ident.reshape(height, -1)
@@ -374,7 +426,11 @@ class Document:
     def page_tree(self) -> int:
         """Seitenverzeichnis prüfen und notfalls neu aufbauen. -> Nummer des Wurzelobjekts"""
         roots = [n for n, o in self.objects.items() if re.search(rb"/Type\s*/Catalog\b", o.head)]
-        pages = [n for n, o in sorted(self.objects.items(), key=lambda x: (x[1].start, x[0])) if re.search(rb"/Type\s*/Page(?![a-zA-Z])", o.head)]
+        pages = [
+            n
+            for n, o in sorted(self.objects.items(), key=lambda x: (x[1].start, x[0]))
+            if re.search(rb"/Type\s*/Page(?![a-zA-Z])", o.head)
+        ]
         if not pages:
             raise NotRepairable(tr("Es ist keine Seite mehr lesbar."))
         seen: list[int] = []
@@ -403,25 +459,35 @@ class Document:
         missing = [n for n in pages if n not in seen]
         if ok and not missing:
             return root
-        order = seen + missing                                 # verwaiste Seiten anhängen, Reihenfolge wie in der Datei
+        order = seen + missing  # verwaiste Seiten anhängen, Reihenfolge wie in der Datei
         if not ok:
             order = pages
         tree = max(self.objects) + 1
         for n in order:
             o = self.objects[n]
-            for key in (b"MediaBox", b"Resources"):             # Vererbtes direkt in die Seite schreiben
+            for key in (b"MediaBox", b"Resources"):  # Vererbtes direkt in die Seite schreiben
                 if not re.search(rb"/" + key + rb"\b", o.head) and (v := self._inherited(n, key)):
                     o.head = o.head[:2] + b"/" + key + b" " + v + o.head[2:]
             if not re.search(rb"/MediaBox\b", o.head):
                 o.head = o.head[:2] + b"/MediaBox [0 0 595 842]" + o.head[2:]
             parent = b"/Parent %d 0 R" % tree
-            o.head = re.sub(rb"/Parent\s+\d+\s+\d+\s+R", parent, o.head) if b"/Parent" in o.head else o.head[:2] + parent + o.head[2:]
-        self.objects[tree] = Obj(tree, 0, 0, b"<</Type/Pages/Count %d/Kids[%s]>>" % (len(order), b" ".join(b"%d 0 R" % n for n in order)))
+            o.head = (
+                re.sub(rb"/Parent\s+\d+\s+\d+\s+R", parent, o.head)
+                if b"/Parent" in o.head
+                else o.head[:2] + parent + o.head[2:]
+            )
+        self.objects[tree] = Obj(
+            tree, 0, 0, b"<</Type/Pages/Count %d/Kids[%s]>>" % (len(order), b" ".join(b"%d 0 R" % n for n in order))
+        )
         if root is None:
             root = tree + 1
             self.objects[root] = Obj(root, 0, 0, b"<</Type/Catalog/Pages %d 0 R>>" % tree)
         else:
-            self.objects[root].head = re.sub(rb"/Pages\s+\d+\s+\d+\s+R", b"/Pages %d 0 R" % tree, self.objects[root].head) if top else self.objects[root].head[:2] + b"/Pages %d 0 R" % tree + self.objects[root].head[2:]
+            self.objects[root].head = (
+                re.sub(rb"/Pages\s+\d+\s+\d+\s+R", b"/Pages %d 0 R" % tree, self.objects[root].head)
+                if top
+                else self.objects[root].head[:2] + b"/Pages %d 0 R" % tree + self.objects[root].head[2:]
+            )
         self.notes.append(tr("Seitenverzeichnis neu aufgebaut"))
         return root
 
@@ -436,8 +502,8 @@ class Document:
             m = re.search(rb"/" + key + rb"\s*", o.head)
             if m:
                 at = m.end()
-                if o.head[at:at + 2] == b"<<":
-                    return o.head[at:_dictionary(o.head, at, len(o.head))]
+                if o.head[at : at + 2] == b"<<":
+                    return o.head[at : _dictionary(o.head, at, len(o.head))]
                 return _value(o.head, key)
             p = _value(o.head, b"Parent")
             r = REF.fullmatch(p) if p else None
@@ -458,10 +524,10 @@ class Document:
                 continue
             used.add(n)
             todo += [int(m.group(1)) for m in REF.finditer(self.objects[n].head)]
-        for n in used:                                         # Verweise auf verlorene Teile des Seiteninhalts entfernen
+        for n in used:  # Verweise auf verlorene Teile des Seiteninhalts entfernen
             if m := re.search(rb"/Contents\s*\[([^\]]*)\]", self.objects[n].head):
                 kept = b" ".join(r.group() for r in REF.finditer(m.group(1)) if int(r.group(1)) in self.objects)
-                self.objects[n].head = self.objects[n].head[:m.start(1)] + kept + self.objects[n].head[m.end(1):]
+                self.objects[n].head = self.objects[n].head[: m.start(1)] + kept + self.objects[n].head[m.end(1) :]
         out, spots = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"), {}
         for n in sorted(used):
             o = self.objects[n]
@@ -478,7 +544,12 @@ class Document:
         out += b"xref\n0 %d\n0000000000 65535 f \n" % size
         for n in range(1, size):
             out += b"%010d 00000 n \n" % spots[n] if n in spots else b"0000000000 65535 f \n"
-        out += b"trailer\n<</Size %d/Root %d 0 R%s>>\nstartxref\n%d\n%%%%EOF\n" % (size, root, b"/Info %d 0 R" % info if info else b"", at)
+        out += b"trailer\n<</Size %d/Root %d 0 R%s>>\nstartxref\n%d\n%%%%EOF\n" % (
+            size,
+            root,
+            b"/Info %d 0 R" % info if info else b"",
+            at,
+        )
         return bytes(out)
 
 

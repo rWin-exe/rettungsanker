@@ -1,4 +1,5 @@
 """Blockkarte: merkt sich für jedes 4-KB-Stück des Laufwerks, ob es gelesen, offen oder kaputt ist."""
+
 from __future__ import annotations
 
 import os
@@ -12,11 +13,11 @@ import numpy as np
 from ..errors import RettungError
 from ..language import os_error, tr
 
-UNTRIED = 0          # noch nie versucht
-CHUNK_FAILED = 1     # ein größerer Lesevorgang ist gescheitert, dieses Stück selbst ist noch nicht einzeln geprüft
-FIRST_BAD = 2        # 2..254: einzeln gescheitert, Wert - 1 = Zahl der Versuche
+UNTRIED = 0  # noch nie versucht
+CHUNK_FAILED = 1  # ein größerer Lesevorgang ist gescheitert, dieses Stück selbst ist noch nicht einzeln geprüft
+FIRST_BAD = 2  # 2..254: einzeln gescheitert, Wert - 1 = Zahl der Versuche
 OK = 255
-CHUNK = 4096         # Stücke je Kartenabschnitt (16 MB)
+CHUNK = 4096  # Stücke je Kartenabschnitt (16 MB)
 
 Run = tuple[int, int]
 
@@ -25,9 +26,9 @@ class BlockMap:
     def __init__(self, blocks: int):
         self.blocks = blocks
         self._chunks: dict[int, np.ndarray] = {}
-        self._full: set[int] = set()                    # vollständig gelesene Abschnitte brauchen keinen Speicher
+        self._full: set[int] = set()  # vollständig gelesene Abschnitte brauchen keinen Speicher
         self._dirty: set[int] = set()
-        self.ok = self.bad = self.pending = 0           # laufende Zähler
+        self.ok = self.bad = self.pending = 0  # laufende Zähler
 
     # -- Zugriff
     def _chunk(self, c: int) -> np.ndarray:
@@ -45,9 +46,9 @@ class BlockMap:
             c, o = divmod(first + pos, CHUNK)
             n = min(CHUNK - o, count - pos)
             if c in self._full:
-                out[pos:pos + n] = OK
+                out[pos : pos + n] = OK
             elif c in self._chunks:
-                out[pos:pos + n] = self._chunks[c][o:o + n]
+                out[pos : pos + n] = self._chunks[c][o : o + n]
             pos += n
         return out
 
@@ -57,7 +58,7 @@ class BlockMap:
             c, o = divmod(first, CHUNK)
             n = min(CHUNK - o, end - first)
             a = self._chunk(c)
-            part = a[o:o + n]
+            part = a[o : o + n]
             before = self._tally(part)
             change(part)
             after = self._tally(part)
@@ -80,11 +81,13 @@ class BlockMap:
     def mark_ok(self, first: int, count: int) -> None:
         def change(a: np.ndarray) -> None:
             a[:] = OK
+
         self._update(first, count, change)
 
     def mark_chunk_failed(self, first: int, count: int) -> None:
         def change(a: np.ndarray) -> None:
             a[a == UNTRIED] = CHUNK_FAILED
+
         self._update(first, count, change)
 
     def mark_bad(self, block: int) -> None:
@@ -92,9 +95,11 @@ class BlockMap:
 
     def mark_bad_range(self, first: int, count: int) -> None:
         """Einzelne Fehlversuche für einen ganzen Bereich zählen (schnell, auch bei großen Bereichen)."""
+
         def change(a: np.ndarray) -> None:
             bad = a != OK
             a[bad] = np.minimum(np.maximum(a[bad], FIRST_BAD - 1).astype(np.uint16) + 1, OK - 1).astype(np.uint8)
+
         self._update(first, count, change)
 
     # -- Abfragen
@@ -147,7 +152,7 @@ class BlockMap:
                 if c in self._full:
                     ok += m
                 elif c in self._chunks:
-                    t = self._tally(self._chunks[c][o:o + m])
+                    t = self._tally(self._chunks[c][o : o + m])
                     ok, bad = ok + t[0], bad + t[1] + t[2]
                 pos += m
             out[i] = ok / n, bad / n, (n - ok - bad) / n
@@ -203,8 +208,18 @@ class BlockMap:
     # -- Austausch mit GNU ddrescue
     def to_ddrescue(self, block: int, size: int) -> str:
         """Als ddrescue-Mapfile ('+' gelesen, '-' kaputt, '*' offen nach Fehler, '?' unversucht)."""
-        lines = [tr("# Mapfile. Erstellt von Rettungsanker"), "# current_pos  current_status  current_pass", "0x00000000     ?               1", "#      pos        size  status"]
-        kinds = (("+", lambda a: a == OK), ("?", lambda a: a == UNTRIED), ("*", lambda a: a == CHUNK_FAILED), ("-", lambda a: (a >= FIRST_BAD) & (a < OK)))
+        lines = [
+            tr("# Mapfile. Erstellt von Rettungsanker"),
+            "# current_pos  current_status  current_pass",
+            "0x00000000     ?               1",
+            "#      pos        size  status",
+        ]
+        kinds = (
+            ("+", lambda a: a == OK),
+            ("?", lambda a: a == UNTRIED),
+            ("*", lambda a: a == CHUNK_FAILED),
+            ("-", lambda a: (a >= FIRST_BAD) & (a < OK)),
+        )
         rows = sorted((f, n, s) for s, t in kinds for f, n in self.runs(0, self.blocks, t))
         for f, n, s in rows:
             a, b = f * block, min((f + n) * block, size)
@@ -224,8 +239,9 @@ class BlockMap:
             if not part:
                 continue
             if not seen_position:
-                seen_position = True                    # erste Zeile: aktuelle Position, kein Bereich
-                if len(part) in (2, 3) and len(part[1]) == 1 and part[1] in "?*%/-FG+":   # ältere Versionen (1.17, 1.19) schreiben nur zwei Angaben
+                seen_position = True  # erste Zeile: aktuelle Position, kein Bereich
+                # ältere Versionen (1.17, 1.19) schreiben nur zwei Angaben
+                if len(part) in (2, 3) and len(part[1]) == 1 and part[1] in "?*%/-FG+":
                     continue
             if len(part) < 3:
                 raise RettungError(tr("Mapfile, Zeile {}: unlesbare Angabe.", lineno))
@@ -238,7 +254,7 @@ class BlockMap:
                 raise RettungError(tr("Mapfile, Zeile {}: unbekannter Zustand „{}“.", lineno, status))
             if a < 0 or n < 0:
                 raise RettungError(tr("Mapfile, Zeile {}: Bereich ist ungültig.", lineno))
-            if n == 0 or a >= limit:                    # hinter dem Ende der Datei ist nichts zu retten
+            if n == 0 or a >= limit:  # hinter dem Ende der Datei ist nichts zu retten
                 continue
             end = min(a + n, limit)
             first, whole_end = -(-a // block), self.blocks if end == limit else end // block

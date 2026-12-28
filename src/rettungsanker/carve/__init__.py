@@ -2,6 +2,7 @@
 
 Das klappt für zusammenhängend gespeicherte Dateien. Namen und Ordner sind verloren; die Funde heißen nach ihrer Lage.
 """
+
 from __future__ import annotations
 
 import re
@@ -24,7 +25,7 @@ class Find:
     offset: int
     size: int
     ext: str
-    sure: bool                                            # Länge aus dem Aufbau bestimmt (sonst geschätzt)
+    sure: bool  # Länge aus dem Aufbau bestimmt (sonst geschätzt)
 
 
 class View:
@@ -41,7 +42,7 @@ class View:
             want = max(n, 1 << 18)
             self.reader.fetch(self.start + at, min(want, self.end - at))
             self._at, self._data = at, self.reader.get(self.start + at, want)[0]
-        return self._data[at - self._at:at - self._at + n]
+        return self._data[at - self._at : at - self._at + n]
 
     def find(self, what: bytes, at: int, limit: int) -> int:
         step = 1 << 20
@@ -80,11 +81,13 @@ def _jpeg(v: View) -> int | None:
         if kind == 0xDA:
             if not frames:
                 return None
-            while True:                                        # Bilddaten bis zur nächsten echten Marke überspringen
+            while True:  # Bilddaten bis zur nächsten echten Marke überspringen
                 d = np.frombuffer(v(o, 1 << 18), np.uint8)
                 if len(d) < 2:
                     return -o
-                hit = np.flatnonzero((d[:-1] == 0xFF) & (d[1:] != 0) & (d[1:] != 0xFF) & ((d[1:] < 0xD0) | (d[1:] > 0xD7)))
+                hit = np.flatnonzero(
+                    (d[:-1] == 0xFF) & (d[1:] != 0) & (d[1:] != 0xFF) & ((d[1:] < 0xD0) | (d[1:] > 0xD7))
+                )
                 if len(hit):
                     o += int(hit[0])
                     break
@@ -151,7 +154,7 @@ def _riff(v: View) -> int | None:
 
 def _zip(v: View) -> int | None:
     o = 0
-    while o < LIMIT:                                           # Einträge nacheinander, dann das Verzeichnis
+    while o < LIMIT:  # Einträge nacheinander, dann das Verzeichnis
         h = v(o, 46)
         if h[:4] == b"PK\x03\x04":
             flags, _, _, _, _, packed, _, a, b = struct.unpack("<HHHHIIIHH", h[6:30])
@@ -179,7 +182,7 @@ def _pdf(v: View) -> int | None:
     last, o = -1, 0
     while (e := v.find(b"%%EOF", o, o + (64 << 20))) >= 0:
         last = o = e + 5
-        tail = v(last, 4096).lstrip(b"\r\n")                      # spätere Änderungen werden hinten angehängt
+        tail = v(last, 4096).lstrip(b"\r\n")  # spätere Änderungen werden hinten angehängt
         if not re.match(rb"(\d+ \d+ obj|xref|startxref|%)", tail):
             break
     return last + 1 if last > 0 else -(8 << 20)
@@ -245,38 +248,82 @@ def _bmp(v: View) -> int | None:
 
 
 KINDS: tuple[tuple[str, int, bytes, Callable[[View], int | None]], ...] = (
-    ("jpg", 0, b"\xff\xd8\xff", _jpeg), ("png", 0, b"\x89PNG\r\n\x1a\n", _png), ("gif", 0, b"GIF8", _gif), ("pdf", 0, b"%PDF-", _pdf), ("zip", 0, b"PK\x03\x04", _zip),
-    ("mp4", 4, b"ftyp", _boxes), ("wav", 0, b"RIFF", _riff), ("doc", 0, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", _ole), ("sqlite", 0, b"SQLite format 3\0", _sqlite), ("psd", 0, b"8BPS", _psd),
-    ("7z", 0, b"7z\xbc\xaf\x27\x1c", _seven), ("mp3", 0, b"ID3", _mp3), ("bmp", 0, b"BM", _bmp))
+    ("jpg", 0, b"\xff\xd8\xff", _jpeg),
+    ("png", 0, b"\x89PNG\r\n\x1a\n", _png),
+    ("gif", 0, b"GIF8", _gif),
+    ("pdf", 0, b"%PDF-", _pdf),
+    ("zip", 0, b"PK\x03\x04", _zip),
+    ("mp4", 4, b"ftyp", _boxes),
+    ("wav", 0, b"RIFF", _riff),
+    ("doc", 0, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", _ole),
+    ("sqlite", 0, b"SQLite format 3\0", _sqlite),
+    ("psd", 0, b"8BPS", _psd),
+    ("7z", 0, b"7z\xbc\xaf\x27\x1c", _seven),
+    ("mp3", 0, b"ID3", _mp3),
+    ("bmp", 0, b"BM", _bmp),
+)
 
 
-FAMILY = {**dict.fromkeys("docx xlsx pptx odt ods odp epub jar apk".split(), "zip"), **dict.fromkeys(("m4a", "mov", "heic"), "mp4"), **dict.fromkeys(("avi", "webp"), "wav"),
-          **dict.fromkeys(("xls", "ppt"), "doc")}       # genauere Endung -> Art, an deren Dateianfang sie zunächst erkannt wird
+FAMILY = {
+    **dict.fromkeys("docx xlsx pptx odt ods odp epub jar apk".split(), "zip"),
+    **dict.fromkeys(("m4a", "mov", "heic"), "mp4"),
+    **dict.fromkeys(("avi", "webp"), "wav"),
+    # genauere Endung -> Art, an deren Dateianfang sie zunächst erkannt wird
+    **dict.fromkeys(("xls", "ppt"), "doc"),
+}
 
 
-COMPOUND = set("docx xlsx pptx odt ods odp zip pdf psd jar apk epub".split())   # enthalten oft andere Dateien, etwa Bilder
+# enthalten oft andere Dateien, etwa Bilder
+COMPOUND = set("docx xlsx pptx odt ods odp zip pdf psd jar apk epub".split())
 
 
 def _extension(ext: str, v: View) -> str:
     if ext == "zip":
         d = v(0, 6000)
-        for mark, e in ((b"word/", "docx"), (b"xl/", "xlsx"), (b"ppt/", "pptx"), (b"opendocument.text", "odt"), (b"opendocument.spreadsheet", "ods"), (b"opendocument.presentation", "odp"), (b"epub+zip", "epub"), (b"META-INF/MANIFEST", "jar"), (b"AndroidManifest", "apk")):
+        for mark, e in (
+            (b"word/", "docx"),
+            (b"xl/", "xlsx"),
+            (b"ppt/", "pptx"),
+            (b"opendocument.text", "odt"),
+            (b"opendocument.spreadsheet", "ods"),
+            (b"opendocument.presentation", "odp"),
+            (b"epub+zip", "epub"),
+            (b"META-INF/MANIFEST", "jar"),
+            (b"AndroidManifest", "apk"),
+        ):
             if mark in d:
                 return e
     if ext == "wav":
         return {b"WAVE": "wav", b"AVI ": "avi", b"WEBP": "webp"}.get(v(8, 4), "wav")
     if ext == "mp4":
         brand = v(8, 4)
-        return "m4a" if brand.startswith(b"M4A") else "mov" if brand == b"qt  " else "heic" if brand in (b"heic", b"mif1") else "mp4"
+        return (
+            "m4a"
+            if brand.startswith(b"M4A")
+            else "mov"
+            if brand == b"qt  "
+            else "heic"
+            if brand in (b"heic", b"mif1")
+            else "mp4"
+        )
     if ext == "doc":
         d = v(0, 1 << 16)
         return "xls" if b"W\0o\0r\0k\0b\0o\0o\0k" in d else "ppt" if b"P\0o\0w\0e\0r\0P\0o\0i\0n\0t" in d else "doc"
     return ext
 
 
-def search(reader: Reader, areas: list[tuple[int, int]] | None = None, *, kinds: set[str] | None = None, step: int = 512, tick: Callable[[], None] = lambda: None,
-           on_step: Callable[[int, int], None] = lambda done, total: None) -> Iterator[Find]:
-    """Bereiche nach Dateianfängen absuchen. areas: (Anfang, Länge), z. B. nur die freien Bereiche. kinds: nur diese Endungen; "zip" schließt docx usw. ein"""
+def search(
+    reader: Reader,
+    areas: list[tuple[int, int]] | None = None,
+    *,
+    kinds: set[str] | None = None,
+    step: int = 512,
+    tick: Callable[[], None] = lambda: None,
+    on_step: Callable[[int, int], None] = lambda done, total: None,
+) -> Iterator[Find]:
+    """Bereiche nach Dateianfängen absuchen. areas: (Anfang, Länge), z. B. nur die freien Bereiche. kinds: nur diese
+    Endungen; "zip" schließt docx usw. ein
+    """
     areas = [(0, reader.size)] if areas is None else areas
     total, done = sum(n for _, n in areas), 0
     wanted = [k for k in KINDS if kinds is None or k[0] in kinds or any(FAMILY.get(x) == k[0] for x in kinds)]
@@ -287,14 +334,17 @@ def search(reader: Reader, areas: list[tuple[int, int]] | None = None, *, kinds:
             n = min(WINDOW, end - at)
             reader.fetch(at, n)
             data, _ = reader.get(at, n)
-            a = np.frombuffer(data[:len(data) // step * step], np.uint8).reshape(-1, step)
+            a = np.frombuffer(data[: len(data) // step * step], np.uint8).reshape(-1, step)
             hits = []
             for ext, shift, magic, measure in wanted:
                 m = np.frombuffer(magic, np.uint8)
-                hits += [(at + row * step, ext, measure) for row in np.flatnonzero((a[:, shift:shift + len(m)] == m).all(1)).tolist()]
+                hits += [
+                    (at + row * step, ext, measure)
+                    for row in np.flatnonzero((a[:, shift : shift + len(m)] == m).all(1)).tolist()
+                ]
             for offset, ext, measure in sorted(hits, key=lambda h: h[0]):
                 if offset < resume:
-                    continue                                  # liegt in einem schon gefundenen, sicher vermessenen Fund
+                    continue  # liegt in einem schon gefundenen, sicher vermessenen Fund
                 v = View(reader, offset)
                 try:
                     size = measure(v)
@@ -306,7 +356,7 @@ def search(reader: Reader, areas: list[tuple[int, int]] | None = None, *, kinds:
                 if kinds is not None and not {ext, found.ext} & kinds:
                     continue
                 if found.sure and found.ext in COMPOUND:
-                    resume = max(resume, offset + found.size)   # eingebettete Bilder nicht einzeln melden
+                    resume = max(resume, offset + found.size)  # eingebettete Bilder nicht einzeln melden
                 yield found
             at += n
             done += n
@@ -314,6 +364,12 @@ def search(reader: Reader, areas: list[tuple[int, int]] | None = None, *, kinds:
 
 
 def as_file(f: Find, tr: Callable[[str], str]) -> tuple[str, Node, Layout]:
-    """Fund als Datei für die gewöhnliche Rettung beschreiben. tr: Session.tr, denn beim Fortsetzen muss derselbe Fund wieder genauso heißen"""
+    """Fund als Datei für die gewöhnliche Rettung beschreiben. tr: Session.tr, denn beim Fortsetzen muss derselbe Fund
+    wieder genauso heißen
+    """
     name = f"{f.offset // BLOCK:010d}{'' if f.sure else tr(' (Länge geschätzt)')}.{f.ext}"
-    return f"{tr('Ohne Verzeichnis')}/{f.ext}/{name}", Node(-f.offset - 1, name, False, f.size, key=FOUND), Layout(f.size, [Extent(0, f.offset, f.size)])
+    return (
+        f"{tr('Ohne Verzeichnis')}/{f.ext}/{name}",
+        Node(-f.offset - 1, name, False, f.size, key=FOUND),
+        Layout(f.size, [Extent(0, f.offset, f.size)]),
+    )

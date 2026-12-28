@@ -1,7 +1,9 @@
 """Nachbereitung: Lücken aus Kopien ergänzen, beschädigte Dateien reparieren, Ergebnisse prüfen.
 
-Die geretteten Rohfassungen in 3_Beschädigt bleiben immer unverändert; brauchbare Fassungen entstehen daneben in 2_Repariert.
+Die geretteten Rohfassungen in 3_Beschädigt bleiben immer unverändert; brauchbare Fassungen entstehen daneben in
+2_Repariert.
 """
+
 from __future__ import annotations
 
 import json
@@ -28,7 +30,7 @@ from .store import set_time
 from .workshop import LIMIT, Fixed, Similar, Workshop, capacity, work
 
 SEARCHABLE = 64 << 20
-DONORS = 8                                                # so viele ähnliche Fotos kommen als Ersatz für einen Dateikopf in Frage
+DONORS = 8  # so viele ähnliche Fotos kommen als Ersatz für einen Dateikopf in Frage
 
 
 @dataclass(slots=True)
@@ -38,14 +40,25 @@ class Outcome:
     method: str
     notes: list[str]
     estimated: float
-    good: bool | None = None                              # Ergebnis der Prüfung
-    proven: bool = False                                  # Prüfsummen belegen den Originalzustand
-    rest: int = 0                                         # so viele Bytes fehlten auch nach dem Vergleich mit Kopien noch
-    copies: list[str] = field(default_factory=list)       # dabei benutzte fremde Dateien, etwa aus einer alten Sicherung
+    good: bool | None = None  # Ergebnis der Prüfung
+    proven: bool = False  # Prüfsummen belegen den Originalzustand
+    rest: int = 0  # so viele Bytes fehlten auch nach dem Vergleich mit Kopien noch
+    copies: list[str] = field(default_factory=list)  # dabei benutzte fremde Dateien, etwa aus einer alten Sicherung
 
     def text(self, target: Path | None = None) -> str:
         stamp = [target.stat().st_size, target.stat().st_mtime_ns] if target else None
-        return json.dumps({"verfahren": self.method, "hinweise": self.notes, "anteil": self.estimated, "gut": self.good, "belegt": self.proven, "rest": self.rest, "kopien": self.copies, "stempel": stamp})
+        return json.dumps(
+            {
+                "verfahren": self.method,
+                "hinweise": self.notes,
+                "anteil": self.estimated,
+                "gut": self.good,
+                "belegt": self.proven,
+                "rest": self.rest,
+                "kopien": self.copies,
+                "stempel": stamp,
+            }
+        )
 
 
 def _rating(text: str) -> dict | None:
@@ -62,8 +75,8 @@ class _Merged:
     """Aus Kopien ergänzte Zwischenfassung"""
 
     file: Path
-    names: list[str]                                      # Herkunft, wie sie der Bericht nennt
-    foreign: list[str]                                    # davon die Dateien außerhalb der Sitzung
+    names: list[str]  # Herkunft, wie sie der Bericht nennt
+    foreign: list[str]  # davon die Dateien außerhalb der Sitzung
 
 
 @dataclass(slots=True)
@@ -87,13 +100,21 @@ def existing(folders: Iterable[Path]) -> list[Path]:
 class Finisher:
     work = staticmethod(work)
 
-    def __init__(self, session: Session, reader: Reader, *, tick: Callable[[], None] = lambda: None, on_step: Callable[[str, int, int], None] = lambda what, i, n: None):
+    def __init__(
+        self,
+        session: Session,
+        reader: Reader,
+        *,
+        tick: Callable[[], None] = lambda: None,
+        on_step: Callable[[str, int, int], None] = lambda what, i, n: None,
+    ):
         self.session, self.reader, self.tick, self.step, self.db = session, reader, tick, on_step, session.db
-        self.items: dict[int, Item] = {}                       # beschädigte Dateien mit den Lücken, die noch offen sind
+        self.items: dict[int, Item] = {}  # beschädigte Dateien mit den Lücken, die noch offen sind
         self.merged: dict[int, _Merged] = {}
-        self.old: dict[int, tuple[str, str]] = {}              # frühere Fassungen mit Bewertung; sie bleiben, bis eine neue fertig ist
-        self.known: list[Path] = []                            # früher benutzte fremde Kopien
-        self.folder = session.folder / WORK                    # hier entstehen neue Fassungen; an ihren Platz kommen nur fertige
+        # frühere Fassungen mit Bewertung; sie bleiben, bis eine neue fertig ist
+        self.old: dict[int, tuple[str, str]] = {}
+        self.known: list[Path] = []  # früher benutzte fremde Kopien
+        self.folder = session.folder / WORK  # hier entstehen neue Fassungen; an ihren Platz kommen nur fertige
 
     # -- Hilfen
     def gaps(self, layout_text: str) -> list[gp.Gap]:
@@ -101,7 +122,10 @@ class Finisher:
         return find_gaps(self.reader, load_layout(layout_text))
 
     def _damaged(self) -> list[tuple[int, str, Path, float | None, str]]:
-        rows = self.db.execute("SELECT id, pfad, ausgabe, mtime, lage FROM dateien WHERE zustand = ? AND ausgabe IS NOT NULL ORDER BY groesse", (PARTIAL,))
+        rows = self.db.execute(
+            "SELECT id, pfad, ausgabe, mtime, lage FROM dateien WHERE zustand = ? AND ausgabe IS NOT NULL ORDER BY groesse",
+            (PARTIAL,),
+        )
         return [(i, p, Path(o), m, lay) for i, p, o, m, lay in rows if Path(o).is_file()]
 
     def _discard(self, ident: int) -> None:
@@ -109,11 +133,16 @@ class Finisher:
         old, rating = self.old.pop(ident, ("", ""))
         self.db.execute("UPDATE dateien SET repariert = NULL, bewertung = NULL WHERE id = ?", (ident,))
         p = Path(old)
-        if not old or not p.is_file() or not p.resolve().is_relative_to((self.session.folder / self.session.tr(REPAIRED)).resolve()):
+        if (
+            not old
+            or not p.is_file()
+            or not p.resolve().is_relative_to((self.session.folder / self.session.tr(REPAIRED)).resolve())
+        ):
             return
         stamp = (_rating(rating) or {}).get("stempel")
         size, time = stamp if isinstance(stamp, list) and len(stamp) == 2 else (-1, 0)
-        if p.stat().st_size == size and abs(p.stat().st_mtime_ns - time) < 2_100_000_000:   # beim Kopieren auf ein anderes Laufwerk wird die Zeit gerundet
+        # beim Kopieren auf ein anderes Laufwerk wird die Zeit gerundet
+        if p.stat().st_size == size and abs(p.stat().st_mtime_ns - time) < 2_100_000_000:
             p.unlink()
         else:
             self.session.log(tr("Von dir geänderte Datei bleibt erhalten: {}", p.name))
@@ -122,7 +151,11 @@ class Finisher:
         """So viele Bytes fehlten der früheren Fassung noch. Version 1.0.0 merkte sich das nur bei vollständigen."""
         r = _rating(self.old[ident][1]) or {}
         rest = r.get("rest")
-        return rest if isinstance(rest, int) else (0 if r.get("verfahren") == "Kopie" and r.get("gut") else gp.total(self.items[ident].gaps))
+        return (
+            rest
+            if isinstance(rest, int)
+            else (0 if r.get("verfahren") == "Kopie" and r.get("gut") else gp.total(self.items[ident].gaps))
+        )
 
     def _agrees(self, ident: int) -> bool:
         """Passt eine frühere, vollständig ergänzte Fassung zu allem, was inzwischen gelesen wurde?"""
@@ -135,7 +168,9 @@ class Finisher:
         extra = existing(extra)
         damaged = self._damaged()
         self.items = {i: Item(o, o.stat().st_size, self.gaps(lay)) for i, _, o, _, lay in damaged}
-        for ident, old, rating, state in self.db.execute("SELECT id, repariert, bewertung, zustand FROM dateien WHERE bewertung IS NOT NULL").fetchall():
+        for ident, old, rating, state in self.db.execute(
+            "SELECT id, repariert, bewertung, zustand FROM dateien WHERE bewertung IS NOT NULL"
+        ).fetchall():
             values = _rating(rating)
             if values is None:
                 self.session.log(tr("Frühere Bewertung ist beschädigt und wird übergangen."), "warnung")
@@ -145,14 +180,20 @@ class Finisher:
             if not old or not Path(old).is_file():
                 continue
             self.old[ident] = old, rating
-            if state == DONE:                                  # das Original ist inzwischen vollständig
+            if state == DONE:  # das Original ist inzwischen vollständig
                 self._discard(ident)
-            elif values.get("verfahren") == "SQLite":          # dieses Verfahren gibt es nicht mehr
-                self.session.log(tr("{}: Die Reparatur aus Version 1.5.0 oder 1.6.0 konnte Zeilen verfälschen und gilt nicht mehr. Bitte die Rohfassung verwenden.", Path(old).name), "warnung")
+            elif values.get("verfahren") == "SQLite":  # dieses Verfahren gibt es nicht mehr
+                self.session.log(
+                    tr(
+                        "{}: Die Reparatur aus Version 1.5.0 oder 1.6.0 konnte Zeilen verfälschen und gilt nicht mehr. Bitte die Rohfassung verwenden.",
+                        Path(old).name,
+                    ),
+                    "warnung",
+                )
                 self._discard(ident)
             elif ident in self.items and self._rest(ident) == 0:
                 if self._agrees(ident):
-                    del self.items[ident]                      # besser geht es nicht
+                    del self.items[ident]  # besser geht es nicht
                 else:
                     self._discard(ident)
         damaged = [d for d in damaged if d[0] in self.items]
@@ -168,10 +209,16 @@ class Finisher:
     def _copies(self, sizes: set[int], extra: list[Path]) -> list[Item]:
         """Alle Dateien, die eine Kopie einer beschädigten sein könnten (gleiche Größe)."""
         out = []
-        for o, n, lay, state in self.db.execute("SELECT ausgabe, groesse, lage, zustand FROM dateien WHERE ausgabe IS NOT NULL"):
+        for o, n, lay, state in self.db.execute(
+            "SELECT ausgabe, groesse, lage, zustand FROM dateien WHERE ausgabe IS NOT NULL"
+        ):
             if n in sizes and Path(o).is_file():
                 out.append(Item(Path(o), n, [] if state == DONE else self.gaps(lay)))
-        out += [Item(p, p.stat().st_size, [], foreign=True) for p in dict.fromkeys(self.known) if p.is_file() and p.stat().st_size in sizes]
+        out += [
+            Item(p, p.stat().st_size, [], foreign=True)
+            for p in dict.fromkeys(self.known)
+            if p.is_file() and p.stat().st_size in sizes
+        ]
         for folder in extra:
             for at, folders, names in os.walk(folder):
                 self.tick()
@@ -196,7 +243,7 @@ class Finisher:
             others = [o for o in by_size[items[i].size] if o.path != raw]
             if not others:
                 continue
-            copy = self.folder / f"{i} Kopie" / raw.name       # der Name zählt beim Vergleich mit
+            copy = self.folder / f"{i} Kopie" / raw.name  # der Name zählt beim Vergleich mit
             copy.parent.mkdir()
             try:
                 shutil.copyfile(raw, copy)
@@ -208,24 +255,41 @@ class Finisher:
                 shutil.rmtree(copy.parent)
                 continue
             items[i] = item
-            m = self.merged[i] = _Merged(copy, [self._origin(p) for p in found], [str(p) for p in found if not p.is_relative_to(self.session.folder)])
+            m = self.merged[i] = _Merged(
+                copy,
+                [self._origin(p) for p in found],
+                [str(p) for p in found if not p.is_relative_to(self.session.folder)],
+            )
             if not item.gaps:
-                self._finish(i, copy, mtime, Outcome("Kopie", [tr("vollständig ergänzt aus: {}", ", ".join(m.names))], 0.0, True), path)
+                self._finish(
+                    i,
+                    copy,
+                    mtime,
+                    Outcome("Kopie", [tr("vollständig ergänzt aus: {}", ", ".join(m.names))], 0.0, True),
+                    path,
+                )
 
     def _origin(self, p: Path) -> str:
         """Eigene Dateien ohne den Ergebnisordner davor, fremde mit vollem Pfad"""
-        return "/".join(p.relative_to(self.session.folder).parts[1:]) if p.is_relative_to(self.session.folder) else readable(p)
+        return (
+            "/".join(p.relative_to(self.session.folder).parts[1:])
+            if p.is_relative_to(self.session.folder)
+            else readable(p)
+        )
 
     def _finish(self, ident: int, file: Path, mtime: float | None, o: Outcome, path: str, ext: str = "") -> None:
         """Fertige Fassung aus dem Arbeitsordner an ihren Platz bringen. Erst jetzt verschwindet die frühere."""
-        if ident in self.old and self._rest(ident) < o.rest:   # damals war mehr bekannt, etwa aus einer Sicherung, die jetzt nicht angeschlossen ist
+        # damals war mehr bekannt, etwa aus einer Sicherung, die jetzt nicht angeschlossen ist
+        if ident in self.old and self._rest(ident) < o.rest:
             return
         if ident in self.merged:
             o.copies = self.merged[ident].foreign
         self._discard(ident)
         target = self.session.move(file, REPAIRED, path + ext)
         set_time(target, mtime)
-        self.db.execute("UPDATE dateien SET repariert = ?, bewertung = ? WHERE id = ?", (str(target), o.text(target), ident))
+        self.db.execute(
+            "UPDATE dateien SET repariert = ?, bewertung = ? WHERE id = ?", (str(target), o.text(target), ident)
+        )
         self.session.log(f"{tr(o.method)}: {path} – {'; '.join(o.notes)}")
 
     def _repair(self, damaged: list) -> None:
@@ -238,10 +302,22 @@ class Finisher:
             nonlocal count
             for i, path, raw, mtime in todo:
                 source = merged[i].file if i in merged else raw
-                if proven := self._proven(path, source, items[i], raw):   # Prüfsumme belegt den Originalzustand
+                if proven := self._proven(path, source, items[i], raw):  # Prüfsumme belegt den Originalzustand
                     (target := self.folder / str(i)).write_bytes(proven[0])
                     origin = [*(merged[i].names if i in merged else []), *proven[1]]
-                    self._finish(i, target, mtime, Outcome("Kopie", [*([tr("ergänzt aus: {}", ", ".join(origin))] if origin else []), tr("Prüfsumme stimmt")], 0.0, True, True), path)
+                    self._finish(
+                        i,
+                        target,
+                        mtime,
+                        Outcome(
+                            "Kopie",
+                            [*([tr("ergänzt aus: {}", ", ".join(origin))] if origin else []), tr("Prüfsumme stimmt")],
+                            0.0,
+                            True,
+                            True,
+                        ),
+                        path,
+                    )
                 elif items[i].size > LIMIT:
                     self._refused(i, tr("Datei ist für die Reparatur zu groß."), mtime, path)
                 else:
@@ -268,14 +344,25 @@ class Finisher:
         notes = [*r.notes, *([r.verdict] if r.good is not None else [])]
         if m := self.merged.get(job.ident):
             notes.append(tr("teilweise ergänzt aus: {}", ", ".join(m.names)))
-        good = None if r.method == "Text" else r.good          # gekennzeichnete Lücken sind keine geprüfte Reparatur
+        good = None if r.method == "Text" else r.good  # gekennzeichnete Lücken sind keine geprüfte Reparatur
         proven = r.proven and r.estimated == 0 and not r.ext
-        self._finish(job.ident, job.target, job.mtime, Outcome(r.method, notes, r.estimated, good, proven, 0 if proven else gp.total(self.items[job.ident].gaps)), job.path, r.ext)
+        self._finish(
+            job.ident,
+            job.target,
+            job.mtime,
+            Outcome(r.method, notes, r.estimated, good, proven, 0 if proven else gp.total(self.items[job.ident].gaps)),
+            job.path,
+            r.ext,
+        )
 
     def _photos(self) -> Callable[[str, int], Similar]:
-        """Fotos derselben Herkunft: Ihr Dateikopf kann einen verlorenen ersetzen. Gleicher Ordner zuerst, dann ähnliche Größe."""
-        rows = self.db.execute("SELECT groesse, pfad, ausgabe, zustand, lage FROM dateien WHERE ausgabe IS NOT NULL AND (lower(pfad) LIKE '%.jpg' OR lower(pfad) LIKE '%.jpeg') ORDER BY groesse, pfad").fetchall()
-        rows = [r for r in rows if os.path.isfile(r[2])]       # der Anwender darf Gerettetes schon weggeräumt haben
+        """Fotos derselben Herkunft: Ihr Dateikopf kann einen verlorenen ersetzen. Gleicher Ordner zuerst, dann ähnliche
+        Größe.
+        """
+        rows = self.db.execute(
+            "SELECT groesse, pfad, ausgabe, zustand, lage FROM dateien WHERE ausgabe IS NOT NULL AND (lower(pfad) LIKE '%.jpg' OR lower(pfad) LIKE '%.jpeg') ORDER BY groesse, pfad"
+        ).fetchall()
+        rows = [r for r in rows if os.path.isfile(r[2])]  # der Anwender darf Gerettetes schon weggeräumt haben
         folders = defaultdict(list)
         for r in rows:
             folders[r[1].rpartition("/")[0]].append(r)
@@ -288,33 +375,48 @@ class Finisher:
             best = near(folders[folder], DONORS)
             if len(best) < DONORS:
                 k = bisect_left(rows, (size,))
-                best += near((r for r in rows[max(0, k - 50):k + 50] if r[1].rpartition("/")[0] != folder), DONORS - len(best))
+                best += near(
+                    (r for r in rows[max(0, k - 50) : k + 50] if r[1].rpartition("/")[0] != folder), DONORS - len(best)
+                )
             return [(o, [] if state == DONE else self.gaps(lay)) for _, _, o, state, lay in best]
+
         return similar
 
     def _refused(self, ident: int, why: str, mtime: float | None, path: str) -> None:
         m, rest = self.merged.get(ident), gp.total(self.items[ident].gaps)
-        if ident in self.old and (not m or self._rest(ident) <= rest):   # die frühere Fassung ist besser als keine
+        if ident in self.old and (not m or self._rest(ident) <= rest):  # die frühere Fassung ist besser als keine
             return
-        if m:                                                  # wenigstens die teilweise ergänzte Fassung behalten
-            self._finish(ident, m.file, mtime, Outcome("Kopie", [tr("teilweise ergänzt aus: {}", ", ".join(m.names)), why], 0.0, False, rest=rest), path)
+        if m:  # wenigstens die teilweise ergänzte Fassung behalten
+            self._finish(
+                ident,
+                m.file,
+                mtime,
+                Outcome("Kopie", [tr("teilweise ergänzt aus: {}", ", ".join(m.names)), why], 0.0, False, rest=rest),
+                path,
+            )
         else:
-            self.db.execute("UPDATE dateien SET bewertung = ? WHERE id = ?", (Outcome("", [why], 0.0, False, rest=rest).text(), ident))
+            self.db.execute(
+                "UPDATE dateien SET bewertung = ? WHERE id = ?",
+                (Outcome("", [why], 0.0, False, rest=rest).text(), ident),
+            )
 
     def _proven(self, path: str, source: Path, item: Item, raw: Path) -> tuple[bytes, list[str]] | None:
         """Stellen aus ähnlichen Dateien einsetzen, wenn danach die eingebaute Prüfsumme stimmt."""
         from ..repair import verify
+
         if item.size > SEARCHABLE or len(item.gaps) > 12:
             return None
         data = source.read_bytes()
         if not verify.checkable(data, path):
             return None
         good = lambda d: (v := verify.verify(d, path)).strong and bool(v.good)
-        if good(data):                                         # an den fehlenden Stellen standen wirklich nur Nullen
+        if good(data):  # an den fehlenden Stellen standen wirklich nur Nullen
             return data, []
         ext = Path(path).suffix.casefold()
-        rows = self.db.execute("SELECT ausgabe, lage, zustand FROM dateien WHERE ausgabe IS NOT NULL AND groesse BETWEEN 4096 AND ? AND pfad LIKE ? ESCAPE '|'",
-                               (SEARCHABLE, "%" + re.sub(r"([|%_])", r"|\1", ext))).fetchall()
+        rows = self.db.execute(
+            "SELECT ausgabe, lage, zustand FROM dateien WHERE ausgabe IS NOT NULL AND groesse BETWEEN 4096 AND ? AND pfad LIKE ? ESCAPE '|'",
+            (SEARCHABLE, "%" + re.sub(r"([|%_])", r"|\1", ext)),
+        ).fetchall()
 
         def sources() -> Iterable[tuple[str, bytes, list[gp.Gap]]]:
             budget = 512 << 20
@@ -326,4 +428,5 @@ class Finisher:
                 d = p.read_bytes()
                 budget -= len(d)
                 yield p.name, d, [] if state == DONE else self.gaps(lay)
+
         return fill_proven(data, item.gaps, sources(), good)

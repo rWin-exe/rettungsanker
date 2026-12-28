@@ -1,4 +1,5 @@
 """Ganzes Laufwerk oder nur die belegten Bereiche sichern (Strategie wie ddrescue, plus anpassungsfähige Lesegröße)."""
+
 from __future__ import annotations
 
 import time
@@ -14,8 +15,8 @@ from .source import BLOCK
 from .store import make_room, sync
 
 Areas = list[tuple[int, int]]
-SKIP_START, SKIP_MAX = 16, 4096                            # 64 KB bis 16 MB
-STEP = 256                                                 # Stücke je Schreibvorgang beim Export
+SKIP_START, SKIP_MAX = 16, 4096  # 64 KB bis 16 MB
+STEP = 256  # Stücke je Schreibvorgang beim Export
 ZERO = bytes(STEP * BLOCK)
 
 
@@ -25,21 +26,30 @@ class Reading:
 
     phase: str = ""
     total: int = 0
-    done: int = 0                                         # gelesen oder als kaputt erkannt
+    done: int = 0  # gelesen oder als kaputt erkannt
     bad: int = 0
-    speed: float = 0.0                                    # Bytes je Sekunde
+    speed: float = 0.0  # Bytes je Sekunde
     remaining: float | None = None
 
 
 class Imager:
-    """Phasen: 1 zügig lesen und Fehlerzonen überspringen, 2 Übersprungenes rückwärts, 3 einzelne Stücke, 4 Wiederholungen."""
+    """Phasen: 1 zügig lesen und Fehlerzonen überspringen, 2 Übersprungenes rückwärts, 3 einzelne Stücke, 4
+    Wiederholungen.
+    """
 
-    def __init__(self, reader: Reader, areas: Areas | None = None, *, on_phase: Callable[[str], None] = lambda s: None, on_progress: Callable[[Reading], None] = lambda p: None):
+    def __init__(
+        self,
+        reader: Reader,
+        areas: Areas | None = None,
+        *,
+        on_phase: Callable[[str], None] = lambda s: None,
+        on_progress: Callable[[Reading], None] = lambda p: None,
+    ):
         self.reader, self._on_phase, self._notify = reader, on_phase, on_progress
         areas = areas or [(0, reader.size)]
         self.areas = [(a // BLOCK, -(-(a + n) // BLOCK) - a // BLOCK) for a, n in areas]
         self.progress, self._last = Reading(total=sum(n for _, n in self.areas) * BLOCK), 0.0
-        self._open = 0                                    # noch nie versuchte Stücke
+        self._open = 0  # noch nie versuchte Stücke
         self._history: list[tuple[float, int]] = []
 
     def run(self, retries: int = 1, min_yield: float = 0.03) -> None:
@@ -121,7 +131,12 @@ def unused(target: Path) -> None:
             raise SafetyError(tr("{} existiert bereits. Es wird nichts überschrieben.", p))
 
 
-def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda: None, on_step: Callable[[int, int], None] = lambda done, total: None) -> int:
+def export_image(
+    reader: Reader,
+    target: Path,
+    tick: Callable[[], None] = lambda: None,
+    on_step: Callable[[int, int], None] = lambda done, total: None,
+) -> int:
     """Rohes Abbild (mit Löchern) und ddrescue-Mapfile schreiben. -> Zahl fehlender Bytes"""
     unused(target)
     done = 0
@@ -133,7 +148,7 @@ def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda
                     tick()
                     n = min(STEP, first + count - b)
                     data, _ = reader.get(b * BLOCK, n * BLOCK)
-                    if data != ZERO[:len(data)]:
+                    if data != ZERO[: len(data)]:
                         make_room(f.fileno(), len(data))
                         f.seek(b * BLOCK)
                         f.write(data)
@@ -141,10 +156,12 @@ def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda
                     on_step(done * BLOCK, reader.map.ok * BLOCK)
             f.flush()
             sync(f.fileno())
-        target.with_suffix(".mapfile").write_text(reader.map.to_ddrescue(BLOCK, reader.size), encoding="ascii", errors="replace")
+        target.with_suffix(".mapfile").write_text(
+            reader.map.to_ddrescue(BLOCK, reader.size), encoding="ascii", errors="replace"
+        )
     except BaseException as e:
         if not isinstance(e, FileExistsError):
-            target.unlink(missing_ok=True)                 # ein halbes Abbild sähe aus wie ein ganzes
+            target.unlink(missing_ok=True)  # ein halbes Abbild sähe aus wie ein ganzes
         if isinstance(e, OSError):
             raise TargetError(tr("Das Abbild lässt sich nicht schreiben: {}", os_error(e))) from e
         raise

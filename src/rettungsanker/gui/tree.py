@@ -1,7 +1,9 @@
 """Auswahlbaum: Ordner werden beim Aufklappen gelesen, Größen nebenbei im Hintergrund ermittelt.
 
-Zeilen entstehen erst beim Aufklappen. Ein Windows-Laufwerk hat leicht 300.000 Dateien, damit stünde das Fenster sonst minutenlang still.
+Zeilen entstehen erst beim Aufklappen. Ein Windows-Laufwerk hat leicht 300.000 Dateien, damit stünde das Fenster sonst
+minutenlang still.
 """
+
 from __future__ import annotations
 
 import time
@@ -16,29 +18,77 @@ from .worker import LATER, NOW, Worker
 
 OFF, ON, MIXED = 0, 1, 2
 # Spalten: an, teilweise, Symbol, Name, Größe, Dateien, Datum, Hinweis, Nummer
-OWN = ("desktop", "documents", "pictures", "music", "videos", "downloads", "schreibtisch", "dokumente", "bilder", "musik", "onedrive", "dcim")
-SYSTEM = {"windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information", "recovery", "perflogs", "$extend", "proc", "sys", "usr", "lib", "bin", "sbin", "boot", "dev", "run"}
+OWN = (
+    "desktop",
+    "documents",
+    "pictures",
+    "music",
+    "videos",
+    "downloads",
+    "schreibtisch",
+    "dokumente",
+    "bilder",
+    "musik",
+    "onedrive",
+    "dcim",
+)
+SYSTEM = {
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "$recycle.bin",
+    "system volume information",
+    "recovery",
+    "perflogs",
+    "$extend",
+    "proc",
+    "sys",
+    "usr",
+    "lib",
+    "bin",
+    "sbin",
+    "boot",
+    "dev",
+    "run",
+}
 
 
 class Entry:
-    __slots__ = ("asked", "children", "damaged", "files", "node", "number", "parent", "path", "row", "scanned", "shown", "size", "state", "waiting")
+    __slots__ = (
+        "asked",
+        "children",
+        "damaged",
+        "files",
+        "node",
+        "number",
+        "parent",
+        "path",
+        "row",
+        "scanned",
+        "shown",
+        "size",
+        "state",
+        "waiting",
+    )
 
     def __init__(self, node: Node, path: str, parent: Entry | None, number: int = -1):
-        self.node, self.path, self.parent, self.number = node, path, parent, number   # number: Stelle in SelectionTree.entries
+        # number: Stelle in SelectionTree.entries
+        self.node, self.path, self.parent, self.number = node, path, parent, number
         folder = node.is_dir and not node.link
         self.children: list[Entry] | None = None if folder else []
         self.state = parent.state if parent and parent.state != MIXED else OFF
         self.size, self.files, self.damaged = (0, 0, 0) if node.is_dir else (node.size, 1, 0)
-        self.row: Gtk.TreeIter | None = None               # erst vorhanden, wenn der Ordner darüber aufgeklappt wurde
+        self.row: Gtk.TreeIter | None = None  # erst vorhanden, wenn der Ordner darüber aufgeklappt wurde
         self.scanned, self.asked, self.shown = not folder, False, False
-        self.waiting = 0                                   # Unterordner, deren Größe noch fehlt
+        self.waiting = 0  # Unterordner, deren Größe noch fehlt
 
 
 class SelectionTree(Gtk.Box):
     def __init__(self, worker: Worker, on_change: Callable[[], None]):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.worker, self.on_change = worker, on_change
-        self.fs: FileSystem | None = None                     # dazu gehören alle Einträge; die Rettung bekommt es mit der Auswahl
+        self.fs: FileSystem | None = None  # dazu gehören alle Einträge; die Rettung bekommt es mit der Auswahl
         self.entries: list[Entry] = []
         self.root: Entry | None = None
         self.scanning = False
@@ -49,14 +99,27 @@ class SelectionTree(Gtk.Box):
         column.set_expand(True)
         column.set_resizable(True)
         column.set_min_width(320)
-        check, icon, text = Gtk.CellRendererToggle(), Gtk.CellRendererPixbuf(), Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.MIDDLE)
-        for cell, attributes, grow in ((check, {"active": 0, "inconsistent": 1}, False), (icon, {"icon-name": 2}, False), (text, {"text": 3}, True)):
+        check, icon, text = (
+            Gtk.CellRendererToggle(),
+            Gtk.CellRendererPixbuf(),
+            Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.MIDDLE),
+        )
+        for cell, attributes, grow in (
+            (check, {"active": 0, "inconsistent": 1}, False),
+            (icon, {"icon-name": 2}, False),
+            (text, {"text": 3}, True),
+        ):
             column.pack_start(cell, grow)
             for k, v in attributes.items():
                 column.add_attribute(cell, k, v)
         check.connect("toggled", lambda _, p: self.toggle(self.entries[self.store[p][8]]))
         view.append_column(column)
-        for title, i, x in ((tr("Größe"), 4, 1.0), (tr("Dateien"), 5, 1.0), (tr("Geändert"), 6, 0.0), (tr("Hinweis"), 7, 0.0)):
+        for title, i, x in (
+            (tr("Größe"), 4, 1.0),
+            (tr("Dateien"), 5, 1.0),
+            (tr("Geändert"), 6, 0.0),
+            (tr("Hinweis"), 7, 0.0),
+        ):
             view.append_column(Gtk.TreeViewColumn(title, Gtk.CellRendererText(xalign=x), text=i))
         view.connect("row-expanded", self._expanded)
         view.connect("row-activated", self._activated)
@@ -79,10 +142,11 @@ class SelectionTree(Gtk.Box):
         fs, root = self.fs, self.root
 
         def done(listing: Listing) -> None:
-            if self.root is root:                              # sonst wurde inzwischen eine andere Partition gewählt
+            if self.root is root:  # sonst wurde inzwischen eine andere Partition gewählt
                 self._fill(e, listing)
                 if then:
                     then()
+
         self.worker.submit(lambda: fs.listdir(e.node), done, lambda text: done(Listing([], 1)), NOW)
 
     def _row(self, e: Entry) -> list:
@@ -90,7 +154,17 @@ class SelectionTree(Gtk.Box):
         name = n.name + (" →" if n.link == "Verknüpfung" else "")
         icon = "folder" if n.is_dir else "text-x-generic"
         when = time.strftime(tr("%d.%m.%Y"), time.localtime(n.mtime)) if n.mtime and 0 < n.mtime < 4e9 else ""
-        return [e.state == ON, e.state == MIXED, icon, name, self._size(e), self._count(e), when, self._hint(e), e.number]
+        return [
+            e.state == ON,
+            e.state == MIXED,
+            icon,
+            name,
+            self._size(e),
+            self._count(e),
+            when,
+            self._hint(e),
+            e.number,
+        ]
 
     @staticmethod
     def _hint(e: Entry) -> str:
@@ -108,18 +182,23 @@ class SelectionTree(Gtk.Box):
         if e.children is not None:
             return
         first = len(self.entries)
-        e.children = [Entry(n, f"{e.path}/{n.name}".lstrip("/"), e, first + i) for i, n in enumerate(sorted(listing.nodes, key=lambda n: (not n.is_dir, n.name.casefold())))]
+        e.children = [
+            Entry(n, f"{e.path}/{n.name}".lstrip("/"), e, first + i)
+            for i, n in enumerate(sorted(listing.nodes, key=lambda n: (not n.is_dir, n.name.casefold())))
+        ]
         self.entries += e.children
         e.waiting = sum(not c.scanned for c in e.children)
         if e.asked:
             self._show(e)
         elif e.row and not e.children:
-            self.store.remove(self.store.iter_children(e.row))   # leerer Ordner: nichts zum Aufklappen
+            self.store.remove(self.store.iter_children(e.row))  # leerer Ordner: nichts zum Aufklappen
         self._add(e, sum(c.size for c in e.children), sum(c.files for c in e.children), listing.damaged)
         self._settle(e)
 
     def _show(self, e: Entry) -> None:
-        """Zeilen für den Inhalt eines Ordners anlegen, von hinten nach vorn: Anhängen wird bei großen Ordnern immer langsamer."""
+        """Zeilen für den Inhalt eines Ordners anlegen, von hinten nach vorn: Anhängen wird bei großen Ordnern immer
+        langsamer.
+        """
         waiting = self.store.iter_children(e.row) if e.row else None
         for c in reversed(e.children or []):
             c.row = self.store.prepend(e.row, self._row(c))
@@ -146,7 +225,9 @@ class SelectionTree(Gtk.Box):
 
     def _update(self, e: Entry) -> None:
         if e.row:
-            self.store.set(e.row, [0, 1, 4, 5, 7], [e.state == ON, e.state == MIXED, self._size(e), self._count(e), self._hint(e)])
+            self.store.set(
+                e.row, [0, 1, 4, 5, 7], [e.state == ON, e.state == MIXED, self._size(e), self._count(e), self._hint(e)]
+            )
         self._changed = True
 
     def _scan_later(self) -> None:
@@ -183,11 +264,14 @@ class SelectionTree(Gtk.Box):
             self._todo += [e for e in reversed(batch) if id(e) not in finished]
             for e, listing in found:
                 self._fill(e, listing)
-                self._todo += [c for c in reversed(e.children or []) if c.node.is_dir and not c.node.link and c.children is None]
+                self._todo += [
+                    c for c in reversed(e.children or []) if c.node.is_dir and not c.node.link and c.children is None
+                ]
             if self._changed:
                 self._changed = False
                 self.on_change()
             self._scan_step()
+
         self.worker.submit(work, done, lambda text: self.root is root and self._scan_step(), LATER)
 
     # -- Bedienung
@@ -240,8 +324,10 @@ class SelectionTree(Gtk.Box):
         for e in list(self.entries):
             parts = e.path.casefold().split("/")
             personal = parts[0] in ("users", "home", "documents and settings", "dokumente und einstellungen")
-            own = parts[-1] in OWN or parts[-1].startswith("onedrive")   # bei Firmenkonten heißt er "OneDrive - Firma"
-            wanted = own and (len(parts) == 1 or personal and len(parts) == 3 and parts[1] not in ("public", "default", "all users"))
+            own = parts[-1] in OWN or parts[-1].startswith("onedrive")  # bei Firmenkonten heißt er "OneDrive - Firma"
+            wanted = own and (
+                len(parts) == 1 or personal and len(parts) == 3 and parts[1] not in ("public", "default", "all users")
+            )
             if e.node.is_dir and wanted and not e.node.link:
                 self.toggle(e, ON)
                 count += 1

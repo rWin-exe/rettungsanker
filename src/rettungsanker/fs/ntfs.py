@@ -1,4 +1,5 @@
 """NTFS – auch mit beschädigten Ordnerlisten, zerstörtem Startsektor oder unlesbarem Anfang der Dateitabelle (MFT)."""
+
 from __future__ import annotations
 
 import struct
@@ -13,14 +14,25 @@ from .base import ABSENT, BROKEN, HOLE, ONLINE, Extent, FileSystem, Layout, List
 
 EPOCH = 11644473600
 REF = 0xFFFFFFFFFFFF
-STANDARD, ATTR_LIST, FILE_NAME, DATA, INDEX_ROOT, INDEX_ALLOC, BITMAP, REPARSE_POINT = 0x10, 0x20, 0x30, 0x80, 0x90, 0xA0, 0xB0, 0xC0
+STANDARD, ATTR_LIST, FILE_NAME, DATA, INDEX_ROOT, INDEX_ALLOC, BITMAP, REPARSE_POINT = (
+    0x10,
+    0x20,
+    0x30,
+    0x80,
+    0x90,
+    0xA0,
+    0xB0,
+    0xC0,
+)
 IN_USE, DIRECTORY = 1, 2
-LONGEST_LIST = 1 << 18                                     # größer wird eine Attributliste nie
+LONGEST_LIST = 1 << 18  # größer wird eine Attributliste nie
 # Analysepunkte (Reparse Points) kennzeichnen Verknüpfungen, aber auch Cloud-Ordner wie OneDrive und ausgelagerte Inhalte. Welche Art es ist, sagt die Kennung.
-REPARSE, ALIAS = 0x400, 0x20000000                        # Dateiattribut; Bit der Kennung: steht für einen anderen Ort, also eine Verknüpfung
-PACKED = {0x80000017: "Windows hat diese Datei platzsparend gepackt (CompactOS). Das lässt sich noch nicht lesen.",
-          0x80000013: "Der Inhalt liegt im Deduplizierungsspeicher von Windows Server. Das lässt sich noch nicht lesen."}
-Run = tuple[int, int, int | None]                          # (VCN, Anzahl Cluster, LCN oder None = Loch)
+REPARSE, ALIAS = 0x400, 0x20000000  # Dateiattribut; Bit der Kennung: steht für einen anderen Ort, also eine Verknüpfung
+PACKED = {
+    0x80000017: "Windows hat diese Datei platzsparend gepackt (CompactOS). Das lässt sich noch nicht lesen.",
+    0x80000013: "Der Inhalt liegt im Deduplizierungsspeicher von Windows Server. Das lässt sich noch nicht lesen.",
+}
+Run = tuple[int, int, int | None]  # (VCN, Anzahl Cluster, LCN oder None = Loch)
 
 
 def filetime(v: int) -> float | None:
@@ -34,12 +46,12 @@ def fixup(raw: bytes) -> bytes | None:
     off, count = struct.unpack_from("<HH", rec, 4)
     if count < 2 or off + 2 * count > len(rec) or (count - 1) * 512 > len(rec):
         return None
-    mark = rec[off:off + 2]
+    mark = rec[off : off + 2]
     for i in range(1, count):
         end = i * 512
-        if rec[end - 2:end] != mark:
+        if rec[end - 2 : end] != mark:
             return None
-        rec[end - 2:end] = rec[off + 2 * i:off + 2 * i + 2]
+        rec[end - 2 : end] = rec[off + 2 * i : off + 2 * i + 2]
     return bytes(rec)
 
 
@@ -49,9 +61,9 @@ def runlist(data: bytes, vcn: int) -> list[Run]:
         a, b = data[pos] & 15, data[pos] >> 4
         if a == 0 or a > 8 or b > 8 or pos + 1 + a + b > len(data):
             break
-        count = int.from_bytes(data[pos + 1:pos + 1 + a], "little")
+        count = int.from_bytes(data[pos + 1 : pos + 1 + a], "little")
         if b:
-            lcn += int.from_bytes(data[pos + 1 + a:pos + 1 + a + b], "little", signed=True)
+            lcn += int.from_bytes(data[pos + 1 + a : pos + 1 + a + b], "little", signed=True)
         runs.append((vcn, count, lcn if b else None))
         vcn += count
         pos += 1 + a + b
@@ -108,18 +120,18 @@ class Attr:
         self.type = struct.unpack_from("<I", rec, off)[0]
         nonres, nlen = rec[off + 8], rec[off + 9]
         noff, self.flags = struct.unpack_from("<HH", rec, off + 10)
-        self.name = rec[off + noff:off + noff + 2 * nlen].decode("utf-16le", "replace")
+        self.name = rec[off + noff : off + noff + 2 * nlen].decode("utf-16le", "replace")
         self.content: bytes | None = None
         self.runs: list[Run] = []
         self.vcn = self.alloc = self.size = self.init = self.unit = 0
         if not nonres:
             n, o = struct.unpack_from("<IH", rec, off + 16)
-            self.content = rec[off + o:off + min(o + n, length)]
+            self.content = rec[off + o : off + min(o + n, length)]
         elif length >= 0x40:
             self.vcn = struct.unpack_from("<Q", rec, off + 16)[0]
             o, self.unit = struct.unpack_from("<HH", rec, off + 32)
             self.alloc, self.size, self.init = struct.unpack_from("<QQQ", rec, off + 40)
-            self.runs = runlist(rec[off + o:off + length], self.vcn)
+            self.runs = runlist(rec[off + o : off + length], self.vcn)
 
 
 def attributes(rec: bytes) -> list[Attr]:
@@ -142,10 +154,16 @@ class Ntfs(FileSystem):
     def _boot(reader: Reader, start: int, size: int, copies: bool = True) -> bytes | None:
         """Startsektor oder seine Sicherungskopie am Ende der Partition."""
         from . import try_meta
-        for at in (start, start + size - 512, start + size - 4096)[:3 if copies else 1]:
+
+        for at in (start, start + size - 512, start + size - 4096)[: 3 if copies else 1]:
             b = try_meta(reader, at, 512)
-            if b and b[3:11] == b"NTFS    " and (sector := struct.unpack_from("<H", b, 11)[0]) in (512, 1024, 2048, 4096):
-                if at == start or start + struct.unpack_from("<Q", b, 40)[0] * sector == at:   # sonst gehört die Kopie zu einer anderen Partition
+            if (
+                b
+                and b[3:11] == b"NTFS    "
+                and (sector := struct.unpack_from("<H", b, 11)[0]) in (512, 1024, 2048, 4096)
+            ):
+                # sonst gehört die Kopie zu einer anderen Partition
+                if at == start or start + struct.unpack_from("<Q", b, 40)[0] * sector == at:
                     return b
         return None
 
@@ -161,14 +179,15 @@ class Ntfs(FileSystem):
         sector, per = struct.unpack_from("<H", b, 11)[0], b[13]
         self.cluster = sector * (per if per <= 128 else 1 << (256 - per))
         sectors, mft, mirror = struct.unpack_from("<QQQ", b, 40)
-        whole = (sectors + 1) * sector if sectors else size  # kann bei abgebrochenen Abbildern über das Ende hinausreichen
+        # kann bei abgebrochenen Abbildern über das Ende hinausreichen
+        whole = (sectors + 1) * sector if sectors else size
         self.volume_size, self.clusters = min(size, whole), whole // self.cluster
         n = struct.unpack_from("<b", b, 64)[0]
         self.record_size = 1 << -n if n < 0 else n * self.cluster
         if self.record_size not in (1024, 2048, 4096):
             raise RettungError(tr("Unerwartete Größe der NTFS-Dateieinträge."))
         self._mft: list[Run] = []
-        for lcn in (mft, mirror):                          # Eintrag 0 steht zusätzlich in der Kopie $MFTMirr
+        for lcn in (mft, mirror):  # Eintrag 0 steht zusätzlich in der Kopie $MFTMirr
             try:
                 raw = self.meta(lcn * self.cluster, self.record_size, tr("MFT-Anfang"))
             except Unreadable:
@@ -181,8 +200,8 @@ class Ntfs(FileSystem):
         if not self._mft:
             raise RettungError(tr("Der Anfang der NTFS-Dateitabelle (MFT) und seine Kopie sind unlesbar."))
         self.records = self._mft_size // self.record_size
-        self._found: dict[int, list[Node]] | None = None   # Ergebnis von deep_scan: Ordner -> Einträge
-        self._lost = self._total = 0                       # dabei unlesbare Bytes der MFT und gefundene Einträge
+        self._found: dict[int, list[Node]] | None = None  # Ergebnis von deep_scan: Ordner -> Einträge
+        self._lost = self._total = 0  # dabei unlesbare Bytes der MFT und gefundene Einträge
         self._parents: dict[int, tuple[int, str]] = {}
         self._deleted: list[tuple[int, Node]] = []
         self.label = self._volume_label()
@@ -194,12 +213,21 @@ class Ntfs(FileSystem):
         return runs
 
     def _covered(self, runs: list[Run]) -> int:
-        """Bis zu dieser Stelle (Bytes) reicht die Zuordnung. Mehr zu lesen gibt es nicht, auch wenn eine verfälschte Größe das behauptet."""
+        """Bis zu dieser Stelle (Bytes) reicht die Zuordnung. Mehr zu lesen gibt es nicht, auch wenn eine verfälschte
+        Größe das behauptet.
+        """
         return max((vcn + count for vcn, count, lcn in runs if lcn is not None), default=0) * self.cluster
 
     def _volume_label(self) -> str:
         try:
-            return next((a.content.decode("utf-16le", "replace") for a in attributes(self.record(3)) if a.type == 0x60 and a.content), "")
+            return next(
+                (
+                    a.content.decode("utf-16le", "replace")
+                    for a in attributes(self.record(3))
+                    if a.type == 0x60 and a.content
+                ),
+                "",
+            )
         except Unreadable:
             return ""
 
@@ -221,12 +249,18 @@ class Ntfs(FileSystem):
         return rec
 
     def _collect(self, n: int, rec: bytes, lost: list[int] | None = None) -> list[Attr]:
-        """Attribute einschließlich ausgelagerter Erweiterungseinträge. Fehlt einer, wird Unreadable ausgelöst; mit lost kommt er stattdessen dort hinein."""
+        """Attribute einschließlich ausgelagerter Erweiterungseinträge. Fehlt einer, wird Unreadable ausgelöst; mit lost
+        kommt er stattdessen dort hinein.
+        """
         attrs = attributes(rec)
         listed = next((a for a in attrs if a.type == ATTR_LIST), None)
         if listed is None:
             return attrs
-        data = listed.content if listed.content is not None else self._read_runs(listed.runs, 0, min(listed.size, LONGEST_LIST), tr("Attributliste"))
+        data = (
+            listed.content
+            if listed.content is not None
+            else self._read_runs(listed.runs, 0, min(listed.size, LONGEST_LIST), tr("Attributliste"))
+        )
         pos, refs = 0, []
         while pos + 26 <= len(data):
             length = struct.unpack_from("<H", data, pos + 4)[0]
@@ -250,7 +284,7 @@ class Ntfs(FileSystem):
         for vcn, count, lcn in runs:
             a, b = max(offset, vcn * self.cluster), min(offset + length, (vcn + count) * self.cluster)
             if a < b and lcn is not None:
-                out[a - offset:b - offset] = self.meta(lcn * self.cluster + a - vcn * self.cluster, b - a, what)
+                out[a - offset : b - offset] = self.meta(lcn * self.cluster + a - vcn * self.cluster, b - a, what)
         return bytes(out)
 
     # -- Ordner
@@ -264,7 +298,7 @@ class Ntfs(FileSystem):
             damaged = self._index(node.id, found)
         except Unreadable:
             damaged = 1
-        if self._found is not None:                        # Lücken der Ordnerliste aus der MFT-Vollsuche schließen
+        if self._found is not None:  # Lücken der Ordnerliste aus der MFT-Vollsuche schließen
             for extra in self._found.get(node.id, ()):
                 found.setdefault(extra.id, extra)
         found.pop(node.id, None)
@@ -288,7 +322,7 @@ class Ntfs(FileSystem):
             return len(lost)
         runs, size, bad = [r for a in parts for r in a.runs], parts[0].size, len(lost)
         used = next((a.content for a in attrs if a.type == BITMAP and a.content), None)
-        bad += size > self._covered(runs)                  # der Rest der Liste ist unbekannt oder die Größe verfälscht
+        bad += size > self._covered(runs)  # der Rest der Liste ist unbekannt oder die Größe verfälscht
         for i in range(min(size, self._covered(runs)) // block):
             if used is not None and i // 8 < len(used) and not used[i // 8] >> (i % 8) & 1:
                 continue
@@ -313,7 +347,7 @@ class Ntfs(FileSystem):
             if length < 16 or flags & 2:
                 break
             if key >= 66 and pos + 16 + key <= len(data):
-                node = Ntfs._name(data[pos + 16:pos + 16 + key], ref & REF)
+                node = Ntfs._name(data[pos + 16 : pos + 16 + key], ref & REF)
                 if node:
                     out[node.id] = node
             pos += length
@@ -324,10 +358,17 @@ class Ntfs(FileSystem):
         if len(c) < 66 or c[65] == 2:
             return None
         used, size, flags, tag = struct.unpack_from("<QQII", c, 40)
-        name, link = c[66:66 + 2 * c[64]].decode("utf-16le", "replace"), ""
+        name, link = c[66 : 66 + 2 * c[64]].decode("utf-16le", "replace"), ""
         if flags & REPARSE:
             link = "Verknüpfung" if tag & ALIAS else ONLINE if size and not used and tag not in PACKED else ""
-        return Node(ref, name, bool(flags & 0x10000000), 0 if link == ONLINE else size, filetime(struct.unpack_from("<Q", c, 16)[0]), link=link)
+        return Node(
+            ref,
+            name,
+            bool(flags & 0x10000000),
+            0 if link == ONLINE else size,
+            filetime(struct.unpack_from("<Q", c, 16)[0]),
+            link=link,
+        )
 
     # -- Inhalt
     def _layout(self, node: Node) -> Layout:
@@ -337,8 +378,12 @@ class Ntfs(FileSystem):
             raise RettungError(tr("Der Eintrag wurde inzwischen gelöscht."))
         lost: list[int] = []
         attrs = self._collect(node.id, rec, lost)
-        names = {n.name.casefold() for a in attrs if a.type == FILE_NAME and a.content and (n := self._name(a.content, node.id))}
-        if node.name.casefold() not in names and not (lost and not names):   # der Name kann im fehlenden Teil stehen
+        names = {
+            n.name.casefold()
+            for a in attrs
+            if a.type == FILE_NAME and a.content and (n := self._name(a.content, node.id))
+        }
+        if node.name.casefold() not in names and not (lost and not names):  # der Name kann im fehlenden Teil stehen
             raise RettungError(tr("Der Dateieintrag gehört inzwischen zu einer anderen Datei."))
         info = next((a.content for a in attrs if a.type == STANDARD and a.content), b"")
         if len(info) >= 16:
@@ -349,7 +394,8 @@ class Ntfs(FileSystem):
                 raise Unreadable(tr("Ein Teil des Dateieintrags ist unlesbar"))
             return Layout(0, inline=b"", note=tr("kein Inhalt gespeichert (Platzhalter)"))
         head, tag = parts[0], self._tag(attrs)
-        away = bool(tag) and not tag & ALIAS               # unbelegte Stellen sind dann keine Nullen: Ihr Inhalt liegt woanders, meist in der Cloud
+        # unbelegte Stellen sind dann keine Nullen: Ihr Inhalt liegt woanders, meist in der Cloud
+        away = bool(tag) and not tag & ALIAS
         if head.content is not None:
             if away and head.content and not any(head.content):
                 raise self._elsewhere(tag)
@@ -365,9 +411,13 @@ class Ntfs(FileSystem):
         if head.flags & 1 and head.unit:
             return self._packed(runs, size, valid, 1 << head.unit)
         out = self._plain(runs, size, valid)
-        if away:                                           # nur zum Teil heruntergeladen
-            spots = [(vcn * self.cluster, (vcn + n) * self.cluster) for vcn, n, lcn in runs if lcn is None] + [(sum(n for _, n, _ in runs) * self.cluster, size)]
-            out.extents = [e for e in out.extents if e.source != HOLE] + [Extent(a, ABSENT, min(b, size) - a) for a, b in spots if a < min(b, size)]
+        if away:  # nur zum Teil heruntergeladen
+            spots = [(vcn * self.cluster, (vcn + n) * self.cluster) for vcn, n, lcn in runs if lcn is None] + [
+                (sum(n for _, n, _ in runs) * self.cluster, size)
+            ]
+            out.extents = [e for e in out.extents if e.source != HOLE] + [
+                Extent(a, ABSENT, min(b, size) - a) for a, b in spots if a < min(b, size)
+            ]
         return out
 
     def _tag(self, attrs: list[Attr]) -> int:
@@ -378,7 +428,15 @@ class Ntfs(FileSystem):
 
     @staticmethod
     def _elsewhere(tag: int) -> RettungError:
-        return RettungError(tr(PACKED[tag])) if tag in PACKED else NotStored(tr("Hier liegt nur ein Platzhalter. Den Inhalt gibt es beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive."))
+        return (
+            RettungError(tr(PACKED[tag]))
+            if tag in PACKED
+            else NotStored(
+                tr(
+                    "Hier liegt nur ein Platzhalter. Den Inhalt gibt es beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive."
+                )
+            )
+        )
 
     def _check(self, lcn: int, count: int) -> None:
         if lcn < 0 or lcn + count > self.clusters + 1:
@@ -403,7 +461,9 @@ class Ntfs(FileSystem):
         return out
 
     def _packed(self, runs: list[Run], size: int, valid: int, unit: int) -> Layout:
-        """NTFS-Komprimierung: Einheiten zu 16 Clustern, voll belegt = ungepackt, teilweise belegt = LZNT1, leer = Nullen."""
+        """NTFS-Komprimierung: Einheiten zu 16 Clustern, voll belegt = ungepackt, teilweise belegt = LZNT1, leer =
+        Nullen.
+        """
         table: dict[int, list[tuple[int, int]]] = {}
         for vcn, count, lcn in runs:
             if lcn is None:
@@ -416,8 +476,9 @@ class Ntfs(FileSystem):
                 lcn, vcn, count = lcn + n, vcn + n, count - n
         out, width, need = Layout(size, unpack=lznt1), unit * self.cluster, -(-valid // self.cluster)
         known = gp.normalize((vcn, vcn + count) for vcn, count, _ in runs)
-        lost = gp.normalize((a // unit, -(-b // unit)) for a, b in gp.complement(known, need))   # eine nur teilweise bekannte Einheit lässt sich nicht entpacken
-        if (last := (need - 1) // unit) in table:          # in der letzten fehlt oft nur der leere Rest
+        # eine nur teilweise bekannte Einheit lässt sich nicht entpacken
+        lost = gp.normalize((a // unit, -(-b // unit)) for a, b in gp.complement(known, need))
+        if (last := (need - 1) // unit) in table:  # in der letzten fehlt oft nur der leere Rest
             lost = gp.subtract(lost, [(last, last + 1)])
         for a, b in lost:
             out.unknown(a * width, min(b * width, valid) - a * width)
@@ -446,11 +507,13 @@ class Ntfs(FileSystem):
         return [(self.start + at * self.cluster, n * self.cluster) for at, n in areas(bits(raw, count))]
 
     def deep_scan(self, tick: Tick = lambda: None) -> int:
-        spots = [(self.start + lcn * self.cluster, count * self.cluster) for _, count, lcn in self._mft if lcn is not None]
+        spots = [
+            (self.start + lcn * self.cluster, count * self.cluster) for _, count, lcn in self._mft if lcn is not None
+        ]
         for at, n in spots:
             self.reader.insist(at, n)
         lost = sum(gp.total(self.reader.gaps(at, n)) for at, n in spots)
-        if self._found is not None and lost == self._lost:   # seit der letzten Vollsuche ist nichts lesbar geworden
+        if self._found is not None and lost == self._lost:  # seit der letzten Vollsuche ist nichts lesbar geworden
             return self._total
         found: dict[int, list[Node]] = {}
         parents: dict[int, tuple[int, str]] = {}
@@ -472,14 +535,15 @@ class Ntfs(FileSystem):
                         deleted.append((parent, node))
                 elif parent != n:
                     found.setdefault(parent, []).append(node)
-        self._found, self._parents, self._deleted, self._lost, self._total = found, parents, deleted, lost, total   # erst jetzt: Eine angehaltene Suche zählt nicht
+        # erst jetzt: Eine angehaltene Suche zählt nicht
+        self._found, self._parents, self._deleted, self._lost, self._total = found, parents, deleted, lost, total
         return total
 
     def _names(self, n: int, raw: bytes) -> list[tuple[int, Node]]:
         """Alle Namen eines Dateieintrags: (übergeordneter Ordner, Eintrag)"""
         rec = fixup(raw) if raw[:4] == b"FILE" else None
         if rec is None or struct.unpack_from("<Q", rec, 32)[0] & REF:
-            return []                                      # unlesbar oder nur Erweiterung eines anderen Eintrags
+            return []  # unlesbar oder nur Erweiterung eines anderen Eintrags
         flags, attrs = struct.unpack_from("<H", rec, 22)[0], attributes(rec)
         data, out = next((a for a in attrs if a.type == DATA and not a.name), None), []
         for a in attrs:

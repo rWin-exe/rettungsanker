@@ -1,4 +1,5 @@
 """Blockspeicher: legt gelesene Stücke dicht hintereinander ab (funktioniert auf jedem Dateisystem, auch exFAT)."""
+
 from __future__ import annotations
 
 import contextlib
@@ -17,9 +18,10 @@ from ..language import os_error, tr
 from .blockmap import CHUNK, OK
 from .source import BLOCK
 
-RESERVE = 64 << 20                                        # so viel bleibt auf dem Ziel frei, sonst ließe sich auch der Stand nicht mehr sichern
-CHECK = 4096                                              # nach so vielen Stücken (16 MB) wird der freie Platz geprüft
-EMPTY, LEAST = -1, 16                                     # Platz für "besteht aus Nullen"; erst ab so vielen Stücken am Stück (64 KB), sonst zerfiele das Verzeichnis
+RESERVE = 64 << 20  # so viel bleibt auf dem Ziel frei, sonst ließe sich auch der Stand nicht mehr sichern
+CHECK = 4096  # nach so vielen Stücken (16 MB) wird der freie Platz geprüft
+# Platz für "besteht aus Nullen"; erst ab so vielen Stücken am Stück (64 KB), sonst zerfiele das Verzeichnis
+EMPTY, LEAST = -1, 16
 
 
 # Netzwerkfreigaben können manches nicht, was hier nur zur Sicherheit oder der Ordnung halber geschieht. Daran soll keine Rettung scheitern.
@@ -47,7 +49,9 @@ def free_space(target: Path | int) -> int:
 def make_room(target: Path | int, need: int = 0) -> None:
     """Rechtzeitig anhalten, bevor das Ziel randvoll ist. target: Ordner oder geöffnete Datei"""
     if free_space(target) < need + RESERVE:
-        raise TargetError(tr("Das Ziel ist voll. Der Stand ist gespeichert: Bitte Platz schaffen und die Rettung dann fortsetzen."))
+        raise TargetError(
+            tr("Das Ziel ist voll. Der Stand ist gespeichert: Bitte Platz schaffen und die Rettung dann fortsetzen.")
+        )
 
 
 def behind(slot: int, count: int) -> int:
@@ -66,7 +70,7 @@ class Runs:
     def add(self, first: int, slot: int, count: int) -> None:
         i = bisect_right(self.first, first)
         if i and self.first[i - 1] + self.count[i - 1] == first and slot == behind(self.slot[i - 1], self.count[i - 1]):
-            self.count[i - 1] += count                     # schließt an den vorigen an
+            self.count[i - 1] += count  # schließt an den vorigen an
         else:
             self.first.insert(i, first)
             self.slot.insert(i, slot)
@@ -88,10 +92,13 @@ class BlockStore:
 
     def __init__(self, path: Path, db: sqlite3.Connection):
         self.path, self.db = path, db
-        db.execute("CREATE TABLE IF NOT EXISTS plaetze (stueck INTEGER PRIMARY KEY, platz INTEGER, anzahl INTEGER DEFAULT 1)")
-        if "anzahl" not in (column[1] for column in db.execute("PRAGMA table_info(plaetze)")):   # Version 1.0.0: ein Eintrag je Stück
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS plaetze (stueck INTEGER PRIMARY KEY, platz INTEGER, anzahl INTEGER DEFAULT 1)"
+        )
+        # Version 1.0.0: ein Eintrag je Stück
+        if "anzahl" not in (column[1] for column in db.execute("PRAGMA table_info(plaetze)")):
             db.execute("ALTER TABLE plaetze ADD COLUMN anzahl INTEGER DEFAULT 1")
-        self._runs: dict[int, Runs] = {}                   # nach Kartenabschnitt, damit das Einfügen schnell bleibt
+        self._runs: dict[int, Runs] = {}  # nach Kartenabschnitt, damit das Einfügen schnell bleibt
         self._new = Runs()
         self._next = 0
         for first, slot, count in db.execute("SELECT stueck, platz, anzahl FROM plaetze ORDER BY stueck"):
@@ -117,16 +124,16 @@ class BlockStore:
         if filled.all():
             self._append(first, memoryview(data))
             return
-        begin = pos = 0                                    # Stücke von begin bis pos sind noch zu schreiben
+        begin = pos = 0  # Stücke von begin bis pos sind noch zu schreiben
         for some, group in groupby(filled.tolist()):
             n = len(list(group))
             if not some and n >= LEAST:
-                self._append(first + begin, memoryview(data)[begin * BLOCK:pos * BLOCK])
+                self._append(first + begin, memoryview(data)[begin * BLOCK : pos * BLOCK])
                 self._add(first + pos, EMPTY, n)
                 self._new.add(first + pos, EMPTY, n)
                 begin = pos + n
             pos += n
-        self._append(first + begin, memoryview(data)[begin * BLOCK:])
+        self._append(first + begin, memoryview(data)[begin * BLOCK :])
 
     def _append(self, first: int, rest: memoryview) -> None:
         count, at = len(rest) // BLOCK, self._next * BLOCK
@@ -135,14 +142,18 @@ class BlockStore:
         try:
             if self._next // CHECK != (self._next + count) // CHECK:
                 make_room(self._fd)
-            while rest:                                    # ein fast volles Ziel nimmt manchmal nur einen Teil an, ohne einen Fehler zu melden
+            while rest:  # ein fast volles Ziel nimmt manchmal nur einen Teil an, ohne einen Fehler zu melden
                 n = os.pwrite(self._fd, rest, at)
                 if n <= 0:
                     raise TargetError(tr("Das Ziel nimmt keine Daten mehr an."))
                 rest, at = rest[n:], at + n
         except OSError as e:
             if e.errno == errno.EFBIG:
-                raise TargetError(tr("Das Ziel ist mit FAT32 formatiert und fasst höchstens 4 GB je Datei. Bitte den Rettungsordner auf ein Laufwerk mit exFAT, NTFS oder ext4 kopieren und dort fortsetzen.")) from e
+                raise TargetError(
+                    tr(
+                        "Das Ziel ist mit FAT32 formatiert und fasst höchstens 4 GB je Datei. Bitte den Rettungsordner auf ein Laufwerk mit exFAT, NTFS oder ext4 kopieren und dort fortsetzen."
+                    )
+                ) from e
             raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}", os_error(e))) from e
         self._add(first, self._next, count)
         self._new.add(first, self._next, count)
@@ -157,9 +168,17 @@ class BlockStore:
             try:
                 data = bytes(n * BLOCK) if slot == EMPTY else os.pread(self._fd, n * BLOCK, slot * BLOCK)
             except OSError as e:
-                raise TargetError(tr("{} lässt sich nicht lesen: {}. Ist das Ziellaufwerk selbst defekt?", self.path.name, os_error(e))) from e
+                raise TargetError(
+                    tr(
+                        "{} lässt sich nicht lesen: {}. Ist das Ziellaufwerk selbst defekt?",
+                        self.path.name,
+                        os_error(e),
+                    )
+                ) from e
             if len(data) < n * BLOCK:
-                raise TargetError(tr("{} ist unvollständig. Wurde der Rettungsordner nur teilweise kopiert?", self.path.name))
+                raise TargetError(
+                    tr("{} ist unvollständig. Wurde der Rettungsordner nur teilweise kopiert?", self.path.name)
+                )
             parts.append(data)
             first, count = first + n, count - n
         return b"".join(parts)
@@ -170,7 +189,10 @@ class BlockStore:
             sync(self._fd)
         except OSError as e:
             raise TargetError(tr("Sichern auf dem Ziel ist fehlgeschlagen: {}", os_error(e))) from e
-        self.db.executemany("INSERT OR REPLACE INTO plaetze (stueck, platz, anzahl) VALUES (?, ?, ?)", zip(self._new.first, self._new.slot, self._new.count))
+        self.db.executemany(
+            "INSERT OR REPLACE INTO plaetze (stueck, platz, anzahl) VALUES (?, ?, ?)",
+            zip(self._new.first, self._new.slot, self._new.count),
+        )
         self._new = Runs()
 
     def close(self) -> None:
@@ -194,7 +216,14 @@ class PartialStore:
         self._deleted: set[int] = set()
         self._sorted: list[int] | None = None
         for block, data, mask in db.execute("SELECT stueck, daten, maske FROM fein"):
-            if not (isinstance(block, int) and 0 <= block < blocks and isinstance(mask, int) and 0 < mask < OK and isinstance(data, (bytes, bytearray)) and len(data) == BLOCK):
+            if not (
+                isinstance(block, int)
+                and 0 <= block < blocks
+                and isinstance(mask, int)
+                and 0 < mask < OK
+                and isinstance(data, (bytes, bytearray))
+                and len(data) == BLOCK
+            ):
                 raise RettungError(tr("Die Teilblöcke der Sitzung sind beschädigt."))
             self._data[block] = (bytes(data), mask)
 
@@ -225,7 +254,7 @@ class PartialStore:
         """Nummern teilgelesener Stücke in [first, last), aufsteigend."""
         if self._sorted is None:
             self._sorted = sorted(self._data)
-        return self._sorted[bisect_left(self._sorted, first):bisect_left(self._sorted, last)]
+        return self._sorted[bisect_left(self._sorted, first) : bisect_left(self._sorted, last)]
 
     def save(self, db: sqlite3.Connection) -> None:
         for block in self._deleted:

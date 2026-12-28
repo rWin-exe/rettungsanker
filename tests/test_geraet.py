@@ -3,6 +3,7 @@
 Braucht Administratorrechte und legt Geräte an, läuft deshalb nur auf ausdrücklichen Wunsch:
     sudo RETTUNGSANKER_GERAETETEST=1 python3 -m unittest discover -s tests -p test_geraet.py
 """
+
 import fcntl
 import hashlib
 import os
@@ -46,11 +47,15 @@ class Geraet(unittest.TestCase):
             self.addCleanup(run, "mdconfig", "-d", "-u", self.node)
 
     def rescued(self, session):
-        return {p: (z, Path(o).read_bytes()) for p, z, o in session.db.execute("SELECT pfad, zustand, ausgabe FROM dateien")}
+        return {
+            p: (z, Path(o).read_bytes()) for p, z, o in session.db.execute("SELECT pfad, zustand, ausgabe FROM dateien")
+        }
 
     def test_ganzer_ablauf(self):
         drive = devices.find(self.node)
-        self.assertEqual((drive.node, drive.size, drive.mounted, drive.system), (self.node, self.image.stat().st_size, [], False))
+        self.assertEqual(
+            (drive.node, drive.size, drive.mounted, drive.system), (self.node, self.image.stat().st_size, [], False)
+        )
         self.assertNotIn(self.node, devices.disks_below(self.tmp))
         with Recovery.start(self.node, self.tmp) as r:
             self.assertIsInstance(r.source, DeviceSource)
@@ -60,7 +65,9 @@ class Geraet(unittest.TestCase):
             folder = r.session.folder
         with Recovery.resume(folder) as r:
             self.assertIsNotNone(r.source)
-        self.assertEqual(hashlib.sha256(self.image.read_bytes()).digest(), self.before, "das Laufwerk darf sich nie ändern")
+        self.assertEqual(
+            hashlib.sha256(self.image.read_bytes()).digest(), self.before, "das Laufwerk darf sich nie ändern"
+        )
 
     def test_sektorgroesse(self):
         """Welche Größe das System meldet: Danach richtet sich, ob einzelne 512-Byte-Sektoren gelesen werden."""
@@ -71,8 +78,10 @@ class Geraet(unittest.TestCase):
         if LINUX:
             node = run("losetup", "--find", "--show", "--sector-size", "4096", self.image)
             self.addCleanup(run, "losetup", "-d", node)
-            self.assertEqual(Path(f"/sys/block/{Path(node).name}/queue/physical_block_size").read_text().strip(), "4096")
-        else:                                              # wie eine Festplatte, die sich mit 512 ansprechen lässt und 4096 meldet
+            self.assertEqual(
+                Path(f"/sys/block/{Path(node).name}/queue/physical_block_size").read_text().strip(), "4096"
+            )
+        else:  # wie eine Festplatte, die sich mit 512 ansprechen lässt und 4096 meldet
             subprocess.run(["kldload", "-n", "geom_nop"], capture_output=True, check=False)
             if subprocess.run(["gnop", "create", "-p", "4096", self.node], capture_output=True, check=False).returncode:
                 self.skipTest("dieses System kann keine andere Sektorgröße nachstellen")
@@ -92,7 +101,7 @@ class Geraet(unittest.TestCase):
         self.assertIn("smart", access.ask("smart", self.node)[0].keys() | {"smart"})
         self.assertEqual(access.prepare(self.node), LINUX)
         if LINUX:
-            with self.assertRaises(OSError):                        # niemand sonst kann es jetzt einhängen oder beschreiben
+            with self.assertRaises(OSError):  # niemand sonst kann es jetzt einhängen oder beschreiben
                 os.close(os.open(self.node, os.O_RDONLY | os.O_EXCL))
             with self.assertRaises(OSError):
                 fd2 = os.open(self.node, os.O_WRONLY)
@@ -120,7 +129,13 @@ class Geraet(unittest.TestCase):
                 for b in sorted(bad):
                     table += [f"{pos} {b * 8 - pos} linear {self.node} {pos}", f"{b * 8} 8 error"]
                     pos = b * 8 + 8
-                run("dmsetup", "create", "rettungsanker-test", "--readonly", input="\n".join([*table, f"{pos} {end - pos} linear {self.node} {pos}"]))
+                run(
+                    "dmsetup",
+                    "create",
+                    "rettungsanker-test",
+                    "--readonly",
+                    input="\n".join([*table, f"{pos} {end - pos} linear {self.node} {pos}"]),
+                )
                 self.addCleanup(run, "dmsetup", "remove", "rettungsanker-test")
                 node = "/dev/mapper/rettungsanker-test"
             else:
@@ -134,7 +149,9 @@ class Geraet(unittest.TestCase):
         self.addCleanup(source.close)
         with Session(self.tmp / "s", create=True) as s:
             reader = Reader(source, s.folder, s.db, source.size)
-            rescue = FileRescue(s, reader, open_fs(reader, 0, source.size), policy=Policy(retries=0 if LINUX else 8, min_yield=0))
+            rescue = FileRescue(
+                s, reader, open_fs(reader, 0, source.size), policy=Policy(retries=0 if LINUX else 8, min_yield=0)
+            )
             rescue.select([("", rescue.fs.root())])
             rescue.run()
             found = self.rescued(s)

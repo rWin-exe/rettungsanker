@@ -1,9 +1,10 @@
 """Sprache aller sichtbaren Texte: Oberfläche, Befehlszeile, Meldungen und Berichte.
 
-Die Texte stehen auf Deutsch im Programm, tr() liefert sie in der eingestellten Sprache. Was das Programm selbst wiedererkennen
-muss, etwa die Zustände in einer Sitzung, bleibt überall deutsch und wird erst beim Anzeigen übersetzt.
+Die Texte stehen auf Deutsch im Programm, tr() liefert sie in der eingestellten Sprache. Was das Programm selbst
+wiedererkennen muss, etwa die Zustände in einer Sitzung, bleibt überall deutsch und wird erst beim Anzeigen übersetzt.
 Für eine weitere Sprache genügen eine Tabelle wie in english.py und die Einträge in NAMES und TABLES.
 """
+
 from __future__ import annotations
 
 import errno
@@ -45,7 +46,9 @@ ERRNO_TEXTS: dict[int, str] = {
 
 
 def system() -> str:
-    """Sprache des Systems, gesucht in derselben Reihenfolge wie bei gettext. Wer keine der vorhandenen eingestellt hat, bekommt Englisch."""
+    """Sprache des Systems, gesucht in derselben Reihenfolge wie bei gettext. Wer keine der vorhandenen eingestellt hat,
+    bekommt Englisch.
+    """
     locale = next(filter(None, map(os.environ.get, ("LC_ALL", "LC_MESSAGES", "LANG"))), "")
     codes = (re.split("[_.@]", x)[0].casefold() for x in [*os.environ.get("LANGUAGE", "").split(":"), locale])
     return next((x for x in codes if x in NAMES), "en")
@@ -59,7 +62,7 @@ def preferred() -> str:
     """Die auf der Startseite gewählte Sprache, sonst die des Systems"""
     try:
         code = _choice().read_text(encoding="utf-8").strip()
-    except (OSError, ValueError, RuntimeError):            # noch nichts gewählt, unlesbar oder kein persönlicher Ordner
+    except (OSError, ValueError, RuntimeError):  # noch nichts gewählt, unlesbar oder kein persönlicher Ordner
         code = ""
     return code if code in NAMES else system()
 
@@ -76,7 +79,7 @@ def choose(code: str) -> None:
         _choice().parent.mkdir(parents=True, exist_ok=True)
         _choice().write_text(code + "\n", encoding="utf-8")
     except (OSError, RuntimeError):
-        pass                                               # dann gilt sie nur bis zum Beenden
+        pass  # dann gilt sie nur bis zum Beenden
 
 
 def word(text: str, code: str) -> str:
@@ -90,7 +93,9 @@ def every(text: str) -> list[str]:
 
 
 def tr(text: str, *values: object) -> str:
-    """Text in der eingestellten Sprache; values füllen seine Platzhalter {}. Eine Übersetzung darf sie mit {0}, {1} … umstellen."""
+    """Text in der eingestellten Sprache; values füllen seine Platzhalter {}. Eine Übersetzung darf sie mit {0}, {1} …
+    umstellen.
+    """
     text = word(text, current)
     return text.format(*values) if values else text
 

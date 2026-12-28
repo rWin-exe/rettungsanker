@@ -1,4 +1,5 @@
 """Ganzer Ablauf: defektes Laufwerk -> Auswahl -> Rettung -> Ergebnisordner; außerdem der Abbild-Modus."""
+
 import hashlib
 import random
 import unittest
@@ -43,7 +44,9 @@ class Ablauf(Basis):
             sizes = [n for k, n in order if k == 1]
             self.assertEqual(sizes, sorted(sizes), "kleinste Datei zuerst")
             want, done = inhalt() | EXTRA, 0
-            for p, state, missing, out in s.db.execute("SELECT pfad, zustand, fehlt, ausgabe FROM dateien WHERE ausgabe IS NOT NULL"):
+            for p, state, missing, out in s.db.execute(
+                "SELECT pfad, zustand, fehlt, ausgabe FROM dateien WHERE ausgabe IS NOT NULL"
+            ):
                 if p not in want:
                     continue
                 data = Path(out).read_bytes()
@@ -68,6 +71,7 @@ class Ablauf(Basis):
             left[0] -= 1
             if left[0] < 0:
                 raise Cancelled
+
         s = self.session(folder=folder)
         with self.assertRaises(Cancelled):
             r = self.rescue(ImageSource(path), s, tick)
@@ -133,7 +137,7 @@ class Ablauf(Basis):
             fs = open_fs(reader, 0, reader.size)
             Imager(reader, fs.used()).run()
             self.assertLess(reader.map.ok * BLOCK, 0.6 * reader.size)
-            reader.source = None                            # ab jetzt nur noch aus dem Speicher
+            reader.source = None  # ab jetzt nur noch aus dem Speicher
             files, damaged = self.walk(open_fs(reader, 0, reader.size))
             self.assertEqual(damaged, 0)
             self.assertEqual(self.content(fs, files["groß.bin"]), (inhalt()["groß.bin"], []))

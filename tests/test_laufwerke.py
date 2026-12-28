@@ -1,4 +1,5 @@
 """Laufwerksliste, Zielprüfung, Gesundheitsurteil und Hilfsprogramm."""
+
 import json
 import os
 import random
@@ -19,13 +20,65 @@ from rettungsanker.core.session import Session
 from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
 from rettungsanker.errors import RettungError, SafetyError
 
-LSBLK = {"blockdevices": [
-    {"name": "sda", "path": "/dev/sda", "type": "disk", "size": 512110190592, "model": "SPCC Solid State Disk", "vendor": "ATA     ", "serial": "123", "tran": "usb", "rota": False, "mountpoints": [None],
-     "children": [{"name": "sda1", "path": "/dev/sda1", "type": "part", "size": 511e9, "fstype": "ntfs", "label": "Windows", "mountpoints": [None]}]},
-    {"name": "nvme0n1", "path": "/dev/nvme0n1", "type": "disk", "size": 256060514304, "model": "SAMSUNG", "tran": "nvme", "rota": False, "mountpoints": [None],
-     "children": [{"name": "nvme0n1p2", "path": "/dev/nvme0n1p2", "type": "part", "size": 255e9, "fstype": "crypto_LUKS", "mountpoints": [None],
-                   "children": [{"name": "luks", "path": "/dev/mapper/luks", "type": "crypt", "size": 255e9, "fstype": "ext4", "mountpoints": ["/"]}]}]},
-    {"name": "zram0", "path": "/dev/zram0", "type": "disk", "size": 4e9, "mountpoints": ["[SWAP]"]}, {"name": "sdb", "path": "/dev/sdb", "type": "disk", "size": 0, "mountpoints": [None]}]}
+LSBLK = {
+    "blockdevices": [
+        {
+            "name": "sda",
+            "path": "/dev/sda",
+            "type": "disk",
+            "size": 512110190592,
+            "model": "SPCC Solid State Disk",
+            "vendor": "ATA     ",
+            "serial": "123",
+            "tran": "usb",
+            "rota": False,
+            "mountpoints": [None],
+            "children": [
+                {
+                    "name": "sda1",
+                    "path": "/dev/sda1",
+                    "type": "part",
+                    "size": 511e9,
+                    "fstype": "ntfs",
+                    "label": "Windows",
+                    "mountpoints": [None],
+                }
+            ],
+        },
+        {
+            "name": "nvme0n1",
+            "path": "/dev/nvme0n1",
+            "type": "disk",
+            "size": 256060514304,
+            "model": "SAMSUNG",
+            "tran": "nvme",
+            "rota": False,
+            "mountpoints": [None],
+            "children": [
+                {
+                    "name": "nvme0n1p2",
+                    "path": "/dev/nvme0n1p2",
+                    "type": "part",
+                    "size": 255e9,
+                    "fstype": "crypto_LUKS",
+                    "mountpoints": [None],
+                    "children": [
+                        {
+                            "name": "luks",
+                            "path": "/dev/mapper/luks",
+                            "type": "crypt",
+                            "size": 255e9,
+                            "fstype": "ext4",
+                            "mountpoints": ["/"],
+                        }
+                    ],
+                }
+            ],
+        },
+        {"name": "zram0", "path": "/dev/zram0", "type": "disk", "size": 4e9, "mountpoints": ["[SWAP]"]},
+        {"name": "sdb", "path": "/dev/sdb", "type": "disk", "size": 0, "mountpoints": [None]},
+    ]
+}
 
 
 def geom(**classes):
@@ -34,39 +87,80 @@ def geom(**classes):
     for kind, geoms in classes.items():
         out += f"<class id='{kind}'><name>{kind.replace('_', '::')}</name>"
         for name, below, mode, size, config in geoms:
-            out += f"<geom id='g-{kind}-{name}'><class ref='{kind}'/><name>x</name>" + "".join(f"<consumer id='c'><geom ref='g'/><provider ref='{b}'/><mode>{mode}</mode></consumer>" for b in below)
+            out += f"<geom id='g-{kind}-{name}'><class ref='{kind}'/><name>x</name>" + "".join(
+                f"<consumer id='c'><geom ref='g'/><provider ref='{b}'/><mode>{mode}</mode></consumer>" for b in below
+            )
             if size:
-                out += f"<provider id='{name}'><geom ref='g'/><mode>{mode}</mode><name>{name}</name><mediasize>{size}</mediasize><config>" + "".join(f"<{k}>{v}</{k}>" for k, v in config.items()) + "</config></provider>"
+                out += (
+                    f"<provider id='{name}'><geom ref='g'/><mode>{mode}</mode><name>{name}</name><mediasize>{size}</mediasize><config>"
+                    + "".join(f"<{k}>{v}</{k}>" for k, v in config.items())
+                    + "</config></provider>"
+                )
             out += "</geom>"
         out += "</class>"
     return freebsd.Geom(f"<mesh>{out}</mesh>")
 
 
 def attributes(**raw):
-    return {"smart_status": {"passed": True}, "power_on_time": {"hours": 6314}, "ata_smart_attributes": {"table": [{"id": int(k[1:]), "value": 100, "raw": {"value": v}} for k, v in raw.items()]}}
+    return {
+        "smart_status": {"passed": True},
+        "power_on_time": {"hours": 6314},
+        "ata_smart_attributes": {
+            "table": [{"id": int(k[1:]), "value": 100, "raw": {"value": v}} for k, v in raw.items()]
+        },
+    }
 
 
 class Laufwerke(unittest.TestCase):
     def test_liste(self):
         d = devices.parse(LSBLK, {"/dev/sda": "/dev/disk/by-id/ata-SPCC_123"})
         self.assertEqual([x.node for x in d], ["/dev/sda", "/dev/nvme0n1"])
-        self.assertEqual((d[0].name, d[0].system, d[0].link), ("SPCC Solid State Disk", False, "/dev/disk/by-id/ata-SPCC_123"))
+        self.assertEqual(
+            (d[0].name, d[0].system, d[0].link), ("SPCC Solid State Disk", False, "/dev/disk/by-id/ata-SPCC_123")
+        )
         self.assertTrue(d[1].system, "Systemlaufwerk auch hinter Verschlüsselung erkennen")
 
     def test_freebsd(self):
-        tree = geom(DISK=[("ada0", [], "r3w3e7", 10**12, {"descr": "WD Blue", "ident": "WD-1", "rotationrate": "0"}), ("da0", [], "r0w0e0", 5 * 10**11, {"descr": "Alte Platte", "ident": "S-2", "rotationrate": "7200"}),
-                          ("da1", [], "r1w0e1", 32 * 10**9, {"descr": "Stick", "rotationrate": "unknown"}), ("cd0", [], "r0w0e0", 7 * 10**8, {"descr": "DVD"})],
-                    MD=[("md0", [], "r0w0e0", 10**6, {})],
-                    PART=[("ada0p1", ["ada0"], "r1w1e2", 10**8, {"type": "efi"}), ("ada0p2", ["ada0"], "r1w1e0", 10**9, {"type": "freebsd-swap"}), ("ada0p3", ["ada0"], "r1w1e1", 9 * 10**11, {"type": "freebsd-zfs"}),
-                          ("da0s1", ["da0"], "r0w0e0", 5 * 10**11, {"type": "ntfs"}), ("da1s1", ["da1"], "r1w0e1", 32 * 10**9, {"type": "fat32lba"})],
-                    LABEL=[("gpt/efiboot0", ["ada0p1"], "r1w1e1", 10**8, {}), ("msdosfs/FOTOS", ["da1s1"], "r1w0e0", 32 * 10**9, {})],
-                    SWAP=[("swap", ["ada0p2"], "r1w1e0", 0, {})], ZFS_VDEV=[("zfs", ["ada0p3"], "r1w1e1", 0, {})])
-        mounted = [("/", "zroot/ROOT/default", "zfs", "local"), ("/dev", "devfs", "devfs", ""), ("/boot/efi", "/dev/gpt/efiboot0", "msdosfs", ""), ("/media/FOTOS", "/dev/msdosfs/FOTOS", "msdosfs", "ro")]
+        tree = geom(
+            DISK=[
+                ("ada0", [], "r3w3e7", 10**12, {"descr": "WD Blue", "ident": "WD-1", "rotationrate": "0"}),
+                ("da0", [], "r0w0e0", 5 * 10**11, {"descr": "Alte Platte", "ident": "S-2", "rotationrate": "7200"}),
+                ("da1", [], "r1w0e1", 32 * 10**9, {"descr": "Stick", "rotationrate": "unknown"}),
+                ("cd0", [], "r0w0e0", 7 * 10**8, {"descr": "DVD"}),
+            ],
+            MD=[("md0", [], "r0w0e0", 10**6, {})],
+            PART=[
+                ("ada0p1", ["ada0"], "r1w1e2", 10**8, {"type": "efi"}),
+                ("ada0p2", ["ada0"], "r1w1e0", 10**9, {"type": "freebsd-swap"}),
+                ("ada0p3", ["ada0"], "r1w1e1", 9 * 10**11, {"type": "freebsd-zfs"}),
+                ("da0s1", ["da0"], "r0w0e0", 5 * 10**11, {"type": "ntfs"}),
+                ("da1s1", ["da1"], "r1w0e1", 32 * 10**9, {"type": "fat32lba"}),
+            ],
+            LABEL=[
+                ("gpt/efiboot0", ["ada0p1"], "r1w1e1", 10**8, {}),
+                ("msdosfs/FOTOS", ["da1s1"], "r1w0e0", 32 * 10**9, {}),
+            ],
+            SWAP=[("swap", ["ada0p2"], "r1w1e0", 0, {})],
+            ZFS_VDEV=[("zfs", ["ada0p3"], "r1w1e1", 0, {})],
+        )
+        mounted = [
+            ("/", "zroot/ROOT/default", "zfs", "local"),
+            ("/dev", "devfs", "devfs", ""),
+            ("/boot/efi", "/dev/gpt/efiboot0", "msdosfs", ""),
+            ("/media/FOTOS", "/dev/msdosfs/FOTOS", "msdosfs", "ro"),
+        ]
         listing = freebsd.listing(tree, mounted)
-        self.assertEqual([d["type"] for d in listing["blockdevices"]], ["disk", "disk", "disk", "loop"], "optische Laufwerke zählen nicht")
+        self.assertEqual(
+            [d["type"] for d in listing["blockdevices"]],
+            ["disk", "disk", "disk", "loop"],
+            "optische Laufwerke zählen nicht",
+        )
         system, old, stick = devices.parse(listing, {})[:3]
         self.assertEqual((system.system, system.mounted, system.ssd), (True, ["/boot/efi", "[SWAP]", "/"], True))
-        self.assertEqual((old.name, old.serial, old.system, old.mounted, old.ssd, old.bus), ("Alte Platte", "S-2", False, [], False, "usb"))
+        self.assertEqual(
+            (old.name, old.serial, old.system, old.mounted, old.ssd, old.bus),
+            ("Alte Platte", "S-2", False, [], False, "usb"),
+        )
         self.assertEqual(stick.mounted, ["/media/FOTOS"])
         self.assertEqual(freebsd.disks_below("zroot/home", "zfs", tree), {"/dev/ada0"})
         self.assertEqual(freebsd.disks_below("/dev/msdosfs/FOTOS", "msdosfs", tree), {"/dev/da1"})
@@ -102,16 +196,25 @@ class Laufwerke(unittest.TestCase):
         self.assertEqual(health.judge(attributes(a188=101)).level, health.BAD)
         self.assertEqual(health.judge(attributes(a5=0)).level, health.GOOD)
         self.assertEqual(health.judge({}).level, health.UNKNOWN)
-        self.assertEqual(health.judge({"nvme_smart_health_information_log": {"media_errors": 3, "percentage_used": 4}}).level, health.WARN)
-        self.assertEqual(health.judge(attributes(a197=30)).worse_than(worn), ["schwebende (unlesbare) Sektoren: 24 → 30"])
+        self.assertEqual(
+            health.judge({"nvme_smart_health_information_log": {"media_errors": 3, "percentage_used": 4}}).level,
+            health.WARN,
+        )
+        self.assertEqual(
+            health.judge(attributes(a197=30)).worse_than(worn), ["schwebende (unlesbare) Sektoren: 24 → 30"]
+        )
 
     def test_seagate_packt_drei_zaehler_in_attribut_188(self):
-        """Die unteren 16 Bit zählen die Zeitüberschreitungen, darüber stehen Befehle, die länger als 5 und 7,5 Sekunden warteten."""
-        one = health.judge(attributes(a188=0x0001_0001_0001))      # 4295032833, wie smartctl es ausgibt
+        """Die unteren 16 Bit zählen die Zeitüberschreitungen, darüber stehen Befehle, die länger als 5 und 7,5 Sekunden
+        warteten.
+        """
+        one = health.judge(attributes(a188=0x0001_0001_0001))  # 4295032833, wie smartctl es ausgibt
         self.assertEqual((one.level, one.notes), (health.WARN, ["1 Befehlszeitüberschreitungen"]))
         slow = health.judge(attributes(a188=0x0002_0005_0000))
         self.assertEqual(slow.level, health.GOOD, "langsame Befehle allein sind kein Fehler")
-        self.assertEqual(slow.worse_than(health.judge(attributes(a188=0))), [], "und halten auch keine Rettung auf dieses Ziel an")
+        self.assertEqual(
+            slow.worse_than(health.judge(attributes(a188=0))), [], "und halten auch keine Rettung auf dieses Ziel an"
+        )
 
     def test_temperatur_ist_nur_ein_hinweis(self):
         """Wärme sagt nichts über Schäden. Sie darf kein gesundes Laufwerk krank erscheinen lassen."""
@@ -141,7 +244,17 @@ class Laufwerke(unittest.TestCase):
 
 class Hilfsprogramm(unittest.TestCase):
     def test_nur_laufwerke(self):
-        for p in ("/etc/passwd", "/dev/null", "/dev/../etc/shadow", "/dev/sda; rm", "/dev/mem", "", None, "/dev/sda/../sdb", "/dev/mapper/x"):
+        for p in (
+            "/etc/passwd",
+            "/dev/null",
+            "/dev/../etc/shadow",
+            "/dev/sda; rm",
+            "/dev/mem",
+            "",
+            None,
+            "/dev/sda/../sdb",
+            "/dev/mapper/x",
+        ):
             with self.assertRaises((ValueError, OSError), msg=str(p)):
                 helper.checked(p)
 
@@ -155,6 +268,7 @@ class Hilfsprogramm(unittest.TestCase):
                 if path != "/dev/sdz":
                     raise PermissionError(13, "verboten")
                 return os.open(f.name, os.O_RDONLY)
+
             t = threading.Thread(target=helper.serve, args=(theirs, opener))
             t.start()
             a = Access()
@@ -177,6 +291,7 @@ class Hilfsprogramm(unittest.TestCase):
         import sys
 
         from rettungsanker.core.privileges import HELPER
+
         a = Access([sys.executable, "-I", str(HELPER)])
         self.assertEqual(a.ask("hallo", "")[0]["version"], helper.VERSION)
         a.close()

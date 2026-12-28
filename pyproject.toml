@@ -41,8 +41,11 @@ where = ["src"]
 version = {attr = "rettungsanker.__version__"}
 
 [tool.ruff]
-line-length = 210
+line-length = 120
 target-version = "py311"
+
+[tool.ruff.format]
+exclude = ["src/rettungsanker/english.py"]               # eine Tabelle: ein Text je Zeile, so lang er eben ist
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "BLE", "SIM115", "RUF100"]

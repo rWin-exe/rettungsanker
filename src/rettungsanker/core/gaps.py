@@ -1,4 +1,5 @@
 """Rechnen mit Lücken: aufsteigende, halboffene Byte-Bereiche [Anfang, Ende)."""
+
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
@@ -68,7 +69,7 @@ def subtract(gaps: Sequence[Gap], filled: Iterable[Gap]) -> list[Gap]:
                 i += 1
                 continue
             rest = [(p, q) for p, q in ((x, min(a, y)), (max(b, x), y)) if q > p]
-            out[i:i + 1] = rest
+            out[i : i + 1] = rest
             i += len(rest) if rest and rest[-1][0] < b else (1 if len(rest) == 2 else 0)
             if rest and rest[-1][0] >= b:
                 break
@@ -95,7 +96,7 @@ def find_zero_gaps(data: bytes, block: int = 4096, *, minimum: int = 1) -> list[
     """
     zero, out = bytes(block), []
     for a in range(0, len(data), block):
-        part = data[a:a + block]
-        if part == zero[:len(part)]:
+        part = data[a : a + block]
+        if part == zero[: len(part)]:
             out.append((a, a + len(part)))
     return [g for g in normalize(out) if g[1] - g[0] >= minimum * block or g[1] == len(data)]

@@ -3,6 +3,7 @@
 Alle Leser arbeiten ausschließlich über core.reader.Reader. Unlesbare Verwaltungsdaten führen nie zum Abbruch,
 sondern zu einer Zahl beschädigter Stellen (Listing.damaged) oder zu Unreadable für genau eine Datei.
 """
+
 from __future__ import annotations
 
 import struct
@@ -17,11 +18,12 @@ from ..core.source import BLOCK
 from ..errors import RettungError, Unreadable
 from ..language import tr
 
-HOLE, ABSENT = -1, -2                                      # Nullen; Inhalt, der gar nicht auf dem Laufwerk liegt oder dessen Lage unlesbar ist
+HOLE, ABSENT = -1, -2  # Nullen; Inhalt, der gar nicht auf dem Laufwerk liegt oder dessen Lage unlesbar ist
 SECTOR = 512
-BROKEN = (struct.error, ValueError, LookupError, ArithmeticError, MemoryError, RecursionError)   # was beim Auswerten verfälschter Verwaltungsdaten passieren kann
+# was beim Auswerten verfälschter Verwaltungsdaten passieren kann
+BROKEN = (struct.error, ValueError, LookupError, ArithmeticError, MemoryError, RecursionError)
 ONLINE = "nur online"
-FOUND = "fund"                                             # Node.key einer Datei, die ohne Verzeichnis gefunden wurde: Ihre Lage steht nur in der Sitzung
+FOUND = "fund"  # Node.key einer Datei, die ohne Verzeichnis gefunden wurde: Ihre Lage steht nur in der Sitzung
 Tick = Callable[[], None]
 
 
@@ -35,14 +37,14 @@ class Node:
     size: int = 0
     mtime: float | None = None
     deleted: bool = False
-    link: str = ""                 # Verknüpfung/Platzhalter: Ziel oder Art
-    key: object = None             # interne Angaben des jeweiligen Dateisystems
+    link: str = ""  # Verknüpfung/Platzhalter: Ziel oder Art
+    key: object = None  # interne Angaben des jeweiligen Dateisystems
 
 
 @dataclass(slots=True)
 class Listing:
     nodes: list[Node]
-    damaged: int = 0               # unlesbare Teile der Liste
+    damaged: int = 0  # unlesbare Teile der Liste
 
 
 @dataclass(slots=True)
@@ -73,14 +75,21 @@ class Layout:
     units: list[Unit] = field(default_factory=list)
     unpack: Callable[[bytes, int], bytes] | None = None
     note: str = ""
-    partial: bool = False          # ein Teil der Zuordnung war unlesbar und lässt sich später vielleicht nachholen
+    partial: bool = False  # ein Teil der Zuordnung war unlesbar und lässt sich später vielleicht nachholen
 
     def unknown(self, file: int, length: int) -> None:
-        """Für diese Stelle der Datei ist nicht bekannt, wo sie liegt: Sie zählt als Lücke, der Rest wird trotzdem gerettet."""
+        """Für diese Stelle der Datei ist nicht bekannt, wo sie liegt: Sie zählt als Lücke, der Rest wird trotzdem
+        gerettet.
+        """
         if length > 0:
             self.extents.append(Extent(file, ABSENT, length))
             if not self.partial:
-                self.partial, self.note = True, "; ".join(x for x in (self.note, tr("ein Teil der Zuordnung ist unlesbar, dort fehlt der Inhalt")) if x)
+                self.partial, self.note = (
+                    True,
+                    "; ".join(
+                        x for x in (self.note, tr("ein Teil der Zuordnung ist unlesbar, dort fehlt der Inhalt")) if x
+                    ),
+                )
 
     def ranges(self) -> list[tuple[int, int]]:
         """Alle Laufwerksbereiche (Anfang, Länge), die für den Inhalt gebraucht werden."""
@@ -106,7 +115,7 @@ class FileSystem:
 
     def __init__(self, reader: Reader, start: int, size: int):
         self.reader, self.start, self.volume_size = reader, start, size
-        self._scanned = -1                                 # Wiederholungsrunde der letzten Vollsuche
+        self._scanned = -1  # Wiederholungsrunde der letzten Vollsuche
 
     @classmethod
     def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:
@@ -139,7 +148,8 @@ class FileSystem:
     def used(self, doubt: bool = True) -> list[tuple[int, int]] | None:
         """Belegte Bereiche der Partition (Anfang, Länge) oder None, wenn unbekannt.
 
-        doubt: Gilt als belegt, wofür die Belegungskarte unlesbar ist? Beim Sichern ja, sonst fehlte es; bei der Suche nach Verlorenem nein.
+        doubt: Gilt als belegt, wofür die Belegungskarte unlesbar ist? Beim Sichern ja, sonst fehlte es; bei der Suche
+        nach Verlorenem nein.
         """
         try:
             return self._used(doubt)
@@ -150,7 +160,9 @@ class FileSystem:
         return None
 
     def _within(self, count: int, offset: int = 0) -> int:
-        """Höchstens so viele Cluster ab der Partitionsposition offset liegen auf der Quelle, gleich was ein verfälschter Startsektor behauptet"""
+        """Höchstens so viele Cluster ab der Partitionsposition offset liegen auf der Quelle, gleich was ein
+        verfälschter Startsektor behauptet
+        """
         return max(0, min(count, -(-(self.reader.size - self.start - offset) // self.cluster)))
 
     def deep_scan(self, tick: Tick = lambda: None) -> int:
@@ -161,10 +173,14 @@ class FileSystem:
         """Gelöschte Dateien: (früherer Ordner, Eintrag)."""
         return iter(())
 
-    def _buried(self, tick: Tick, scan: Callable[[Node, bool], Listing], place: Callable[[Node], object]) -> Iterator[tuple[str, Node]]:
-        """Gelöschte Dateien aus den Ordnerlisten, auch aus gelöschten Ordnern. place: Lage eines Ordners (schützt vor Kreisen)."""
+    def _buried(
+        self, tick: Tick, scan: Callable[[Node, bool], Listing], place: Callable[[Node], object]
+    ) -> Iterator[tuple[str, Node]]:
+        """Gelöschte Dateien aus den Ordnerlisten, auch aus gelöschten Ordnern. place: Lage eines Ordners (schützt vor
+        Kreisen).
+        """
         live, gone, seen = [("", self.root())], [], set()
-        while live or gone:                                # Vorhandenes zuerst: Sein Platz kann einem gelöschten Ordner gehört haben
+        while live or gone:  # Vorhandenes zuerst: Sein Platz kann einem gelöschten Ordner gehört haben
             path, node = (live or gone).pop()
             tick()
             if place(node) in seen:
@@ -184,8 +200,9 @@ class FileSystem:
                 live += [(f"{path}/{n.name}".lstrip("/"), n) for n in here if n.is_dir]
 
     def complete(self, node: Node, tick: Tick = lambda: None) -> Listing:
-        """Ordnerliste. Ist ein Teil davon unlesbar, wird der ganze Datenträger nach den fehlenden Einträgen durchsucht, und zwar einmal
-        je Wiederholungsrunde: Jede kann weitere Einträge lesbar machen."""
+        """Ordnerliste. Ist ein Teil davon unlesbar, wird der ganze Datenträger nach den fehlenden Einträgen durchsucht,
+        und zwar einmal je Wiederholungsrunde: Jede kann weitere Einträge lesbar machen.
+        """
         listing = self.listdir(node)
         if listing.damaged and self._scanned != self.reader.rounds:
             self._scanned = self.reader.rounds
@@ -199,11 +216,13 @@ class FileSystem:
         return self.reader.meta(self.start + offset, length, what)
 
     def pieces(self, offset: int, length: int, what: str) -> Iterator[tuple[int, bytes | None]]:
-        """Verwaltungsdaten, deren Einträge einzeln gelten: (Partitionsposition, Inhalt). None steht für eine unlesbare Strecke.
+        """Verwaltungsdaten, deren Einträge einzeln gelten: (Partitionsposition, Inhalt). None steht für eine unlesbare
+        Strecke.
 
-        Eine Ordnerliste bei FAT und exFAT füllt ganze Cluster, oft 32 oder 128 KB. Eine kaputte Stelle darin betrifft nur ihre Nachbarn.
+        Eine Ordnerliste bei FAT und exFAT füllt ganze Cluster, oft 32 oder 128 KB. Eine kaputte Stelle darin betrifft
+        nur ihre Nachbarn.
         """
-        self.reader.insist(self.start + offset, length)    # am Stück holen, das geht viel schneller
+        self.reader.insist(self.start + offset, length)  # am Stück holen, das geht viel schneller
         end, broken = offset + length, False
         while offset < end:
             n = min(BLOCK - (self.start + offset) % BLOCK, end - offset)
@@ -213,7 +232,7 @@ class FileSystem:
                 try:
                     data = self.meta(at, size, what)
                 except Unreadable:
-                    if size > SECTOR:                      # vielleicht sind einzelne Sektoren des Stücks lesbar
+                    if size > SECTOR:  # vielleicht sind einzelne Sektoren des Stücks lesbar
                         parts = [(x, min(SECTOR, at + size - x)) for x in range(at, at + size, SECTOR)]
                     elif not broken:
                         broken = True
@@ -229,7 +248,7 @@ class FileSystem:
         for offset, length in spots:
             for at, data in self.pieces(offset, min(length, size - pos), tr("Belegungskarte")) if pos < size else ():
                 if data is not None:
-                    out[pos + at - offset:pos + at - offset + len(data)] = data
+                    out[pos + at - offset : pos + at - offset + len(data)] = data
             pos += length
         return bytes(out)
 
@@ -237,13 +256,16 @@ class FileSystem:
 def bits(raw: bytes, count: int, step: int = 1 << 20) -> Iterator[np.ndarray]:
     """Die ersten count Bits einer Belegungskarte als Wahrheitswerte, stückweise"""
     for at in range(0, -(-count // 8), step):
-        yield np.unpackbits(np.frombuffer(raw[at:at + step], np.uint8), bitorder="little")[:count - 8 * at].astype(bool)
+        yield np.unpackbits(np.frombuffer(raw[at : at + step], np.uint8), bitorder="little")[: count - 8 * at].astype(
+            bool
+        )
 
 
 def areas(parts: Iterable[np.ndarray]) -> Iterator[tuple[int, int]]:
     """Zusammenhängende Bereiche (Anfang, Anzahl), in denen die hintereinandergelegten Wahrheitswerte gelten.
 
-    Stück für Stück, denn ein Laufwerk mit 8 TB hat zwei Milliarden Cluster: Auf einmal ausgewertet wären das viele Gigabyte Arbeitsspeicher.
+    Stück für Stück, denn ein Laufwerk mit 8 TB hat zwei Milliarden Cluster: Auf einmal ausgewertet wären das viele
+    Gigabyte Arbeitsspeicher.
     """
     pos, start = 0, -1
     for part in parts:
@@ -258,20 +280,25 @@ def areas(parts: Iterable[np.ndarray]) -> Iterator[tuple[int, int]]:
         yield start, pos - start
 
 
-def read_file(reader: Reader, layout: Layout, chunk: int = 1 << 20, within: list[Gap] | None = None) -> Iterator[tuple[int, bytes, list[Gap]]]:
-    """Dateiinhalt aus dem Speicher liefern: (Dateiposition, Daten, Lücken als Dateipositionen). within: nur diese Bereiche; bei gepackten Dateien wirkungslos"""
+def read_file(
+    reader: Reader, layout: Layout, chunk: int = 1 << 20, within: list[Gap] | None = None
+) -> Iterator[tuple[int, bytes, list[Gap]]]:
+    """Dateiinhalt aus dem Speicher liefern: (Dateiposition, Daten, Lücken als Dateipositionen). within: nur diese
+    Bereiche; bei gepackten Dateien wirkungslos
+    """
+
     def get(source: int, n: int) -> tuple[bytes, list[Gap]]:
         """Was hinter dem Ende der Quelle läge, fehlt (abgebrochenes Abbild) und zählt als Lücke."""
         data, gaps = reader.get(source, n)
         return (data, gaps) if len(data) == n else (data.ljust(n, b"\0"), [*gaps, (len(data), n)])
 
     if layout.inline is not None:
-        yield 0, layout.inline[:layout.size], []
+        yield 0, layout.inline[: layout.size], []
         return
     for e in layout.extents:
         end = e.file + min(e.length, layout.size - e.file)
         for at, stop in [(e.file, end)] if within is None else clip(within, e.file, end, relative=False):
-            if e.source < 0:                              # Löcher und Reste bleiben Nullen
+            if e.source < 0:  # Löcher und Reste bleiben Nullen
                 if e.source == ABSENT and stop > at:
                     yield at, b"", [(at, stop)]
                 continue
@@ -293,7 +320,7 @@ def read_file(reader: Reader, layout: Layout, chunk: int = 1 << 20, within: list
             assert layout.unpack is not None
             try:
                 content = layout.unpack(b"".join(parts), u.size)[:n].ljust(n, b"\0")
-            except ValueError:                             # gelesen, aber überschrieben oder verfälscht: nichts davon ist brauchbar
+            except ValueError:  # gelesen, aber überschrieben oder verfälscht: nichts davon ist brauchbar
                 bad = True
         yield u.file, bytes(n) if bad else content, [(u.file, u.file + n)] if bad else []
 
@@ -306,7 +333,11 @@ def find_gaps(reader: Reader, layout: Layout) -> list[Gap]:
     for e in layout.extents:
         n = min(e.length, layout.size - e.file)
         if n > 0 and e.source != HOLE:
-            out += [(e.file, e.file + n)] if e.source == ABSENT else [(a + e.file, b + e.file) for a, b in reader.gaps(e.source, n)]
+            out += (
+                [(e.file, e.file + n)]
+                if e.source == ABSENT
+                else [(a + e.file, b + e.file) for a, b in reader.gaps(e.source, n)]
+            )
     return normalize(out)
 
 
@@ -314,6 +345,6 @@ def load_file(reader: Reader, layout: Layout) -> tuple[bytes, list[Gap]]:
     """Gesamte Datei in den Arbeitsspeicher holen (für Prüfung und Reparatur)."""
     out, gaps = bytearray(layout.size), []
     for at, data, g in read_file(reader, layout):
-        out[at:at + len(data)] = data
+        out[at : at + len(data)] = data
         gaps += g
     return bytes(out), normalize(gaps)

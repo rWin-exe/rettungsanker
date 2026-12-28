@@ -4,6 +4,7 @@
 NTFS: mkntfs + ntfs-3g (FUSE), ext2/ext4: mke2fs -d, FAT32/exFAT: eigener Schreiber, bestätigt durch fsck.
 Aufruf: python3 tests/fixtures/erzeugen.py     (nur nötig, wenn sich der Testinhalt ändert)
 """
+
 import lzma
 import os
 import random
@@ -101,11 +102,11 @@ def ntfs(tmp: Path) -> Path:
         (mnt / "Papierkorb" / "gelöscht.bin").write_bytes(random.Random(44).randbytes(50000))
     finally:
         run("fusermount3", "-u", str(mnt))
-    data = bytearray(img.read_bytes())                      # Löschen wie Windows: nur das Belegt-Kennzeichen entfernen
+    data = bytearray(img.read_bytes())  # Löschen wie Windows: nur das Belegt-Kennzeichen entfernen
     name, pos = "gelöscht.bin".encode("utf-16le"), 0
     while (pos := data.find(name, pos)) >= 0:
         rec = pos - pos % 1024
-        if data[rec:rec + 4] == b"FILE":
+        if data[rec : rec + 4] == b"FILE":
             data[rec + 22] &= 0xFE
         pos += 1
     img.write_bytes(data)
@@ -153,10 +154,12 @@ def fat32(tmp: Path) -> Path:
             chain.append(nxt[0])
             nxt[0] += 1
         for i, c in enumerate(chain):
-            part = data[i * 512:(i + 1) * 512]
-            d[data_at + (c - 2) * 512:data_at + (c - 2) * 512 + len(part)] = part
+            part = data[i * 512 : (i + 1) * 512]
+            d[data_at + (c - 2) * 512 : data_at + (c - 2) * 512 + len(part)] = part
             for f in range(fats):
-                struct.pack_into("<I", d, (reserved + f * size) * 512 + c * 4, chain[i + 1] if i + 1 < n else 0x0FFFFFFF)
+                struct.pack_into(
+                    "<I", d, (reserved + f * size) * 512 + c * 4, chain[i + 1] if i + 1 < n else 0x0FFFFFFF
+                )
         return chain[0]
 
     def folder(tree: dict, parent: int, own: int | None) -> tuple[int, None]:
@@ -169,9 +172,23 @@ def fat32(tmp: Path) -> Path:
         if own == 2:
             out += b"TESTFAT    " + bytes([8]) + bytes(10) + stamp + bytes(6)
         else:
-            out += b".          " + bytes([16]) + bytes(8) + struct.pack("<H", first >> 16) + stamp + struct.pack("<HI", first & 0xFFFF, 0)
+            out += (
+                b".          "
+                + bytes([16])
+                + bytes(8)
+                + struct.pack("<H", first >> 16)
+                + stamp
+                + struct.pack("<HI", first & 0xFFFF, 0)
+            )
             up = 0 if parent == 2 else parent
-            out += b"..         " + bytes([16]) + bytes(8) + struct.pack("<H", up >> 16) + stamp + struct.pack("<HI", up & 0xFFFF, 0)
+            out += (
+                b"..         "
+                + bytes([16])
+                + bytes(8)
+                + struct.pack("<H", up >> 16)
+                + stamp
+                + struct.pack("<HI", up & 0xFFFF, 0)
+            )
         for i, (name, v) in enumerate(tree.items()):
             is_dir = isinstance(v, dict)
             c = folder(v, first, None)[0] if is_dir else alloc(v, scatter=True) if v else 0
@@ -181,17 +198,32 @@ def fat32(tmp: Path) -> Path:
                 check = ((check >> 1) | (check & 1) << 7) + b & 255
             u = name.encode("utf-16le") + b"\0\0"
             u += b"\xff" * (-len(u) % 26)
-            parts = [u[k:k + 26] for k in range(0, len(u), 26)]
+            parts = [u[k : k + 26] for k in range(0, len(u), 26)]
             if len(name) % 13 == 0:
-                parts = [name.encode("utf-16le")[k:k + 26] for k in range(0, 2 * len(name), 26)]
+                parts = [name.encode("utf-16le")[k : k + 26] for k in range(0, 2 * len(name), 26)]
             for k in range(len(parts), 0, -1):
                 p = parts[k - 1]
-                out += bytes([k | (0x40 if k == len(parts) else 0)]) + p[:10] + b"\x0f\0" + bytes([check]) + p[10:22] + b"\0\0" + p[22:]
-            out += short + bytes([16 if is_dir else 32]) + bytes(8) + struct.pack("<H", c >> 16) + stamp + struct.pack("<HI", c & 0xFFFF, 0 if is_dir else len(v))
+                out += (
+                    bytes([k | (0x40 if k == len(parts) else 0)])
+                    + p[:10]
+                    + b"\x0f\0"
+                    + bytes([check])
+                    + p[10:22]
+                    + b"\0\0"
+                    + p[22:]
+                )
+            out += (
+                short
+                + bytes([16 if is_dir else 32])
+                + bytes(8)
+                + struct.pack("<H", c >> 16)
+                + stamp
+                + struct.pack("<HI", c & 0xFFFF, 0 if is_dir else len(v))
+            )
         c, pos = first, 0
         while pos < len(out):
-            part = out[pos:pos + 512]
-            d[data_at + (c - 2) * 512:data_at + (c - 2) * 512 + len(part)] = part
+            part = out[pos : pos + 512]
+            d[data_at + (c - 2) * 512 : data_at + (c - 2) * 512 + len(part)] = part
             c, pos = struct.unpack_from("<I", d, reserved * 512 + c * 4)[0], pos + 512
         return first, None
 
@@ -216,7 +248,7 @@ def exfat(tmp: Path) -> Path:
     while d[pos]:
         if d[pos] == 0x81:
             bitmap = at(struct.unpack_from("<I", d, pos + 20)[0])
-        entries.append(bytes(d[pos:pos + 32]))
+        entries.append(bytes(d[pos : pos + 32]))
         pos += 32
     used = [root + 1]
     for c in range(2, clusters + 2):
@@ -225,12 +257,12 @@ def exfat(tmp: Path) -> Path:
 
     def alloc(data: bytes, chain: bool) -> int:
         n, first = max(1, -(-len(data) // 4096)), used[0]
-        step = 2 if chain else 1                            # mit FAT-Kette bewusst zerstückelt ablegen
+        step = 2 if chain else 1  # mit FAT-Kette bewusst zerstückelt ablegen
         list_ = [first + i * step for i in range(n)]
         used[0] = list_[-1] + 1
         for i, c in enumerate(list_):
-            part = data[i * 4096:(i + 1) * 4096]
-            d[at(c):at(c) + len(part)] = part
+            part = data[i * 4096 : (i + 1) * 4096]
+            d[at(c) : at(c) + len(part)] = part
             d[bitmap + (c - 2) // 8] |= 1 << ((c - 2) % 8)
             if chain:
                 struct.pack_into("<I", d, fat * 512 + 4 * c, list_[i + 1] if i + 1 < n else 0xFFFFFFFF)
@@ -259,11 +291,19 @@ def exfat(tmp: Path) -> Path:
             chain = bool(i % 2) and len(data) > 4096
             first = alloc(data, chain) if data else 0
             u = name.encode("utf-16le")
-            parts = [u[k:k + 30].ljust(30, b"\0") for k in range(0, len(u), 30)]
+            parts = [u[k : k + 30].ljust(30, b"\0") for k in range(0, len(u), 30)]
             stamp = struct.pack("<I", (40 << 9 | 9 << 5 | 13) << 16 | 12 << 11 | 26 << 5 | 20)
-            head = bytes([0x85, 1 + len(parts), 0, 0]) + struct.pack("<HH", 16 if is_dir else 32, 0) + stamp * 3 + bytes([0, 0, 0x80, 0x80, 0x80]) + bytes(7)
+            head = (
+                bytes([0x85, 1 + len(parts), 0, 0])
+                + struct.pack("<HH", 16 if is_dir else 32, 0)
+                + stamp * 3
+                + bytes([0, 0, 0x80, 0x80, 0x80])
+                + bytes(7)
+            )
             flags = (1 if data else 0) | (0 if chain or not data else 2)
-            stream = bytes([0xC0, flags, 0, len(name)]) + struct.pack("<HHQIIQ", name_hash(name), 0, len(data), 0, first, len(data))
+            stream = bytes([0xC0, flags, 0, len(name)]) + struct.pack(
+                "<HHQIIQ", name_hash(name), 0, len(data), 0, first, len(data)
+            )
             e = head + stream + b"".join(b"\xc1\0" + p for p in parts)
             out += e[:2] + struct.pack("<H", checksum(e)) + e[4:]
         return out
@@ -271,12 +311,14 @@ def exfat(tmp: Path) -> Path:
     body = b"".join(entries) + folder(Baum(inhalt()).root)
     c, k = root, 0
     while k < len(body):
-        part = body[k:k + 4096]
-        d[at(c):at(c) + len(part)] = part
+        part = body[k : k + 4096]
+        d[at(c) : at(c) + len(part)] = part
         k += 4096
         if k < len(body):
             n = alloc(b"", False)
-            struct.pack_into("<II", d, fat * 512 + 4 * c, n, 0) if n == c + 1 else struct.pack_into("<I", d, fat * 512 + 4 * c, n)
+            struct.pack_into("<II", d, fat * 512 + 4 * c, n, 0) if n == c + 1 else struct.pack_into(
+                "<I", d, fat * 512 + 4 * c, n
+            )
             struct.pack_into("<I", d, fat * 512 + 4 * n, 0xFFFFFFFF)
             c = n
     img.write_bytes(d)

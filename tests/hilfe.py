@@ -1,4 +1,5 @@
 """Gemeinsame Helfer der Tests."""
+
 import random
 import re
 import sys
@@ -11,22 +12,25 @@ if str(ROOT / "src") not in sys.path:
 
 from rettungsanker import language  # noqa: E402
 
-language.use("de")                                         # die Tests vergleichen mit deutschen Texten, gleich auf welchem System sie laufen
+language.use("de")  # die Tests vergleichen mit deutschen Texten, gleich auf welchem System sie laufen
 
 
 # Daran verrät sich deutscher Text. Damit suchen die Tests in der englischen Fassung nach Vergessenem.
-GERMAN = re.compile(r"[äöüÄÖÜß„]|\b(der|die|das|den|dem|ein|eine|einen|und|oder|nicht|ist|sind|mit|von|für|auf|aus|bei|zum|zur|noch|nur|kein|keine|wird|wurde|es|im|zu|je|vor|"
-                    r"Datei|Dateien|Ordner|Laufwerk|Ziel|Quelle|Stück|Stücke|fehlt|fehlen|bitte)\b")
+GERMAN = re.compile(
+    r"[äöüÄÖÜß„]|\b(der|die|das|den|dem|ein|eine|einen|und|oder|nicht|ist|sind|mit|von|für|auf|aus|bei|zum|zur|noch|nur|kein|keine|wird|wurde|es|im|zu|je|vor|"
+    r"Datei|Dateien|Ordner|Laufwerk|Ziel|Quelle|Stück|Stücke|fehlt|fehlen|bitte)\b"
+)
 WORDS = "der die das und ist nicht mit auf eine Bilder Ordner Dokument Rechnung Vertrag Urlaub Familie Projekt Datei Sicherung Platte Fehler lesen retten schreiben".split()
 
 
 def punch(data: bytes, blocks, block: int = 4096):
     """4-KB-Stücke durch Nullen ersetzen, wie es die Rettung tut. -> (Daten, Lücken)"""
     from rettungsanker.core.gaps import from_blocks
+
     out = bytearray(data)
     for b in blocks:
-        n = len(out[b * block:(b + 1) * block])
-        out[b * block:b * block + n] = bytes(n)
+        n = len(out[b * block : (b + 1) * block])
+        out[b * block : b * block + n] = bytes(n)
     return bytes(out), from_blocks(blocks, block, len(data))
 
 

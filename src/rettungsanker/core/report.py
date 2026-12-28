@@ -1,4 +1,5 @@
 """Abschlussbericht als Text und als übersichtliche HTML-Seite."""
+
 from __future__ import annotations
 
 import csv
@@ -55,7 +56,7 @@ def size(n: float) -> str:
 
 
 def files(n: int, width: int = 0) -> str:
-    """"1 Datei", "2 Dateien"; mit width für Spalten, in denen die Zahlen untereinander stehen"""
+    """ "1 Datei", "2 Dateien"; mit width für Spalten, in denen die Zahlen untereinander stehen"""
     count = f"{n:{width}d}"
     return (tr("{} Datei", count) if n == 1 else tr("{} Dateien", count)).ljust(width + 8 if width else 0)
 
@@ -66,7 +67,9 @@ def percent(x: float) -> str:
 
 def lines(session: Session) -> list[Line]:
     out = []
-    for path, state, n, missing, note, raw, fixed, rating in session.db.execute("SELECT pfad, zustand, groesse, fehlt, hinweis, ausgabe, repariert, bewertung FROM dateien ORDER BY pfad"):
+    for path, state, n, missing, note, raw, fixed, rating in session.db.execute(
+        "SELECT pfad, zustand, groesse, fehlt, hinweis, ausgabe, repariert, bewertung FROM dateien ORDER BY pfad"
+    ):
         try:
             r = json.loads(rating) if rating else {}
             if not isinstance(r, dict):
@@ -80,10 +83,19 @@ def lines(session: Session) -> list[Line]:
         elif state == PARTIAL:
             notes += r.get("hinweise", [])
             if fixed and r.get("gut") is not False:
-                kind, file = ("ergänzt" if r.get("belegt") or (r.get("verfahren") == "Kopie" and r.get("anteil") == 0) else "repariert"), fixed
+                kind, file = (
+                    (
+                        "ergänzt"
+                        if r.get("belegt") or (r.get("verfahren") == "Kopie" and r.get("anteil") == 0)
+                        else "repariert"
+                    ),
+                    fixed,
+                )
                 if kind == "repariert" and r.get("anteil"):
                     gone = r.get("verfahren", "").startswith(("Archiv", "Text", "Office"))
-                    notes.insert(0, tr("{} fehlen", percent(r["anteil"])) if gone else tr("{} geschätzt", percent(r["anteil"])))
+                    notes.insert(
+                        0, tr("{} fehlen", percent(r["anteil"])) if gone else tr("{} geschätzt", percent(r["anteil"]))
+                    )
             else:
                 kind, file = "beschädigt", fixed or file
                 notes.insert(0, tr("{} fehlen", percent(missing / max(1, n))))
@@ -102,11 +114,22 @@ def summary(items: list[Line]) -> list[tuple[str, int, int]]:
 
 def text(session: Session, items: list[Line] | None = None) -> str:
     items = lines(session) if items is None else items
-    out = [tr("RETTUNGSBERICHT"), tr("Laufwerk: {}", session.get("quelle", tr("unbekannt"))), tr("Stand:    {}", time.strftime(tr("%d.%m.%Y %H:%M"))), ""]
+    out = [
+        tr("RETTUNGSBERICHT"),
+        tr("Laufwerk: {}", session.get("quelle", tr("unbekannt"))),
+        tr("Stand:    {}", time.strftime(tr("%d.%m.%Y %H:%M"))),
+        "",
+    ]
     for state, n, total in summary(items):
         out.append(f"{tr(state):15s} {files(n, 7)}  {size(total):>9s}   {meaning(session, state)}")
-    out += ["", tr("Ordner:"), tr("  {}: unveränderte Originale", session.tr(COMPLETE)), tr("  {}: benutzbare Fassungen mit berechneten Teilen", session.tr(REPAIRED)),
-            tr("  {}: Rohfassungen mit Lücken (bitte aufheben)", session.tr(DAMAGED)), ""]
+    out += [
+        "",
+        tr("Ordner:"),
+        tr("  {}: unveränderte Originale", session.tr(COMPLETE)),
+        tr("  {}: benutzbare Fassungen mit berechneten Teilen", session.tr(REPAIRED)),
+        tr("  {}: Rohfassungen mit Lücken (bitte aufheben)", session.tr(DAMAGED)),
+        "",
+    ]
     for state, _, _ in reversed(summary(items)):
         out += ["", tr(state).upper(), "-" * len(tr(state))]
         for x in items:
@@ -114,7 +137,11 @@ def text(session: Session, items: list[Line] | None = None) -> str:
                 out.append(f"  {x.path}  ({size(x.size)})" + (f"\n      {x.note}" if x.note else ""))
     damaged = session.db.execute("SELECT pfad, schaeden FROM ordner WHERE schaeden > 0 ORDER BY pfad").fetchall()
     if damaged:
-        out += ["", tr("ORDNER MIT UNLESBAREN LISTENTEILEN (dort können Dateien fehlen)"), *(f"  {p}" for p, _ in damaged)]
+        out += [
+            "",
+            tr("ORDNER MIT UNLESBAREN LISTENTEILEN (dort können Dateien fehlen)"),
+            *(f"  {p}" for p, _ in damaged),
+        ]
     return "\n".join(out) + "\n"
 
 
@@ -145,17 +172,34 @@ s.oninput=z.onchange=find;m.onclick=more;find()
 
 
 def page(session: Session, items: list[Line] | None = None) -> str:
-    """Die Seite bringt alle Dateien als Daten mit und zeigt immer nur einen Teil. Hunderttausende Tabellenzeilen könnte kein Browser öffnen."""
+    """Die Seite bringt alle Dateien als Daten mit und zeigt immer nur einen Teil. Hunderttausende Tabellenzeilen könnte
+    kein Browser öffnen.
+    """
     items = lines(session) if items is None else items
     e, found, inside, folder = html.escape, summary(items), f"{session.folder}/", session.tr(COMPLETE)
-    head = "".join(f'<tr><td class="{s}"><b>{tr(s)}</b></td><td class="zahl">{n}</td><td class="zahl">{size(t)}</td><td class="leise">{meaning(session, s)}</td></tr>' for s, n, t in found)
+    head = "".join(
+        f'<tr><td class="{s}"><b>{tr(s)}</b></td><td class="zahl">{n}</td><td class="zahl">{size(t)}</td><td class="leise">{meaning(session, s)}</td></tr>'
+        for s, n, t in found
+    )
     options, states = "".join(f"<option>{tr(s)}</option>" for s, _, _ in found), [s for s, _, _ in found]
     index = {s: i for i, s in enumerate(states)}
     rows = []
     for x in items:
         link = x.file.removeprefix(inside) if x.file.startswith(inside) else ""
-        rows.append([x.path, size(x.size), index[x.state], x.note, 1 if link == f"{folder}/{x.path}" else link])   # 1 spart den fast immer gleichen Verweis
-    data = json.dumps({"zustaende": [tr(s) for s in states], "klassen": states, "mehr": tr("Weitere anzeigen ({})"), "ordner": folder, "dateien": rows}, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")   # sonst könnte ein Dateiname wie <!--<script> die Seite zerlegen
+        # 1 spart den fast immer gleichen Verweis
+        rows.append([x.path, size(x.size), index[x.state], x.note, 1 if link == f"{folder}/{x.path}" else link])
+    # sonst könnte ein Dateiname wie <!--<script> die Seite zerlegen
+    data = json.dumps(
+        {
+            "zustaende": [tr(s) for s in states],
+            "klassen": states,
+            "mehr": tr("Weitere anzeigen ({})"),
+            "ordner": folder,
+            "dateien": rows,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).replace("<", "\\u003c")
     return f"""<!DOCTYPE html><html lang="{language.current}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{tr("Rettungsbericht")}</title><style>{STYLE}</style>
 <main><h1>{tr("Rettungsbericht")}</h1><p class="leise">{e(str(session.get("quelle", tr("unbekanntes Laufwerk"))))} · {time.strftime(tr("%d.%m.%Y, %H:%M Uhr"))}</p><br>
 <table><tr><th>{tr("Zustand")}</th><th class="zahl">{tr("Dateien")}</th><th class="zahl">{tr("Größe")}</th><th>{tr("Bedeutung")}</th></tr>{head}</table>
@@ -188,9 +232,23 @@ def as_dict(session: Session, items: list[Line] | None = None, *, hashes: bool =
         "source": session.get("quelle", tr("unbekannt")),
         "created": session.get("erstellt") or "",
         "folder": str(session.folder),
-        "summary": [{"state": tr(s), "files": n, "bytes": total, "meaning": meaning(session, s)} for s, n, total in summary(items)],
-        "files": [{"path": x.path, "state": tr(x.state), "meaning": meaning(session, x.state), "size": x.size, "missing": x.missing,
-                   "note": x.note, "file": x.file or None, "sha256": sha256(x.file) if hashes else None} for x in items],
+        "summary": [
+            {"state": tr(s), "files": n, "bytes": total, "meaning": meaning(session, s)}
+            for s, n, total in summary(items)
+        ],
+        "files": [
+            {
+                "path": x.path,
+                "state": tr(x.state),
+                "meaning": meaning(session, x.state),
+                "size": x.size,
+                "missing": x.missing,
+                "note": x.note,
+                "file": x.file or None,
+                "sha256": sha256(x.file) if hashes else None,
+            }
+            for x in items
+        ],
         "damaged_directories": damaged,
     }
 
@@ -203,9 +261,22 @@ def csv_text(session: Session, items: list[Line] | None = None, *, hashes: bool 
     items = lines(session) if items is None else items
     out = io.StringIO(newline="")
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow([tr("Pfad"), tr("Zustand"), tr("Bedeutung"), tr("Größe"), tr("Fehlt"), tr("Hinweis"), tr("Datei"), "SHA-256"])
+    writer.writerow(
+        [tr("Pfad"), tr("Zustand"), tr("Bedeutung"), tr("Größe"), tr("Fehlt"), tr("Hinweis"), tr("Datei"), "SHA-256"]
+    )
     for x in items:
-        writer.writerow([x.path, tr(x.state), meaning(session, x.state), x.size, x.missing, x.note, x.file, sha256(x.file) if hashes else ""])
+        writer.writerow(
+            [
+                x.path,
+                tr(x.state),
+                meaning(session, x.state),
+                x.size,
+                x.missing,
+                x.note,
+                x.file,
+                sha256(x.file) if hashes else "",
+            ]
+        )
     return out.getvalue()
 
 

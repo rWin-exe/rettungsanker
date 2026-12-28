@@ -1,4 +1,5 @@
 """Dateien ohne Verzeichnis finden."""
+
 import gzip
 import io
 import random
@@ -31,9 +32,26 @@ def samples(tmp):
     db.commit()
     db.close()
     s = (np.sin(np.arange(40000) / 20) * 9000).astype("<i2")
-    wav = b"RIFF" + struct.pack("<I", 36 + s.nbytes) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 44100, 88200, 2, 16) + b"data" + struct.pack("<I", s.nbytes) + s.tobytes()
-    return {"jpg": encode(photo((600, 400)), "JPEG"), "png": encode(desktop(), "PNG"), "gif": encode(desktop(size=(300, 200)).convert("P"), "GIF"), "docx": f.getvalue(),
-            "sqlite": (tmp / "a.sqlite").read_bytes(), "wav": wav, "psd": psd(photo((300, 200)), 1), "bmp": encode(photo((200, 100)), "BMP"), "pdf": pdf([b"BT (Hallo) Tj ET\n" * 900])}
+    wav = (
+        b"RIFF"
+        + struct.pack("<I", 36 + s.nbytes)
+        + b"WAVEfmt "
+        + struct.pack("<IHHIIHH", 16, 1, 1, 44100, 88200, 2, 16)
+        + b"data"
+        + struct.pack("<I", s.nbytes)
+        + s.tobytes()
+    )
+    return {
+        "jpg": encode(photo((600, 400)), "JPEG"),
+        "png": encode(desktop(), "PNG"),
+        "gif": encode(desktop(size=(300, 200)).convert("P"), "GIF"),
+        "docx": f.getvalue(),
+        "sqlite": (tmp / "a.sqlite").read_bytes(),
+        "wav": wav,
+        "psd": psd(photo((300, 200)), 1),
+        "bmp": encode(photo((200, 100)), "BMP"),
+        "pdf": pdf([b"BT (Hallo) Tj ET\n" * 900]),
+    }
 
 
 class Suche(unittest.TestCase):
