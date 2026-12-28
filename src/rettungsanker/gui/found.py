@@ -92,6 +92,12 @@ class FoundList(Gtk.ScrolledWindow):
         box.check.set_active(i in self._checked)
         box.drawing = False
 
+    def unload(self) -> None:
+        """Die Liste freigeben"""
+        self._found, self._names = [], []
+        self._checked.clear()
+        self.rows.replace(())
+
     # -- Auswählen
     def _clicked(self, check: Gtk.CheckButton, cell: Gtk.ColumnViewCell) -> None:
         if not getattr(check.get_parent(), "drawing", False) and cell in self._cells:

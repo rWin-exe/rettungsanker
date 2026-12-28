@@ -36,7 +36,7 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
   GTK 4.14/libadwaita 1.5 (Ubuntu 24.04) und GTK 4.24/libadwaita 1.10 (Debian sid). Warnungen von GTK gibt es dabei keine.
 - Echte Blockgeräte mit Lesefehlern, die der Kernel meldet (`tests/test_geraet.py`): Loop-Gerät unter Linux, md unter FreeBSD 15.2. Geprüft sind
   der ganze Ablauf, das Hilfsprogramm, der Schreibschutz und die Ablehnung eingehängter Laufwerke.
-- Stromausfall am Ziel: ext4 mitten im Schreiben ohne Journal abgewürgt, eingehängt, fortgesetzt (30-mal), dazu harte Abschüsse mit ext4 und exFAT als Ziel. Danach lag jede Datei genau einmal da und war bitgleich; Version 1.6.1 hinterließ dabei je Rettung rund 20 halbe unter richtigem Namen.
+- Stromausfall am Ziel: ext4 mitten im Schreiben ohne Journal abgewürgt, eingehängt, fortgesetzt (30-mal), dazu harte Abschüsse und ein mitten im Schreiben abgezogenes Ziel mit ext4 und exFAT. Danach lag jede Datei genau einmal da und war bitgleich; Version 1.6.1 hinterließ dabei je Rettung rund 20 halbe unter richtigem Namen.
 - Ganze Rettungen mit zufälligen Lesefehlern, Wiederholungen und Unterbrechungen auf allen vier Dateisystemen (1.200 Läufe): nichts Falsches als vollständig gemeldet, in beschädigten Dateien nur Nullen an den Lücken.
 - Größenordnung: Auswahl mit 300.000 Dateien (eingelesen in 1 s, das Fenster steht nie länger als 0,15 s still), ebenso viele gelöschte, Bericht mit 300.000, Verwaltung eines Abbilds mit 64 GB (rund 0,1 GB Arbeitsspeicher je TB), Belegungskarten von NTFS und FAT32 mit 2 TB unter 1 s.
 - Neu formatierte Datenträger: NTFS, ext4, FAT32 und exFAT mit echten Werkzeugen übereinander formatiert, dazu mit zerstörtem Startsektor (28 Fälle). Das Ergebnis stimmt immer mit `blkid` überein.
@@ -65,9 +65,10 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 - Angaben eines Dateisystems gelten nur in seiner Partition. Jeder Eintrag merkt sich deshalb, aus welcher er stammt; in einer anderen stünde an derselben Stelle eine fremde Datei.
 - Keine Datei still weglassen: Heißen zwei verschiedene gleich, wird durchgezählt.
 - Vor dem Fortsetzen prüfen, ob es wirklich dasselbe Laufwerk ist (am Inhalt, nicht am Namen) und ob es niemand eingehängt hat.
-- Eine einzelne Datei darf die Rettung nie abbrechen. Ein volles Ziel hält sie an, solange noch Platz für den Stand ist.
+- Eine einzelne Datei darf die Rettung nie abbrechen, auch kein Name, den das Ziel nicht annimmt. Ein volles Ziel hält sie an, solange noch Platz für den Stand ist.
 - Was fremde Daten auswertet, läuft in einem Hilfsprozess mit Speichergrenze, auch bei einer einzelnen Datei.
 - In der Oberfläche greift nur der Worker auf Laufwerk und Sitzung zu, und kein Dialog hält das Fenster an. Verlassene Vorgänge melden sich nicht mehr.
+- Was zum Fenster gehört, wird nur in dessen Thread freigegeben, sonst stürzt GTK ab. Deshalb läuft Pythons Speicherbereinigung dort (`collect_here`), und der Worker kennt von seinen Aufträgen nur die Nummer.
 - Lücken nur aus Kopien füllen, wenn **die ganze Datei** sonst identisch ist oder danach eine eingebaute Prüfsumme stimmt.
   Passende Nachbarstellen allein genügen nicht: So wurden früher 3 Energielabels und 1 DLL falsch gefüllt.
 - Quellen, die selbst Lücken haben, liefern Nullen – nie als Inhalt werten, auch nicht bei fremden Kopien ohne Lückenverzeichnis.

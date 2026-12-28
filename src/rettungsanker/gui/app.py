@@ -11,6 +11,7 @@ from .. import APP_ID, APP_NAME, __version__, language
 from ..language import tr
 from .flow import Flow
 from .widgets import load_css
+from .worker import collect_here
 
 # beim Start aus dem Programmordner ist das Symbol noch nicht eingerichtet
 ICONS = Path(__file__).resolve().parents[3] / "daten"
@@ -19,6 +20,7 @@ HOME = "https://github.com/rWin-exe/rettungsanker"
 
 def prepare() -> None:
     """Farben, Symbole und Sprache einrichten; einmal vor dem ersten Fenster"""
+    collect_here()
     language.localise()
     load_css()
     Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(ICONS))

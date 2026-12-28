@@ -3,6 +3,7 @@ wechseln. Dazu die Auswahl-Logik, die ohne Bildschirm auskommt.
 """
 
 import functools
+import gc
 import locale
 import lzma
 import os
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+import weakref
 from pathlib import Path
 from unittest import mock
 
@@ -36,6 +38,7 @@ try:
 
     from rettungsanker.gui import app, dialogs, flow, recent, widgets
     from rettungsanker.gui.pages import begin, choose, repair, result, work
+    from rettungsanker.gui.rows import Rows
     from rettungsanker.gui.state import Origin
     from rettungsanker.gui.tree import SelectionTree
     from rettungsanker.gui.worker import Worker
@@ -178,7 +181,9 @@ class Fenster(unittest.TestCase):
         self.window = app.Window()
         self.flow = self.window.flow
         self.window.present()
-        self.messages, self.questions, self.answer = [], [], True
+        self.messages, self.questions, self.answer, self.shown = [], [], True, []
+        show = self.flow.show
+        self.flow.show = lambda page, **more: (self.shown.append(page), show(page, **more))
         self.flow.tell = lambda title, text="": self.messages.append((title, text))
         self.flow.ask = self.ask
         self.addCleanup(self.close)
@@ -222,9 +227,17 @@ class Fenster(unittest.TestCase):
         return self.page.get_title()
 
     def on(self, kind):
-        """Warten, bis eine Seite dieser Art zu sehen ist"""
-        self.until(lambda: isinstance(self.page, kind))
-        return self.page
+        """Warten, bis eine Seite dieser Art zu sehen ist. Begleitet sie nur einen Vorgang, genügt es, dass sie seit dem
+        letzten Mal zu sehen war: Ein kleiner Vorgang ist womöglich schon wieder fertig.
+        """
+
+        def seen():
+            return [p for p in (*(self.shown if kind.passing else ()), self.page) if isinstance(p, kind)]
+
+        self.until(seen)
+        page = seen()[-1]
+        self.shown.clear()
+        return page
 
     def widgets(self, kind, w=None):
         """Alle Bausteine einer Art auf der gezeigten Seite, außer versteckten"""
@@ -495,6 +508,24 @@ class Auswaehlen(Fenster):
         self.selected()
         self.click("Gelöschte Dateien …")
         self.assertEqual(self.on(choose.DeletedPage).get_title(), "Keine gelöschten Dateien gefunden")
+
+    def test_verlassene_auswahl_gibt_ihren_speicher_frei(self):
+        """Bei 300.000 Dateien blieben sonst nach jedem Öffnen 150 MB belegt."""
+        self.practise()
+        self.selected()
+        left = weakref.ref(self.page.tree.selection)
+
+        def free():
+            gc.collect()
+            return left() is None
+
+        self.flow.view.pop()
+        self.on(choose.DiagnosisPage)
+        time.sleep(0.5)  # so lange kann die Seite noch hinausgleiten
+        self.spin()
+        self.assertFalse(free(), "wer zurückkommt, soll seine Haken wiederfinden")
+        self.flow.home()
+        self.until(free, 10)
 
     def test_sehr_viele_geloeschte_dateien(self):
         """Bisher endete die Liste ohne Hinweis nach 200.000 Dateien, und das Fenster stand mehrere Sekunden still."""
@@ -799,10 +830,13 @@ class Seiten(Fenster):
         english("What should be recovered?")
         page.tree.clear()
         page.tree.toggle(next(e for e in page.tree.selection.root.children if e.name == "Music"))
-        self.click("Start recovery")
-        self.on(work.ProgressPage)
-        english("Recovering files")
-        self.on(result.ResultPage)
+        go, real = threading.Event(), Recovery.rescue_files
+        with mock.patch.object(Recovery, "rescue_files", lambda *a, **more: go.wait(20) and real(*a, **more)):
+            self.click("Start recovery")
+            self.on(work.ProgressPage)
+            english("Recovering files")
+            go.set()
+            self.on(result.ResultPage)
         english("Recovery finished")
         r = self.flow.recovery
         self.assertTrue((r.session.folder / "REPORT.html").exists())
@@ -913,6 +947,26 @@ class Bausteine(Fenster):
             w.submit(lambda: 1 / 0, log.append, log.append)
             self.until(lambda: log)
         self.assertIn("Unerwarteter Fehler: ZeroDivisionError", log[0])
+
+    def test_im_hintergrund_wird_kein_fensterteil_abgebaut(self):
+        """GTK verträgt das nur in seinem eigenen Thread. Sonst stürzte das Programm ab: selten, aber auch mitten in einer
+        Rettung.
+        """
+        w, here, log, kept = Worker(), threading.current_thread(), [], []
+
+        def part(name):
+            x = Rows()
+            x.weak_ref(lambda: log.append((name, threading.current_thread() is here)))
+            return x
+
+        x = part("Auftrag")  # daran hängt nur noch ein Auftrag mit seinem Ergebnis
+        w.submit(functools.partial(lambda x: x, x), functools.partial(lambda x, result: None, x))
+        x = part("Kreis")  # verschwindet erst durch die Speicherbereinigung
+        x.itself = [x]
+        del x
+        w.submit(lambda: kept.extend([i] for i in range(200_000)))  # braucht viel Speicher, löst sie also aus
+        self.until(lambda: len(log) == 2, 10)
+        self.assertEqual(sorted(log), [("Auftrag", True), ("Kreis", True)])
 
     def test_fragen(self):
         """Die Antwort kommt als Aufruf, das Fenster läuft währenddessen weiter. Schließen heißt Nein."""

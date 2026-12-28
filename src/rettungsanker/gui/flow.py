@@ -103,6 +103,11 @@ class Flow:
         if self.recovery and not any(p.session or p.passing for p in self.history):
             self.close_recovery()
 
+    def removed(self, page: Page) -> None:
+        """Eine Seite steht nicht mehr im Fenster. Nur die Auswahl kommt vielleicht wieder."""
+        if page is not self._selection and not page.get_parent():
+            page.unload()
+
     # -- Fragen und Meldungen
     def ask(self, title: str, text: str, yes: str, then: Callable[[], object], **more) -> None:
         dialogs.ask(self.view, title, text, yes, then, **more)
@@ -266,8 +271,11 @@ class Flow:
 
     def close_recovery(self) -> None:
         r, self.recovery = self.recovery, None
-        self.context, self.findings, self._selection, self.stopper = "", None, None, None
+        page, self._selection = self._selection, None
+        self.context, self.findings, self.stopper = "", None, None
         self.worker.forget()
+        if page:
+            self.removed(page)
         if r:
             r.stop()
             self.worker.clean_up(r.close)

@@ -101,7 +101,8 @@ jobs:
           desktop-file-utils dmsetup shellcheck xvfb
       - run: shellcheck install.sh rettungsanker && desktop-file-validate daten/*.desktop
       - run: ./install.sh && ~/.local/bin/rettungsanker --version && ./install.sh --entfernen
-      - run: xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -p test_oberflaeche.py -v
+      # mehrmals, denn Wettläufe zwischen Threads zeigen sich nur manchmal
+      - run: for i in 1 2 3; do xvfb-run -a /usr/bin/python3 -X faulthandler -m unittest discover -s tests -p test_oberflaeche.py -v || exit 1; done
       - run: sudo RETTUNGSANKER_GERAETETEST=1 /usr/bin/python3 -m unittest discover -s tests -p test_geraet.py -v
 
   freebsd:

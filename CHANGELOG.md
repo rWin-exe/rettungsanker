@@ -31,6 +31,8 @@
 
 ### Behoben
 
+- **Ein Name hielt die ganze Rettung auf:** Hießen auf dem Laufwerk eine Datei und ein Ordner so, dass sie auf dem Ziel zusammenfallen, brach die Rettung ab, bei jedem `weiter` wieder. Auf exFAT genügten schon `BUILD` und `build`. Jetzt wird durchgezählt. Auch Zeichen, die das Ziel nicht kennt, und Ziele aus mehreren Teilen (mergerfs) halten nichts mehr auf.
+- **Seltene Abstürze des Fensters,** auch mitten in einer Rettung: Python räumte Teile davon im falschen Thread auf.
 - `abbild --datei` nach dem Anhalten: `weiter` las zu Ende, schrieb die Datei aber nie.
 - Suchen ohne lesbares Dateisystem ließen sich weder fortsetzen noch nachlesen.
 - `dateien` ohne `--partition` wählte heimlich wieder die größte Partition.
@@ -59,7 +61,7 @@
 ### Unter der Haube
 
 - Oberfläche und Befehlszeile sind in überschaubare Teile zerlegt; gemeinsame Abläufe stehen nur noch im Kern.
-- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 282.
+- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 287.
 
 ## 1.6.1 – 28. Dezember 2026
 

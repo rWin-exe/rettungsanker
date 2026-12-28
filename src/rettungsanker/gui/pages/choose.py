@@ -160,6 +160,9 @@ class SelectionPage(Page):
         self.undelete.set_visible(fs.can_undelete)
         self.tree.load(fs)
 
+    def unload(self) -> None:
+        self.tree.unload()
+
     def suggest(self) -> None:
         def done(count: int) -> None:
             if not count:
@@ -209,7 +212,7 @@ class DeletedPage(Page):
             else "",
             wide=bool(found),
         )
-        self.fs = fs
+        self.fs, self.list = fs, FoundList(found, self._totals)
         if not found:
             self.add(
                 notice(tr("Im Verzeichnis dieser Partition steht keine gelöschte Datei mehr.")),
@@ -223,7 +226,6 @@ class DeletedPage(Page):
                 ),
             )
             return
-        self.list = FoundList(found, self._totals)
         self.entry = Gtk.SearchEntry(placeholder_text=tr("Name oder Endung suchen, z. B. .jpg"), hexpand=True)
         self.entry.connect("search-changed", lambda e: self._search(e.get_text()))
         bar = Gtk.Box(spacing=8)
@@ -237,6 +239,9 @@ class DeletedPage(Page):
         self.go = button(tr("_Rettung starten"), self._start, main=True, icon="media-playback-start-symbolic")
         self.foot(self.go, start=self.summary)
         self._totals()
+
+    def unload(self) -> None:
+        self.list.unload()
 
     def _search(self, text: str) -> None:
         self.list.search(text)

@@ -177,10 +177,20 @@ class SelectionTree(Gtk.ScrolledWindow):
         self._cells.clear()
         self._reading, root = [], self.selection.root
         root.rows = Rows([READING])
-        self._model = Gtk.TreeListModel.new(root.rows, False, False, self._inside)
+        self._use(root.rows)
+        self.scan()
+
+    def _use(self, rows: Rows) -> None:
+        self._model = Gtk.TreeListModel.new(rows, False, False, self._inside)
         self._cursor = Gtk.SingleSelection(model=self._model, autoselect=False)
         self.view.set_model(self._cursor)
-        self.scan()
+
+    def unload(self) -> None:
+        """Alles Eingelesene freigeben"""
+        self.selection, self._reading = None, []
+        self._use(Rows())
+        self._changed.clear()
+        self._cells.clear()
 
     @staticmethod
     def _inside(item: Item) -> Rows | None:

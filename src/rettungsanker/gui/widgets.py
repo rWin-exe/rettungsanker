@@ -211,6 +211,12 @@ class Page(Adw.NavigationPage):
         else:
             self._frame.set_content(Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=inside))
         self.set_child(self._frame)
+        self.connect("notify::parent", lambda *_: flow.removed(self))
+
+    def unload(self) -> None:
+        """Großes freigeben, wenn die Seite endgültig verlassen ist. Sie selbst bleibt im Speicher: Knöpfe und Seite
+        halten sich über GTK gegenseitig fest, und diese Verweise sieht Pythons Speicherbereinigung nicht.
+        """
 
     @staticmethod
     def _menu() -> Gtk.MenuButton:
