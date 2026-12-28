@@ -159,16 +159,25 @@ def choose(code: str) -> None:
         pass  # dann gilt sie nur bis zum Beenden
 
 
-def localise() -> None:
-    """GTK und das Betriebssystem sprechen die Sprache des Systems. Ist hier eine andere eingestellt, sollen sie ihr
-    folgen, etwa im Dateidialog.
+def as_system() -> None:
+    """Was localise() eingestellt hat, für Programme zurücknehmen, die gleich von hier aus starten: Ein Browser soll
+    weiter die Sprache des Systems sprechen.
     """
     global _before
     if _before and os.environ.get("LANGUAGE") == _before[0]:
         os.environ.pop("LANGUAGE")
         if _before[1] is not None:
             os.environ["LANGUAGE"] = _before[1]
-    _before, region = None, KNOWN[current].region
+    _before = None
+
+
+def localise() -> None:
+    """GTK und das Betriebssystem sprechen die Sprache des Systems. Ist hier eine andere eingestellt, sollen sie ihr
+    folgen, etwa im Dateidialog.
+    """
+    global _before
+    as_system()
+    region = KNOWN[current].region
     if ours := current == system():
         names = [""]  # die des Systems
     else:  # gettext genügt das oft auch dann, wenn die Sprache auf diesem Rechner nicht eingerichtet ist

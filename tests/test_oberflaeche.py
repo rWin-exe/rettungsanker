@@ -1178,6 +1178,23 @@ class Bausteine(Fenster):
         self.until(self.window.get_visible_dialog, 10)
         self.assertEqual(self.window.get_visible_dialog().get_heading(), "Das lässt sich nicht öffnen")
 
+    def test_geoeffnete_programme_sprechen_die_sprache_des_systems(self):
+        """Hier ist Französisch gewählt, im System Deutsch. Ein Browser, der für den Bericht startet, bleibt deutsch."""
+        self.addCleanup(language.use, "de")
+        self.addCleanup(locale.setlocale, locale.LC_MESSAGES, locale.setlocale(locale.LC_MESSAGES))
+        with mock.patch.dict(os.environ, {"LANG": "de_DE.UTF-8", "LANGUAGE": "de:en", "LC_ALL": "", "LC_MESSAGES": ""}):
+            language.use("fr")
+            language.localise()
+            self.assertEqual(os.environ["LANGUAGE"], "fr")
+            launcher, seen = mock.Mock(), []
+            launcher.launch = lambda root, _, done: seen.extend((root, os.environ["LANGUAGE"], done))
+            dialogs._launch(self.flow.view, launcher)
+            self.assertEqual(seen[:2], [self.window, "de:en"])
+            seen[2](launcher, None)
+            self.assertEqual(os.environ["LANGUAGE"], "fr")
+            language.use("de")
+            language.localise()
+
     def test_zuletzt_benutzte_rettungen(self):
         """Eine Rettung auf einem gerade nicht eingehängten Laufwerk bleibt gemerkt."""
         a, b = self.tmp / "a", self.tmp / "b"

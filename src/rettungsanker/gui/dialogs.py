@@ -8,6 +8,7 @@ from typing import Any
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from .. import language
 from ..language import tr
 
 
@@ -90,8 +91,17 @@ def choose_files(parent: Gtk.Widget, title: str, then: Callable[[list[Path]], ob
 
 def show_in_files(parent: Gtk.Widget, path: Path) -> None:
     """Ordner oder Datei im dafür zuständigen Programm öffnen"""
+    _launch(parent, Gtk.FileLauncher.new(Gio.File.new_for_path(str(path))))
 
-    def done(launcher: Gtk.FileLauncher, result: Gio.AsyncResult) -> None:
+
+def show_online(parent: Gtk.Widget, address: str) -> None:
+    _launch(parent, Gtk.UriLauncher.new(address))
+
+
+def _launch(parent: Gtk.Widget, launcher: Gtk.FileLauncher | Gtk.UriLauncher) -> None:
+    def done(_: Gtk.FileLauncher | Gtk.UriLauncher, result: Gio.AsyncResult) -> None:
+        language.localise()
         _outcome(parent, tr("Das lässt sich nicht öffnen"), lambda: launcher.launch_finish(result))
 
-    Gtk.FileLauncher.new(Gio.File.new_for_path(str(path))).launch(parent.get_root(), None, done)
+    language.as_system()
+    launcher.launch(parent.get_root(), None, done)

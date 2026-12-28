@@ -9,6 +9,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .. import APP_ID, APP_NAME, __version__, language
 from ..language import tr
+from .dialogs import show_online
 from .flow import Flow
 from .widgets import load_css, localise
 from .worker import collect_here
@@ -116,7 +117,8 @@ class Application(Adw.Application):
 
     def _manual(self) -> None:
         name = "HANDBUCH.md" if language.main() == "de" else "MANUAL.md"
-        Gtk.UriLauncher.new(f"{HOME}/blob/main/docs/{name}").launch(self.window, None, None)
+        assert self.window
+        show_online(self.window, f"{HOME}/blob/main/docs/{name}")
 
     def _about(self) -> None:
         Adw.AboutDialog(
