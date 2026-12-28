@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from gi.repository import Adw, Gtk
 
 from ...core.source import BLOCK
-from ...language import files, size, tr
+from ...language import counted, files, size, tr
 from ..state import Result
 from ..widgets import Page, button, choice, line, listing, notice, picture
 
@@ -142,7 +142,8 @@ class ResultPage(Page):
         states = listing()
         for state, n, total, meaning in o.states:
             look = LOOK.get(state, ("content-loading-symbolic", "dim-label"))
-            r = line(f"{files(n)} {tr(state)}", meaning)
+            title = counted(files(n), tr(state))
+            r = line(title[:1].upper() + title[1:], meaning)
             r.add_prefix(picture(*look))
             r.add_suffix(Gtk.Label(label=size(total), css_classes=["numeric", "dim-label"]))
             states.add(r)

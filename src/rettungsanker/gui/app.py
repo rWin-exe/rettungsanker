@@ -32,8 +32,8 @@ class Window(Adw.ApplicationWindow):
         super().__init__(
             title=APP_NAME,
             icon_name=APP_ID,
-            default_width=980,
-            default_height=780,
+            default_width=900,
+            default_height=700,
             width_request=360,
             height_request=420,
             **more,
@@ -112,7 +112,7 @@ class Application(Adw.Application):
         self.window.present()
 
     def _manual(self) -> None:
-        name = "HANDBUCH.md" if language.current == "de" else "MANUAL.md"
+        name = "HANDBUCH.md" if language.main() == "de" else "MANUAL.md"
         Gtk.UriLauncher.new(f"{HOME}/blob/main/docs/{name}").launch(self.window, None, None)
 
     def _about(self) -> None:

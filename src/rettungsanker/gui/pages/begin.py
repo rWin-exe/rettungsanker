@@ -15,7 +15,7 @@ from ...errors import RettungError
 from ...language import tr
 from .. import recent
 from ..state import Origin
-from ..widgets import Page, add_door, choice, label, listing, notice, repeat, row, tag
+from ..widgets import Door, Page, add_door, choice, doors, label, listing, notice, repeat, row, tag
 
 if TYPE_CHECKING:
     from ..flow import Flow
@@ -31,23 +31,23 @@ class StartPage(Page):
             tr("Rettungsanker liest von defekten Laufwerken und verändert sie dabei nie."),
             icon=APP_ID,
         )
-        self.resume = choice("document-open-recent-symbolic", tr("Rettung fortsetzen"), "", flow.resume_page)
+        self.resume = Door("document-open-recent-symbolic", tr("Rettung fortsetzen"), "", flow.resume_page)
         self.add(
-            listing(
-                choice(
+            doors(
+                Door(
                     "drive-harddisk-symbolic",
                     tr("Dateien von einem Laufwerk retten"),
                     tr("Festplatte, SSD, USB-Stick, Speicherkarte oder ein vorhandenes Abbild"),
                     flow.drives,
                 ),
                 self.resume,
-                choice(
+                Door(
                     "applications-engineering-symbolic",
                     tr("Beschädigte Dateien reparieren"),
                     tr("Bilder, Photoshop, PDF, Word, Excel, OpenDocument, Ton und Archive mit fehlenden Stellen"),
                     flow.repair_page,
                 ),
-                choice(
+                Door(
                     "applications-science-symbolic",
                     tr("Erst einmal üben"),
                     tr("Den ganzen Ablauf gefahrlos an einem künstlich beschädigten Laufwerk ausprobieren"),
@@ -62,32 +62,55 @@ class StartPage(Page):
                 "warning",
             ),
         )
-        self.foot(label(f"Version {__version__}", "dim-label", "caption", wrap=False), start=self._languages())
+        self.foot(label(tr("Version {}", __version__), "dim-label", "caption", wrap=False), start=self._languages())
         self.connect("showing", lambda _: self._refresh())
 
     def _refresh(self) -> None:
-        self.resume.set_subtitle(
+        self.resume.explain(
             tr("Eine unterbrochene oder frühere Rettung öffnen")
             if recent.folders()
             else tr("Einen vorhandenen Rettungsordner öffnen")
         )
 
     def _languages(self) -> Gtk.Box:
-        """Umschalter für die Sprache. Es gibt ihn nur hier: Alle anderen Seiten entstehen danach und sind dann schon
-        übersetzt.
+        """Umschalter für die Sprache: die beiden Hauptsprachen und eine Liste mit den weiteren. Es gibt ihn nur hier: Alle
+        anderen Seiten entstehen danach und sind dann schon übersetzt.
         """
         box = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
         first: Gtk.ToggleButton | None = None
-        self.languages: dict[str, Gtk.ToggleButton] = {}
+        self.languages: dict[str, Gtk.ToggleButton | Gtk.CheckButton] = {}
         for code, name in language.NAMES.items():
             b = Gtk.ToggleButton(label=name, group=first, active=code == language.current)
             first = first or b
             b.connect("toggled", self._speak, code)
             box.append(b)
             self.languages[code] = b
+        box.append(self._more_languages())
         return box
 
-    def _speak(self, b: Gtk.ToggleButton, code: str) -> None:
+    def _more_languages(self) -> Gtk.MenuButton:
+        """Alle auf einen Blick, in zwei Spalten; jede nennt sich selbst, denn wer sie sucht, liest vielleicht nur sie."""
+        grid = Gtk.Grid(row_spacing=2, column_spacing=6)
+        first: Gtk.CheckButton | None = None
+        rows = -(-len(language.MORE) // 2)
+        for i, (code, more) in enumerate(language.MORE.items()):
+            b = Gtk.CheckButton(label=more.name, group=first, active=code == language.current)
+            first = first or b
+            b.connect("toggled", self._speak, code)
+            grid.attach(b, i // rows, i % rows, 1, 1)
+            self.languages[code] = b
+        chosen = language.MORE.get(language.current)
+        return Gtk.MenuButton(
+            label=chosen.name if chosen else tr("Weitere"),
+            always_show_arrow=True,
+            can_shrink=True,
+            direction=Gtk.ArrowType.UP,
+            popover=Gtk.Popover(child=grid),
+            tooltip_text=tr("Weitere Sprachen"),
+            css_classes=["sprachen", *(["aktiv"] if chosen else [])],
+        )
+
+    def _speak(self, b: Gtk.ToggleButton | Gtk.CheckButton, code: str) -> None:
         if b.get_active():
             language.choose(code)
             language.localise()

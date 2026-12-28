@@ -29,6 +29,7 @@ from test_reparatur import desktop, encode
 from rettungsanker import gui, language
 from rettungsanker.core import devices, practice
 from rettungsanker.core.recovery import Recovery
+from rettungsanker.english import TEXTS
 from rettungsanker.errors import RettungError, SourceGone
 from rettungsanker.fs.base import Listing, Node
 from rettungsanker.gui.selection import MIXED, OFF, ON, Selection
@@ -42,6 +43,7 @@ try:
     from rettungsanker.gui.rows import Rows
     from rettungsanker.gui.state import Origin
     from rettungsanker.gui.tree import SelectionTree
+    from rettungsanker.gui.widgets import EDGE
     from rettungsanker.gui.worker import Worker
 
     Adw.init()
@@ -135,6 +137,17 @@ class Auswahl(unittest.TestCase):
         self.assertEqual(s.total(), (0, 0, False), "noch nicht gezählt")
         self.read(s)
         self.assertEqual((self.find(s, "a/b/x").state, s.total()), (ON, (1, 1, True)))
+
+    def test_eigene_dateien_in_jeder_sprache(self):
+        """Linux übersetzt die Namen der persönlichen Ordner. Wer sie vorschlagen lässt, darf keinen vermissen."""
+        self.addCleanup(language.use, "de")
+        for code in language.KNOWN:
+            language.use(code)
+            names = {language.tr(x) for x in TEXTS if x.startswith(("Bilder/", "Dokumente/", "Musik/"))}
+            home = {name.split("/")[0]: {} for name in names}
+            s = Selection(Nested({"home": {"ich": home | {".config": {}}}}))
+            self.read(s)
+            self.assertEqual((s.suggest(), len(home)), (3, 3), code)
 
     def test_eigene_dateien(self):
         users = {
@@ -899,6 +912,90 @@ class Seiten(Fenster):
         self.on(begin.StartPage).languages["de"].set_active(True)
         self.until(lambda: self.title == "Was möchtest du tun?")
         self.assertEqual(language.preferred(), "de")
+
+
+class Raender(Fenster):
+    def edges(self):
+        """Wie weit der Inhalt links, rechts und unten vom Rand weg bleibt"""
+        page, last = self.page, self.page.body.get_last_child()
+        area = lambda w: w.compute_bounds(self.window)[1]
+        x, y = area(last).origin.x, area(last).origin.y
+        right = self.window.get_width() - x - area(last).size.width
+        end = area(page._foot).origin.y if page._foot else self.window.get_height()
+        return round(x), round(right), round(end - y - area(last).size.height)
+
+    def resized(self, width, height):
+        self.window.set_default_size(width, height)
+        self.until(lambda: abs(self.window.get_width() - width) < 40)
+        self.drawn(self.window)
+
+    def test_ueberall_derselbe_schmale_rand(self):
+        """Links, rechts und unten bleibt nur ein schmaler Streifen leer."""
+        self.drawn(self.window)
+        self.assertEqual(self.edges(), (EDGE, EDGE, EDGE))
+        self.resized(1150, 800)
+        self.assertEqual(self.edges(), (EDGE, EDGE, EDGE))
+        self.practise()
+        self.until(lambda: self.edges()[:2] == (EDGE, EDGE), 10)  # die Seite schiebt sich erst herein
+        self.selected()
+        self.until(lambda: self.edges() == (EDGE, EDGE, EDGE), 10)
+
+    def test_schmales_fenster(self):
+        """Keine Seite hält das Fenster breiter als nötig; lange Beschriftungen werden gekürzt."""
+        self.addCleanup(language.use, "de")
+        need = lambda: self.window.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
+        for code in ("de", "el", "hu", "pt_BR"):  # die mit den längsten Wörtern und Namen
+            language.use(code)
+            self.flow.restart()
+            self.spin()
+            self.assertLessEqual(need(), 360, code)
+            for show in (self.flow.repair_page, self.flow.resume_page, self.flow.drives):
+                show()
+                self.spin()
+                self.assertLessEqual(need(), 400, code)
+            self.practise()
+            self.assertLessEqual(need(), 360, code)
+            self.selected()
+            self.assertLessEqual(need(), 420, code)
+            self.flow.home()
+
+
+class Sprachwahl(Fenster):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(locale.setlocale, locale.LC_MESSAGES, locale.setlocale(locale.LC_MESSAGES))
+        self.addCleanup(language.use, "de")
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.tmp / "config"), "LANGUAGE": "de"}))
+
+    def test_weitere_sprachen(self):
+        """Deutsch und Englisch stehen vorn, alle anderen in der Liste daneben. Der Knopf nennt die gewählte."""
+        more = lambda: next(x for x in self.widgets(Gtk.MenuButton) if "sprachen" in x.get_css_classes())
+        self.assertEqual(list(self.page.languages), list(language.KNOWN))
+        self.assertEqual([b.get_label() for b in self.page.languages.values()][:3], ["Deutsch", "English", "Čeština"])
+        self.assertEqual((more().get_label(), "aktiv" in more().get_css_classes()), ("Weitere", False))
+        for code in language.MORE:
+            with self.subTest(code):
+                self.page.languages[code].set_active(True)
+                self.until(lambda c=code: self.title == language.table(c)["Was möchtest du tun?"])
+                self.assertEqual([c for c, b in self.page.languages.items() if b.get_active()], [code])
+                self.assertEqual((more().get_label(), language.preferred()), (language.MORE[code].name, code))
+                self.assertIn("aktiv", more().get_css_classes())
+        self.page.languages["de"].set_active(True)
+        self.until(lambda: self.title == "Was möchtest du tun?")
+        self.assertEqual((more().get_label(), language.preferred(), os.environ["LANGUAGE"]), ("Weitere", "de", "de"))
+
+    def test_uebung_auf_ukrainisch(self):
+        """Eine ganze Rettung mit anderen Schriftzeichen. Die Ordner heißen wie auf Englisch."""
+        self.page.languages["uk"].set_active(True)
+        self.practise()
+        page = self.selected()
+        page.suggest()
+        self.until(lambda: len(page.tree.selection.chosen()) == 3)
+        page.go.emit("clicked")
+        self.on(result.ResultPage)
+        folder = self.flow.recovery.session.folder
+        self.assertTrue((folder / "REPORT.html").exists())
+        self.assertTrue(list((folder / "1_Complete").glob("*/*.txt")))
 
 
 class Bausteine(Fenster):

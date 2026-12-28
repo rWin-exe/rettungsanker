@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import numpy as np
-from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango
 
 from .. import APP_NAME
 from ..language import percent, tr
@@ -22,11 +22,19 @@ CSS = """
 .hinweis > label, .hinweis > button { color: @window_fg_color; }
 .marke { padding: 3px 10px; border-radius: 99px; font-size: 0.85em; font-weight: 700; background: alpha(currentColor, 0.12); }
 .tafel { padding: 18px; }
-actionbar > revealer > box { padding: 10px 12px; border-spacing: 10px; }
+actionbar > revealer > box { padding: 10px 24px; border-spacing: 10px; }
+.sprachen.aktiv > button { background: alpha(currentColor, 0.3); }
 .zahl { font-size: 1.7em; font-weight: 700; }
+.tueren > button { padding: 8px 12px; min-height: 38px; border-radius: 0; background: none; font-weight: normal; }
+.tueren > button:hover { background: alpha(currentColor, 0.03); }
+.tueren > button:active { background: alpha(currentColor, 0.08); }
+.tueren > button:not(:last-child) { border-bottom: 1px solid @card_shade_color; }
+.tueren > button:first-child { border-radius: 12px 12px 0 0; }
+.tueren > button:last-child { border-radius: 0 0 12px 12px; }
 .ziehen { padding: 30px; border: 2px dashed alpha(currentColor, 0.25); border-radius: 12px; }
 .ziehen:drop(active) { border-color: @accent_color; box-shadow: none; }
 """
+HIGHEST = 100  # so hoch wird eine Zeile der Startseite höchstens
 SYMBOLS = {
     "success": "object-select-symbolic",
     "warning": "dialog-warning-symbolic",
@@ -70,9 +78,10 @@ def label(text: str = "", *classes: str, wrap: bool = True, center: bool = False
 
 
 def button(text: str, action: Callable[[], object], *, icon: str = "", main: bool = False) -> Gtk.Button:
-    b = Gtk.Button(valign=Gtk.Align.CENTER)
+    # in einem schmalen Fenster wird die Beschriftung gekürzt, statt dass der Knopf das Fenster breit hält
+    b = Gtk.Button(valign=Gtk.Align.CENTER, can_shrink=True)
     if icon:
-        b.set_child(Adw.ButtonContent(icon_name=icon, label=text, use_underline=True))
+        b.set_child(Adw.ButtonContent(icon_name=icon, label=text, use_underline=True, can_shrink=True))
     else:
         b.set_label(text)
         b.set_use_underline(True)
@@ -132,6 +141,57 @@ def choice(icon: str, title: str, text: str, action: Callable[[], object], *, be
     return r
 
 
+class Door(Gtk.Button):
+    """Große Zeile der Startseite. Eine Zeile in einer Liste behielte ihre Höhe, auch wenn darunter alles leer ist."""
+
+    def __init__(self, icon: str, title: str, text: str, action: Callable[[], object]) -> None:
+        super().__init__(vexpand=True)
+        self.title, self._text = title, label(text, "caption", "dim-label")
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True, valign=Gtk.Align.CENTER)
+        words.append(label(title))
+        words.append(self._text)
+        inside = Gtk.Box(spacing=12)
+        for w in (picture(icon), words, Gtk.Image(icon_name="go-next-symbolic", css_classes=["dim-label"])):
+            inside.append(w)
+        self.set_child(inside)
+        self.connect("clicked", lambda _: action())
+
+    def explain(self, text: str) -> None:
+        self._text.set_text(text)
+
+
+class _AtMost(Gtk.LayoutManager):
+    """Das Kind bekommt die ganze Höhe, höchstens aber most, und steht dann in der Mitte. Adw.Clamp kann das auch, verlangt
+    dabei aber so viel Breite, dass sich das Fenster nicht mehr schmal ziehen lässt.
+    """
+
+    def __init__(self, most: int) -> None:
+        super().__init__()
+        self.most = most
+
+    def do_get_request_mode(self, _: Gtk.Widget) -> Gtk.SizeRequestMode:
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_measure(self, w: Gtk.Widget, way: Gtk.Orientation, size: int) -> tuple[int, int, int, int]:
+        least, usual, *_ = w.get_first_child().measure(way, size)
+        return least, usual, -1, -1
+
+    def do_allocate(self, w: Gtk.Widget, width: int, height: int, _: int) -> None:
+        child = w.get_first_child()
+        size = min(height, max(self.most, child.measure(Gtk.Orientation.VERTICAL, width)[0]))
+        child.allocate(width, size, -1, Gsk.Transform().translate(Graphene.Point().init(0, (height - size) // 2)))
+
+
+def doors(*rows: Door) -> Adw.Bin:
+    """Sie teilen sich die Höhe des Fensters, werden aber nicht beliebig groß."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["card", "tueren"])
+    for r in rows:
+        box.append(r)
+    around = Adw.Bin(vexpand=True, child=box)
+    around.set_layout_manager(_AtMost(HIGHEST * len(rows)))
+    return around
+
+
 def listing(*rows: Gtk.Widget, title: str = "") -> Adw.PreferencesGroup:
     group = Adw.PreferencesGroup(title=title)
     for r in rows:
@@ -162,6 +222,10 @@ def titles_right(w: Gtk.Widget, *titles: str) -> None:
         child = child.get_next_sibling()
 
 
+EDGE = 24  # so weit bleibt der Inhalt überall vom Rand weg
+WIDEST = 1200  # breiter wird er auch in einem großen Fenster nicht
+
+
 class Page(Adw.NavigationPage):
     """Seite mit Kopfzeile, Überschrift, Erklärung, Inhalt und Fußleiste"""
 
@@ -183,7 +247,7 @@ class Page(Adw.NavigationPage):
             orientation=Gtk.Orientation.VERTICAL,
             spacing=14 if wide else 24,
             margin_top=12,
-            margin_bottom=12 if wide else 30,
+            margin_bottom=EDGE,
         )
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         if icon:
@@ -201,11 +265,9 @@ class Page(Adw.NavigationPage):
         self._paused = ""
         self.body.append(words)
         self.body.append(self.notes)
-        inside = Adw.Clamp(
-            maximum_size=1200 if wide else 720, tightening_threshold=900 if wide else 560, child=self.body
-        )
-        inside.set_margin_start(18)
-        inside.set_margin_end(18)
+        inside = Adw.Clamp(maximum_size=WIDEST, tightening_threshold=WIDEST, child=self.body)
+        inside.set_margin_start(EDGE)
+        inside.set_margin_end(EDGE)
         if wide:
             self._frame.set_content(inside)
         else:
