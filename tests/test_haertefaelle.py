@@ -23,7 +23,7 @@ from fixtures.gpt import several
 from test_nachbereitung import Speicher, image
 
 from rettungsanker import cli
-from rettungsanker.core import devices, health, merge, practice, report, rescue, store, workshop
+from rettungsanker.core import devices, health, merge, practice, recovery, report, rescue, store, workshop
 from rettungsanker.core.finish import Finisher
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery, match
@@ -1084,12 +1084,15 @@ class Nachbereitung(Haertefall):
     def test_bericht_mit_seltsamen_namen(self):
         """Namen von einem kranken Laufwerk dürfen die Berichtsseite nicht verändern."""
         with Session(self.tmp / "s", create=True) as s:
-            for name in ('</script><script>alert(1)</script>', '"Zitat" & <b>.txt', "Tab\tund\nZeile"):
+            for name in ('</script><script>alert(1)</script>', "<!--<script>.jpg", '"Zitat" & <b>.txt', "Tab\tund\nZeile"):
                 s.db.execute("INSERT INTO dateien (pfad, groesse, zustand) VALUES (?, 1, 'vollständig')", (name,))
             page = report.write(s).read_text()
         self.assertEqual(page.count("</script>"), 2)
-        data = json.loads(page.split('id="d">')[1].split("</script>")[0])
-        self.assertIn('</script><script>alert(1)</script>', [r[0] for r in data["dateien"]])
+        text = page.split('id="d">')[1].split("</script>")[0]
+        self.assertNotIn("<", text, "<!--<script> würde den Rest der Seite verschlucken")
+        names = [r[0] for r in json.loads(text)["dateien"]]
+        self.assertIn('</script><script>alert(1)</script>', names)
+        self.assertIn("<!--<script>.jpg", names)
 
     def test_widerlegte_fassung_verschwindet(self):
         """Eine Kopie passte überall, wo gelesen wurde. Später Gelesenes zeigt, dass sie doch von einer anderen Datei stammt."""
@@ -1308,6 +1311,145 @@ class Ablauf(Haertefall):
                 return Listing([Node(node.id * 10 + i, name, name == "ordner") for i, name in enumerate(("ordner", "ordner.txt", "a.jpg"), 1)] if node.id < 1000 else [])
         r = self.reader(bytes(1 << 20))
         self.assertEqual([p for p, _ in match(Tree(r, {}), "**/ordner*")], ["ordner", "ordner.txt"])
+
+
+class Fortsetzen(Haertefall):
+    """Was unterbrochen wurde, geht an derselben Stelle weiter, auch wenn sich ringsum etwas geändert hat."""
+
+    def newest(self):
+        return max((p for p in self.tmp.rglob("Rettung*") if p.is_dir()), key=lambda p: (p / "sitzung.sqlite").stat().st_mtime_ns)
+
+    def test_abbilddatei_entsteht_auch_nach_dem_fortsetzen(self):
+        """'abbild --datei' angehalten, dann 'weiter': Die Datei fehlte, ohne dass es jemand sagte."""
+        practice.build(self.tmp / "x.img")
+        want = (self.tmp / "x.img").read_bytes()
+        real, left = ImageSource.read, [60]
+
+        def read(source, offset, length):
+            left[0] -= 1
+            if not left[0]:
+                raise Cancelled
+            return real(source, offset, length)
+        with mock.patch.object(ImageSource, "read", read):
+            code, text = call("abbild", self.tmp / "x.img", "--ziel", self.tmp, "--datei", self.tmp / "eins.img")
+        self.assertEqual((code, (self.tmp / "eins.img").exists()), (130, False), text)
+        code, text = call("weiter", self.newest())
+        self.assertEqual((code, (self.tmp / "eins.img").read_bytes() == want), (0, True), text)
+        self.assertTrue((self.tmp / "eins.mapfile").exists())
+        with mock.patch.object(recovery, "export_image", side_effect=Cancelled):   # erst beim Schreiben der Datei angehalten
+            self.assertEqual(call("abbild", self.tmp / "x.img", "--ziel", self.tmp, "--datei", self.tmp / "zwei.img")[0], 130)
+        with mock.patch.object(Recovery, "_read_image", side_effect=AssertionError("schon gelesen")):
+            code, text = call("weiter", self.newest())
+        self.assertEqual((code, (self.tmp / "zwei.img").read_bytes() == want), (0, True), text)
+        code, text = call("weiter", self.newest())
+        self.assertEqual(code, 1)
+        self.assertIn("nichts fortzusetzen", text)
+
+    def test_ungeeigneter_platz_faellt_vor_dem_lesen_auf(self):
+        """Früher zeigte sich erst nach stundenlangem Lesen, dass die Abbilddatei dort gar nicht entstehen kann."""
+        practice.build(self.tmp / "x.img")
+        (self.tmp / "da.mapfile").touch()
+        with mock.patch.object(Recovery, "_read_image", side_effect=AssertionError("zu früh gelesen")):
+            for target, needle in ((self.tmp / "da.img", "existiert bereits"), (self.tmp / "fehlt" / "a.img", "gibt es nicht")):
+                code, text = call("abbild", self.tmp / "x.img", "--ziel", self.tmp, "--datei", target)
+                self.assertEqual((code, needle in text), (1, True), text)
+            with Recovery.start(str(self.tmp / "x.img"), self.tmp) as r, mock.patch.object(devices, "mount_of", lambda p: ("/dev/sdx1", "vfat", "rw")):
+                r.reader.size = 5 << 30
+                with self.assertRaisesRegex(SafetyError, "FAT32"):
+                    r.rescue_image(target=self.tmp / "gross.img")
+                r.reader.size = r.source.size
+
+    def test_suche_ohne_dateisystem(self):
+        """Gerade bei zerstörtem Dateisystem lohnt die Suche. Ihre Funde ließen sich danach weder nachlesen noch fortsetzen."""
+        raw, picture = bytearray(random.Random(1).randbytes(4 << 20)), practice._picture(random.Random(3), "JPEG", (900, 700))
+        raw[1 << 20:(1 << 20) + len(picture)] = picture
+        (self.tmp / "roh.img").write_bytes(raw)
+        bad = {(1 << 20) // BLOCK + 5}
+        real = recovery.ImageSource
+        with mock.patch.object(recovery, "ImageSource", lambda p: FaultySource(real(p), bad)):
+            self.assertEqual(call("suchen", self.tmp / "roh.img", "--ziel", self.tmp)[0], 0)
+            folder = self.newest()
+            with Session(folder) as s:
+                path, state = s.db.execute("SELECT pfad, zustand FROM dateien").fetchone()
+            self.assertEqual(state, "lücken")
+            code, text = call("nachlesen", folder, "--pfad", path, "--minuten", 0.01)
+            self.assertEqual(code, 0, text)
+            bad.clear()
+            code, text = call("weiter", folder)
+        self.assertEqual(code, 0, text)
+        self.assertEqual((folder / "1_Vollständig" / path).read_bytes(), picture)
+
+    def moved(self, old=False):
+        """Rettung von einem Abbild auf demselben Laufwerk; danach ist das Laufwerk woanders eingehängt -> (neuer Ort, Rettungsordner)"""
+        disk = self.tmp / "platte" / "bilder"
+        disk.mkdir(parents=True)
+        practice.build(disk / "x.img")
+        with Recovery.start(str(disk / "x.img"), disk if old else self.tmp / "platte") as r:
+            r.rescue_files(match(r.open_volume(r.volumes()[0]), "Musik"), Policy(retries=0))
+            folder = r.session.folder
+            if old:                                                  # Version 1.6.1 merkte sich nur den vollen Pfad
+                r.session.db.execute("DELETE FROM meta WHERE k = 'herkunft_relativ'")
+        (self.tmp / "platte").rename(self.tmp / "anderswo")
+        return self.tmp / "anderswo", self.tmp / "anderswo" / folder.relative_to(self.tmp / "platte")
+
+    def test_abbild_zieht_mit_um(self):
+        for old in (False, True):
+            with self.subTest(old=old):
+                place, folder = self.moved(old)
+                code, text = call("retten", folder, "--pfad", "Dokumente")
+                self.assertEqual(code, 0, text)
+                self.assertEqual(len(list((folder / "1_Vollständig" / "Dokumente").iterdir())), 3)
+                with Session(folder) as s:
+                    self.assertEqual(s.get("herkunft"), str((place / "bilder" / "x.img").resolve()))
+                shutil.rmtree(place)
+
+    def test_fremdes_abbild_am_neuen_ort(self):
+        place, folder = self.moved()
+        size = (place / "bilder/x.img").stat().st_size
+        with open(place / "bilder/x.img", "wb") as f:
+            f.write(random.Random(5).randbytes(3 << 20))
+            f.truncate(size)
+        with self.assertRaisesRegex(RettungError, "anderen Inhalt"):
+            Recovery.resume(folder)
+        with Session(folder) as s:
+            self.assertIn("platte", s.get("herkunft"), "der alte Ort bleibt gemerkt")
+
+    def test_abbild_braucht_kein_passwort(self):
+        """Nach dem Fortsetzen im Fenster erschien beim Start der Rettung eine Passwortabfrage, obwohl nur eine Datei gelesen wird."""
+        practice.build(self.tmp / "x.img")
+        with Recovery.start(str(self.tmp / "x.img"), self.tmp) as r:
+            r.open_volume(r.volumes()[0])
+        with Recovery.practice(self.tmp, slow=False) as p:
+            p.open_volume(p.volumes()[0])
+        access = mock.Mock()
+        for folder in (r.session.folder, p.session.folder):
+            with Recovery.resume(folder, access=access) as again:
+                again.guard()
+        self.assertEqual(access.method_calls, [])
+
+    def test_ohne_quelle_keine_diagnose(self):
+        """Fehlt das Laufwerk, scheitert jede Leseprobe. Das galt als „Schwer beschädigt“ mit der Empfehlung, ein Labor zu fragen."""
+        practice.build(self.tmp / "x.img")
+        with Recovery.start(str(self.tmp / "x.img"), self.tmp) as r:
+            r.open_volume(r.volumes()[0])
+        with Recovery.resume(r.session.folder, offline=True) as r:
+            h, probe, advice = r.diagnose()
+        self.assertEqual((probe.tried, advice.title, advice.laboratory), (0, "Ohne Laufwerk geöffnet", False))
+
+    def test_tippfehler_fallen_gleich_auf(self):
+        practice.build(self.tmp / "x.img")
+        code, text = call("retten", self.tmp / "x.img", "--ziel", self.tmp, "--kopien", self.tmp / "Sicherug")
+        self.assertEqual((code, "Sicherug gibt es nicht" in text), (1, True), text)
+        code, text = call("retten", self.tmp / "x.img", "--ziel", self.tmp / "nicht" / "da")
+        self.assertEqual((code, "Ist das Ziellaufwerk eingehängt?" in text), (1, True), text)
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["x.img"], "es ist nichts entstanden")
+        s, r = self.rescued({"a.bin": random.Random(1).randbytes(20000)}, {("a.bin", 1)})
+        with self.assertRaisesRegex(RettungError, "gibt es nicht"):
+            Finisher(s, r).run([self.tmp / "Sicherug"])
+        for options in (("--wiederholungen", "-1"), ("--wiederholungen", "viele"), ("--partition", "0")):
+            with self.assertRaises(SystemExit) as e:
+                call("retten", self.tmp / "x.img", "--ziel", self.tmp, *options)
+            self.assertEqual(e.exception.code, 2)
 
 
 class BeschaedigteSitzung(Haertefall):

@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from ..errors import Cancelled, RettungError, SafetyError, SourceGone
+from ..errors import Cancelled, RettungError, SafetyError, SourceGone, TargetError
 from ..fs import open_fs
 from ..fs.base import FileSystem, Node
 from ..fs.partition import Volume, find_volumes
@@ -19,7 +19,7 @@ from . import devices, health, report
 from . import gaps as gp
 from .blockmap import BlockMap, load_mapfile, mapfile_next_to
 from .finish import Finisher
-from .imager import Imager, Reading, export_image
+from .imager import Imager, Reading, export_image, unused
 from .privileges import Access, Awake
 from .reader import Reader
 from .rescue import FileRescue, Policy, Progress
@@ -51,7 +51,7 @@ class Recovery:
 
     # -- Beginn
     @classmethod
-    def start(cls, origin: str, target: Path, *, access: Access | None = None, allow_same_bridge: bool = False, allow_system: bool = False,
+    def start(cls, origin: str, target: Path, *, access: Access | None = None, allow_same_bridge: bool = False,
               on_log: Callable[[str, str], None] = lambda level, text: None, mapfile: Path | None = None) -> Recovery:
         """Neues Vorhaben: origin ist ein Laufwerk (/dev/...) oder eine Abbilddatei, target ein Ordner, in dem die Sitzung angelegt wird.
 
@@ -65,10 +65,10 @@ class Recovery:
                     raise RettungError(tr("Ein Mapfile lässt sich nur beim Öffnen einer Abbilddatei angeben."))
                 seed = BlockMap(-(-source.size // BLOCK))
                 seed.from_ddrescue(load_mapfile(Path(mapfile)), BLOCK, source.size)
+            if not target.is_dir():                        # nicht anlegen: Vielleicht ist nur das Ziellaufwerk noch nicht eingehängt
+                raise TargetError(tr("Den Ordner {} gibt es nicht. Ist das Ziellaufwerk eingehängt?", target))
             check = devices.check_target(target, drive, allow_same_bridge=allow_same_bridge)
-            cls._check_unused(drive, allow_system)
-            if not drive and target.resolve() == Path(origin).resolve():
-                raise SafetyError(tr("Ziel und Quelle sind dieselbe Datei."))
+            cls._check_unused(drive)
             name = safe_name(tr("Rettung {} {}", source.name, time.strftime("%Y-%m-%d %H-%M")), True)
             session = Session(free_name(target, name), create=True, observer=on_log)
         except BaseException:
@@ -77,6 +77,8 @@ class Recovery:
         try:
             session.set("quelle", drive.title if drive else source.name)
             session.set("herkunft", drive.link if drive else str(Path(origin).resolve()))
+            if not drive:                                  # liegt das Abbild neben der Rettung, dürfen beide zusammen umziehen
+                session.set("herkunft_relativ", os.path.relpath(Path(origin).resolve(), session.folder))
             session.set("kennung", source.identity)
             session.set("groesse", source.size)
             session.set("gleiches_dock", allow_same_bridge)
@@ -105,9 +107,9 @@ class Recovery:
         return r
 
     @staticmethod
-    def _check_unused(drive: devices.Drive | None, allow_system: bool = False) -> None:
+    def _check_unused(drive: devices.Drive | None) -> None:
         """Von einem Laufwerk, das gerade benutzt wird, darf nicht gerettet werden."""
-        if drive and drive.system and not allow_system:
+        if drive and drive.system:
             raise SafetyError(tr("Das ist das Laufwerk, von dem dieser Rechner gerade läuft. Bitte von einem anderen System aus retten."))
         if drive and drive.mounted:
             raise SafetyError(tr("Das Laufwerk ist noch eingehängt ({}). Bitte zuerst aushängen, sonst kann das System darauf schreiben.", ", ".join(drive.mounted)))
@@ -116,7 +118,9 @@ class Recovery:
     def resume(cls, folder: Path, *, access: Access | None = None, offline: bool = False, allow_same_bridge: bool = False, on_log: Callable[[str, str], None] = lambda level, text: None) -> Recovery:
         """Frühere Sitzung fortsetzen. offline: ohne Laufwerk, nur mit dem bereits Gelesenen arbeiten."""
         session = Session(folder, observer=on_log)
-        source = drive = None
+        source: Source | None = None
+        drive: devices.Drive | None = None
+        moved = ""
         if not offline:
             try:
                 origin = session.get("herkunft", "")
@@ -125,10 +129,11 @@ class Recovery:
                     spots = session.get("stellen")
                     if not isinstance(spots, dict):
                         raise RettungError(tr("Die Sitzung ist beschädigt: Eintrag „{}“ lässt sich nicht lesen.", "stellen"))
-                    source = practice.damaged(folder / session.tr("uebungslaufwerk.img"), {p: range(*r) for p, r in spots.items()})
+                    source, access = practice.damaged(session.folder / session.tr("uebungslaufwerk.img"), {p: range(*r) for p, r in spots.items()}), None
                 else:
-                    source, access, drive = cls._open(origin, access)
-                if source.identity != session.get("kennung") or source.size != session.get("groesse"):
+                    moved = cls._moved(session, origin)
+                    source, access, drive = cls._open(moved or origin, access)
+                if (source.identity != session.get("kennung") and not moved) or source.size != session.get("groesse"):
                     raise SafetyError(tr("Das angeschlossene Laufwerk ist nicht dasselbe wie in dieser Sitzung."))
                 if drive:                                  # beim Wiederanstecken hängen viele Systeme ein Laufwerk von selbst ein
                     cls._check_unused(drive)
@@ -151,10 +156,23 @@ class Recovery:
             if source and session.get("karte"):
                 r.source = r.reader.source = MapfileSource(source, cls._mapfile(session, r.reader.map.blocks))
             r._check_content()
+            if source and moved:                           # der Inhalt stimmt: ab jetzt gilt der neue Ort
+                session.set("herkunft", moved)
+                session.set("herkunft_relativ", os.path.relpath(moved, session.folder))
+                session.set("kennung", source.identity)
+                session.log(tr("Das Abbild liegt jetzt hier: {}", moved))
         except BaseException:
             r.close()
             raise
         return r
+
+    @staticmethod
+    def _moved(session: Session, origin: str) -> str:
+        """Neuer Ort eines Abbilds, das zusammen mit der Rettung umgezogen ist, etwa weil das Laufwerk jetzt woanders eingehängt ist. Sonst leer"""
+        if not origin or origin.startswith("/dev/") or os.path.exists(origin):
+            return ""
+        spots = [session.get("herkunft_relativ") or "", f"../{Path(origin).name}"]   # das Zweite für Sitzungen vor Version 2.0
+        return next((str(p) for x in spots if x and (p := (session.folder / x).resolve()).is_file()), "")
 
     @staticmethod
     def _mapfile(session: Session, blocks: int) -> BlockMap:
@@ -190,8 +208,8 @@ class Recovery:
 
     @staticmethod
     def _open(origin: str, access: Access | None) -> tuple[Source, Access | None, devices.Drive | None]:
-        if not origin.startswith("/dev/"):
-            return ImageSource(origin), access, None
+        if not origin.startswith("/dev/"):                 # ein Abbild braucht keine besonderen Rechte, also auch kein Passwort
+            return ImageSource(origin), None, None
         access, drive = access or Access(), devices.find(origin)
         try:
             source = DeviceSource(drive.link, access.open, name=tr(drive.name), identity=f"{drive.name}:{drive.serial}:{drive.size}", revive=access.revive)
@@ -280,6 +298,8 @@ class Recovery:
     # -- Diagnose
     def diagnose(self, seconds: float = 40, on_step: Callable[[health.Probe], None] = lambda p: None) -> tuple[health.Health, health.Probe, health.Advice]:
         h = health.Health()
+        if self.source is None:                            # eine Leseprobe scheiterte überall und sagte nichts über das Laufwerk
+            return h, health.Probe(), health.Advice("ohne", tr("Ohne Laufwerk geöffnet"), tr("Das Laufwerk oder Abbild ist gerade nicht da. Mit dem, was schon gelesen ist, kannst du weiterarbeiten."))
         if self.drive and self.access:
             try:
                 raw = self.access.smart(self.drive.node)
@@ -323,6 +343,10 @@ class Recovery:
         self.fs = open_fs(self.reader, *saved)
         return self.fs
 
+    def _current(self) -> FileSystem | None:
+        """Die zuletzt benutzte Partition; None, wenn bisher ohne Dateisystem gerettet wurde, etwa über die Suche"""
+        return self.fs or (self.reopen_volume() if self.session.get("partition") else None)
+
     def deleted_files(self, fs: FileSystem | None = None) -> list[tuple[str, Node]]:
         """Gelöschte Dateien mit vollem früherem Pfad. Mehrfach gelöschte Namen werden durchgezählt, sonst ginge nur der erste nicht verloren."""
         fs = fs or self.fs or self.reopen_volume()
@@ -333,19 +357,36 @@ class Recovery:
 
     # -- Retten
     def rescue_files(self, items: Iterable[tuple[str, Node]], policy: Policy | None = None, on_progress: Callable[[Progress], None] = lambda p: None, fs: FileSystem | None = None) -> FileRescue:
-        """fs: die Partition, aus der items stammen (ohne Angabe die zuletzt geöffnete)"""
-        fs = self.use(fs) if fs else self.fs or self.reopen_volume()
+        """fs: die Partition, aus der items stammen (ohne Angabe die zuletzt geöffnete). Ohne items geht es dort weiter, wo die letzte Rettung aufgehört hat."""
+        items = list(items)
+        fs = self.use(fs) if fs else self._current()
+        if items and fs is None:
+            fs = self.reopen_volume()                      # erklärt, was fehlt
         self.guard()
         self._job("dateien")
         r = FileRescue(self.session, self.reader, fs, policy=policy, on_progress=on_progress)
-        number = next((f" {i}" for i, v in enumerate(self._found, 1) if v.start == fs.start), "")
-        r.select(items, f"Partition{number}{f' ({fs.label})' if fs.label else ''}".replace("/", "_"))
+        if fs and items:
+            number = next((f" {i}" for i, v in enumerate(self._found, 1) if v.start == fs.start), "")
+            r.select(items, f"Partition{number}{f' ({fs.label})' if fs.label else ''}".replace("/", "_"))
         try:
             r.run()
             self._job(None)
         finally:
             self.reader.checkpoint()
         return r
+
+    def reread(self, paths: Iterable[str], minutes: float, on_progress: Callable[[Progress], None] = lambda p: None) -> int:
+        """Wenige wichtige Dateien immer wieder lesen. -> nachgeholte Stücke"""
+        self.guard()
+        try:
+            return FileRescue(self.session, self.reader, self._current(), on_progress=on_progress).focus(paths, minutes)
+        finally:
+            self.reader.checkpoint()
+
+    @property
+    def started(self) -> bool:
+        """Wurde in dieser Sitzung schon etwas ausgewählt, gesucht oder gesichert?"""
+        return bool(self.job or self.session.db.execute("SELECT (SELECT count(*) FROM auswahl) + (SELECT count(*) FROM dateien)").fetchone()[0])
 
     def _unread(self, areas: Iterable[tuple[int, int]]) -> int:
         """So viele Bytes der Bereiche müssten noch vom Laufwerk auf das Ziel"""
@@ -372,23 +413,32 @@ class Recovery:
         first, size = within or (0, self.reader.size)
         spots = [(0, self.reader.size)] if everywhere else self._unused()
         areas = [(a, b - a) for a, b in gp.clip(spots, first, first + size, relative=False)]
-        fs = self.fs
-        if fs is None and self.session.get("partition"):
-            fs = self.reopen_volume()
+        fs = self._current()
         need, free = self._unread(areas), devices.check_target(self.session.folder, None).free
         if need > free:
             self.session.log(tr("Die Suche liest bis zu {} und legt alles, was nicht leer ist, auf dem Ziel ab. Dort sind nur {} frei; sie hält rechtzeitig an.", report.size(need), report.size(free)), "warnung")
         self.guard()
         self._job("suchen", arten=sorted(kinds) if kinds else None, ueberall=everywhere, bereich=within)
-        r = FileRescue(self.session, self.reader, fs or FileSystem(self.reader, 0, self.reader.size), policy=Policy(retries=1), on_progress=on_progress)
+        r = FileRescue(self.session, self.reader, fs, policy=Policy(retries=1), on_progress=on_progress)
         count = r.add_finds(as_file(f, self.session.tr) for f in search(self.reader, areas, kinds=kinds, tick=self._tick, on_step=on_step))
         self.session.log(tr("Suche ohne Verzeichnis: {} gefunden", report.files(count)))
         r.run()
         self._job(None)
         return count
 
-    def rescue_image(self, *, used_only: bool = False, retries: int = 1, on_phase: Callable[[str], None] = lambda s: None,
-                     on_progress: Callable[[Reading], None] = lambda p: None) -> None:
+    def rescue_image(self, *, used_only: bool = False, retries: int = 1, target: Path | None = None, on_phase: Callable[[str], None] = lambda s: None,
+                     on_progress: Callable[[Reading], None] = lambda p: None, on_export: Callable[[int, int], None] = lambda done, total: None) -> int:
+        """Ganzes Laufwerk oder nur die belegten Bereiche sichern. target: danach als gewöhnliche Abbilddatei samt Mapfile ablegen. -> darin fehlende Bytes"""
+        if target:
+            target = target.absolute()                     # beim Fortsetzen ist der Arbeitsordner oft ein anderer
+            self.check_export(target)
+        if not self.job.get("gelesen"):
+            self._read_image(used_only, retries, target, on_phase, on_progress)
+        missing = self.export(target, on_export) if target else 0
+        self._job(None)
+        return missing
+
+    def _read_image(self, used_only: bool, retries: int, target: Path | None, on_phase: Callable[[str], None], on_progress: Callable[[Reading], None]) -> None:
         areas = None
         if used_only:
             fs = self.fs or self.reopen_volume()
@@ -402,16 +452,32 @@ class Recovery:
                 raise SafetyError(tr("Für das Abbild fehlt Platz: gebraucht werden {}, frei sind {}.", report.size(need), report.size(free)))
             self.session.log(tr("Auf dem Ziel sind nur {} frei. Leere Bereiche des Laufwerks brauchen dort keinen Platz; reicht es trotzdem nicht, hält das Programm rechtzeitig an.", report.size(free)), "warnung")
         self.guard()
-        self._job("abbild", belegt=used_only, wiederholungen=retries)
+        job = {"belegt": used_only, "wiederholungen": retries, "datei": str(target) if target else None}
+        self._job("abbild", **job)
 
         def phase(text: str) -> None:
             self.session.log(text)
             on_phase(text)
         try:
             Imager(self.reader, areas, on_phase=phase, on_progress=on_progress).run(retries)
-            self._job(None)
+            self._job("abbild", **job, gelesen=True)       # wird jetzt noch angehalten, fehlt nur die Datei
         finally:
             self.reader.checkpoint()
+
+    @property
+    def image_options(self) -> dict:
+        """Angaben einer unterbrochenen Sicherung, passend für rescue_image"""
+        job = self.job
+        return {"used_only": bool(job.get("belegt")), "retries": int(job.get("wiederholungen") or 0), "target": Path(job["datei"]) if job.get("datei") else None}
+
+    def check_export(self, target: Path) -> None:
+        """Lässt sich die Abbilddatei dort ablegen? Das soll sich vor dem Lesen zeigen, nicht erst nach Stunden."""
+        if not target.parent.is_dir():
+            raise TargetError(tr("Den Ordner {} gibt es nicht. Ist das Ziellaufwerk eingehängt?", target.parent))
+        unused(target)
+        devices.check_target(target.parent, self.drive, allow_same_bridge=True)
+        if self.reader.size >= 4 << 30 and devices.mount_of(target.parent)[1] in devices.SMALL_FILES:
+            raise SafetyError(tr("Das Ziel ist mit FAT32 formatiert und kann keine Dateien über 4 GB speichern. Bitte ein anderes Ziel wählen."))
 
     def export(self, target: Path, on_step: Callable[[int, int], None] = lambda done, total: None) -> int:
         """Gewöhnliche Abbilddatei samt ddrescue-Mapfile schreiben. -> fehlende Bytes"""

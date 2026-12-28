@@ -143,6 +143,16 @@ class Kern(unittest.TestCase):
         m.fail_rate, m.t_fail = 0.09, 2.5                  # gemessen an der SSD aus der ersten Rettung
         self.assertEqual(m.best(256), 1)
 
+    def test_mapfile_aller_ddrescue_versionen(self):
+        """Kopfzeilen, wie sie GNU ddrescue 1.17, 1.19, 1.22 und 1.30 wirklich schreiben. Den ersten beiden fehlt in der Statuszeile die dritte Angabe."""
+        for head in ("# Rescue Logfile. Created by GNU ddrescue version 1.17\n# current_pos  current_status\n0x00010000     +\n",
+                     "# Rescue Logfile. Created by GNU ddrescue version 1.19\n# Finished\n# current_pos  current_status\n0x00010000     +\n",
+                     "# Mapfile. Created by GNU ddrescue version 1.22\n# Finished\n# current_pos  current_status  current_pass\n0x00010000     +               1\n",
+                     "# Mapfile. Created by GNU ddrescue version 1.30\n# current_pos  current_status  current_pass\n0x00010000     ?               1\n"):
+            m = BlockMap(25)
+            m.from_ddrescue(head + "#      pos        size  status\n0x00000000  0x00010000  +\n0x00010000  0x00001000  -\n0x00011000  0x000076A0  +\n", BLOCK, 0x186A0)
+            self.assertEqual((m.ok, m.bad, m.missing(0, 25)), (24, 1, [(16, 1)]), head)
+
     def test_mapfile_pruefen_und_lesen(self):
         m = BlockMap(64)
         m.from_ddrescue("# Kopf\n# current_pos status pass\n0x0 ? 1\n# pos size status\n0x0 0x20000 +\n0x20000 0x2000 -\n0x22000 0x1000 /\n0x23000 0x3000 *\n0x26000 0x2000 ?\n", 4096)

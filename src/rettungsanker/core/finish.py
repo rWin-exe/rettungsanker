@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from heapq import nsmallest
 from pathlib import Path
 
-from ..errors import TargetError
+from ..errors import RettungError, TargetError
 from ..fs.base import find_gaps
 from ..language import os_error, tr
 from . import gaps as gp
@@ -75,6 +75,15 @@ class _Job:
     target: Path
 
 
+def existing(folders: Iterable[Path]) -> list[Path]:
+    """Ein Tippfehler darf nicht so aussehen, als wäre die Sicherung verglichen worden."""
+    folders = list(folders)
+    for f in folders:
+        if not f.is_dir():
+            raise RettungError(tr("Den Ordner {} gibt es nicht.", f))
+    return folders
+
+
 class Finisher:
     work = staticmethod(work)
 
@@ -123,6 +132,7 @@ class Finisher:
     # -- Ablauf
     def run(self, extra: Iterable[Path] = ()) -> None:
         """extra: weitere Ordner mit möglichen Kopien (z. B. eine alte Sicherung); sie werden nur gelesen."""
+        extra = existing(extra)
         damaged = self._damaged()
         self.items = {i: Item(o, o.stat().st_size, self.gaps(lay)) for i, _, o, _, lay in damaged}
         for ident, old, rating, state in self.db.execute("SELECT id, repariert, bewertung, zustand FROM dateien WHERE bewertung IS NOT NULL").fetchall():
@@ -148,7 +158,7 @@ class Finisher:
         damaged = [d for d in damaged if d[0] in self.items]
         self.folder.mkdir(exist_ok=True)
         try:
-            self._merge(damaged, list(extra))
+            self._merge(damaged, extra)
             self._repair(damaged)
         finally:
             shutil.rmtree(self.folder, ignore_errors=True)

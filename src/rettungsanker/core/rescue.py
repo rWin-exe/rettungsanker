@@ -88,8 +88,9 @@ def load_layout(text: str) -> Layout:
 
 
 class FileRescue:
-    def __init__(self, session: Session, reader: Reader, fs: FileSystem, *, policy: Policy | None = None,
+    def __init__(self, session: Session, reader: Reader, fs: FileSystem | None, *, policy: Policy | None = None,
                  on_progress: Callable[[Progress], None] = lambda p: None):
+        """fs: die geöffnete Partition. None genügt, wenn nur Funde der Suche oder Dateien früherer Durchgänge an der Reihe sind."""
         self.session, self.reader, self.fs, self.policy = session, reader, fs, policy or Policy()
         self.progress, self._notify, self._last = Progress(), on_progress, 0.0
         self.db = session.db
@@ -106,6 +107,7 @@ class FileRescue:
     # -- Partitionen
     def _part(self, name: str) -> int:
         """Nummer der geöffneten Partition in dieser Sitzung. Ab der zweiten hat jede einen eigenen Ergebnisordner, sonst vermischte sich Gleichnamiges."""
+        assert self.fs is not None
         for i, (start, _, _) in enumerate(self._parts):
             if start == self.fs.start:
                 return i
@@ -117,7 +119,7 @@ class FileRescue:
         """Das Dateisystem, zu dem ein Eintrag gehört. Seine Angaben gelten nur dort: In einer anderen Partition stünde an derselben Stelle eine fremde Datei."""
         if part not in self._systems:
             start, size, _ = self._parts[part]
-            self._systems[part] = self.fs if start == self.fs.start else open_fs(self.reader, start, size)
+            self._systems[part] = self.fs if self.fs and start == self.fs.start else open_fs(self.reader, start, size)
         return self._systems[part]
 
     # -- Auswahl

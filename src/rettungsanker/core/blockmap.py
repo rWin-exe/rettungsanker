@@ -225,7 +225,7 @@ class BlockMap:
                 continue
             if not seen_position:
                 seen_position = True                    # erste Zeile: aktuelle Position, kein Bereich
-                if len(part) == 3 and len(part[1]) == 1 and part[1] in "?*%/-FG+":
+                if len(part) in (2, 3) and len(part[1]) == 1 and part[1] in "?*%/-FG+":   # ältere Versionen (1.17, 1.19) schreiben nur zwei Angaben
                     continue
             if len(part) < 3:
                 raise RettungError(tr("Mapfile, Zeile {}: unlesbare Angabe.", lineno))

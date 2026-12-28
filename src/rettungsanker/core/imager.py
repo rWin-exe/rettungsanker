@@ -114,11 +114,16 @@ class Imager:
         return good
 
 
-def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda: None, on_step: Callable[[int, int], None] = lambda done, total: None) -> int:
-    """Rohes Abbild (mit Löchern) und ddrescue-Mapfile schreiben. -> Zahl fehlender Bytes"""
+def unused(target: Path) -> None:
+    """Weder die Abbilddatei noch ihr Mapfile darf es schon geben."""
     for p in (target, target.with_suffix(".mapfile")):
         if p.exists():
             raise SafetyError(tr("{} existiert bereits. Es wird nichts überschrieben.", p))
+
+
+def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda: None, on_step: Callable[[int, int], None] = lambda done, total: None) -> int:
+    """Rohes Abbild (mit Löchern) und ddrescue-Mapfile schreiben. -> Zahl fehlender Bytes"""
+    unused(target)
     done = 0
     try:
         with open(target, "xb") as f:
@@ -146,4 +151,4 @@ def export_image(reader: Reader, target: Path, tick: Callable[[], None] = lambda
     return sum(n for _, n in reader.map.runs(0, reader.map.blocks, lambda s: s != OK)) * BLOCK
 
 
-__all__ = ["UNTRIED", "Areas", "Imager", "Reading", "export_image"]
+__all__ = ["UNTRIED", "Areas", "Imager", "Reading", "export_image", "unused"]

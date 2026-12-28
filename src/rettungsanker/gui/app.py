@@ -20,7 +20,7 @@ from ..core.blockmap import mapfile_next_to  # noqa: E402
 from ..core.imager import Reading  # noqa: E402
 from ..core.privileges import Access  # noqa: E402
 from ..core.recovery import Recovery, is_session  # noqa: E402
-from ..core.rescue import FileRescue, Policy  # noqa: E402
+from ..core.rescue import Policy  # noqa: E402
 from ..errors import InUse, RettungError, SafetyError  # noqa: E402
 from ..language import number, tr  # noqa: E402
 from .tree import SelectionTree  # noqa: E402
@@ -722,9 +722,8 @@ class Main(Gtk.Box):
         self._progress_page(tr("Kaputte Stellen werden weiter versucht"))
 
         def work() -> Path:
-            r.guard()
             show = lambda p: GLib.idle_add(self._progress, p.phase, p.round, p.files, p.complete, p.partial, p.lost, p.bytes_done, p.bytes_total, p.recovered, p.remaining, p.current)
-            FileRescue(r.session, r.reader, r.fs or r.reopen_volume(), on_progress=show).focus(paths, 0.5 if self.practice else 30)
+            r.reread(paths, 0.5 if self.practice else 30, show)
             return self._finish_work(r)
         self._job(work)
 

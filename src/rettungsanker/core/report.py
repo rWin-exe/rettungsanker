@@ -155,7 +155,7 @@ def page(session: Session, items: list[Line] | None = None) -> str:
     for x in items:
         link = x.file.removeprefix(inside) if x.file.startswith(inside) else ""
         rows.append([x.path, size(x.size), index[x.state], x.note, 1 if link == f"{folder}/{x.path}" else link])   # 1 spart den fast immer gleichen Verweis
-    data = json.dumps({"zustaende": [tr(s) for s in states], "klassen": states, "mehr": tr("Weitere anzeigen ({})"), "ordner": folder, "dateien": rows}, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    data = json.dumps({"zustaende": [tr(s) for s in states], "klassen": states, "mehr": tr("Weitere anzeigen ({})"), "ordner": folder, "dateien": rows}, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")   # sonst könnte ein Dateiname wie <!--<script> die Seite zerlegen
     return f"""<!DOCTYPE html><html lang="{language.current}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{tr("Rettungsbericht")}</title><style>{STYLE}</style>
 <main><h1>{tr("Rettungsbericht")}</h1><p class="leise">{e(str(session.get("quelle", tr("unbekanntes Laufwerk"))))} · {time.strftime(tr("%d.%m.%Y, %H:%M Uhr"))}</p><br>
 <table><tr><th>{tr("Zustand")}</th><th class="zahl">{tr("Dateien")}</th><th class="zahl">{tr("Größe")}</th><th>{tr("Bedeutung")}</th></tr>{head}</table>

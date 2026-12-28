@@ -197,6 +197,8 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "ddrescue-Mapfile zu dieser einen Datei; sonst gelten Nullblöcke als Lücken": "ddrescue mapfile for this one file; otherwise blocks of zeros count as gaps",
 
     # ---- Befehlszeile: Ausgaben
+    "In dieser Sitzung gibt es nichts fortzusetzen. Auswählen lässt sich etwas mit 'retten', 'suchen' oder 'abbild'.": "There is nothing to resume in this session. Use 'recover', 'search' or 'image' to select something.",
+    "erwartet wird eine ganze Zahl ab {}": "a whole number of at least {} is expected",
     "Achtung: {}": "Warning: {}",
     "Für eine neue Rettung fehlt das Ziel: --ziel ORDNER (auf einem anderen Laufwerk).": "A new recovery needs a target: --target FOLDER (on a different drive).",
     "Rettungsordner: {}": "Recovery folder: {}",
@@ -461,7 +463,6 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Übung {}": "Practice {}",
     "Übungslaufwerk": "Practice drive",
     "Die Sitzung enthält noch keine Angaben zum Laufwerk.": "The session does not contain any information about the drive yet.",
-    "Ziel und Quelle sind dieselbe Datei.": "Target and source are the same file.",
     "Das ist das Laufwerk, von dem dieser Rechner gerade läuft. Bitte von einem anderen System aus retten.": "This is the drive this computer is running from. Please recover it from a different system.",
     "Das Laufwerk ist noch eingehängt ({}). Bitte zuerst aushängen, sonst kann das System darauf schreiben.": "The drive is still mounted ({}). Please unmount it first, otherwise the system can write to it.",
     "Das angeschlossene Laufwerk ist nicht dasselbe wie in dieser Sitzung.": "The connected drive is not the one used in this session.",
@@ -571,6 +572,10 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "{} lässt sich nicht lesen: {}. Ist das Ziellaufwerk selbst defekt?": "{} cannot be read: {}. Is the target drive itself failing?",
     "{} ist unvollständig. Wurde der Rettungsordner nur teilweise kopiert?": "{} is incomplete. Was the recovery folder only partly copied?",
 
+    "Den Ordner {} gibt es nicht. Ist das Ziellaufwerk eingehängt?": "The folder {} does not exist. Is the target drive mounted?",
+    "Den Ordner {} gibt es nicht.": "The folder {} does not exist.",
+    "Das Abbild liegt jetzt hier: {}": "The image is now located here: {}",
+
     # ---- Laufwerke
     "Das Programm lsblk (Paket util-linux) fehlt.": "The program lsblk (package util-linux) is missing.",
     "Die Laufwerke lassen sich nicht auflisten: {}": "The drives cannot be listed: {}",
@@ -606,6 +611,7 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Datenrettung läuft": "Data recovery in progress",
 
     # ---- Diagnose
+    "Das Laufwerk oder Abbild ist gerade nicht da. Mit dem, was schon gelesen ist, kannst du weiterarbeiten.": "The drive or image is not available at the moment. You can continue working with what has already been read.",
     "Das Laufwerk meldet selbst, dass es bald ausfällt.": "The drive itself reports that it is about to fail.",
     "{} Übertragungsfehler – oft liegt das am Kabel oder Adapter.": "{} transfer error(s) – often the cable or adapter is to blame.",
     "Die Speicherzellen sind stark abgenutzt (Restwert {} %).": "The memory cells are badly worn (remaining value {}%).",
