@@ -80,7 +80,7 @@ class Fat(FileSystem):
         self.kind, self.volume_size = f"FAT{self.bits}", min(size, total * self.sector)
         self.root_cluster = struct.unpack_from("<I", b, 44)[0] if self.bits == 32 else 0
         self.label = b[71 if self.bits == 32 else 43:][:11].decode("cp850", "replace").strip()
-        self._fat: dict[int, bytes | None] = {}
+        self._fat: dict[int, bytes] = {}
 
     # -- Zuordnungstabelle
     def _fat_bytes(self, pos: int, length: int) -> bytes:
@@ -89,22 +89,27 @@ class Fat(FileSystem):
         while length:
             page, o = divmod(pos, 4096)
             if page not in self._fat:
-                self._fat[page] = None
-                size = min(4096, self.fat_sectors * self.sector - page * 4096)
-                for i in range(self.fats):
-                    try:
-                        self._fat[page] = self.meta(self.fat_at + i * self.fat_sectors * self.sector + page * 4096, size, "FAT")
-                        break
-                    except Unreadable:
-                        continue
-            data = self._fat[page]
-            if data is None:
-                raise Unreadable(tr("Die Zuordnungstabelle (FAT) ist hier unlesbar"))
-            part = data[o:o + length]
+                try:
+                    self._fat[page] = self._fat_copy(page * 4096, 4096)
+                except Unreadable:                         # die gesuchte Stelle selbst ist vielleicht heil; gemerkt wird nichts, denn später kann es gelingen
+                    return out + self._fat_copy(pos, length)
+            part = self._fat[page][o:o + length]
             if not part:
                 raise Unreadable(tr("Clusternummer außerhalb der FAT"))
             out, pos, length = out + part, pos + len(part), length - len(part)
         return out
+
+    def _fat_copy(self, pos: int, length: int) -> bytes:
+        size = self.fat_sectors * self.sector
+        length = min(length, size - pos)
+        if length <= 0:
+            raise Unreadable(tr("Clusternummer außerhalb der FAT"))
+        for i in range(self.fats):
+            try:
+                return self.meta(self.fat_at + i * size + pos, length, "FAT")
+            except Unreadable:
+                continue
+        raise Unreadable(tr("Die Zuordnungstabelle (FAT) ist hier unlesbar"))
 
     def _next(self, c: int) -> int:
         if self.bits == 12:
@@ -114,16 +119,20 @@ class Fat(FileSystem):
             return struct.unpack("<H", self._fat_bytes(c * 2, 2))[0]
         return struct.unpack("<I", self._fat_bytes(c * 4, 4))[0] & 0x0FFFFFFF
 
-    def _chain(self, c: int, limit: int) -> list[int]:
+    def _chain(self, c: int, limit: int) -> tuple[list[int], bool]:
+        """-> (Cluster, vollständig?). Ist die Zuordnungstabelle mittendrin unlesbar, zählt, was bis dahin bekannt ist."""
         out, seen, stop = [], set(), {12: 0xFF8, 16: 0xFFF8, 32: 0x0FFFFFF8}[self.bits]
         while 2 <= c < self.clusters + 2 and c not in seen and len(out) < limit:
             out.append(c)
             seen.add(c)
             if len(out) < limit:
-                c = self._next(c)
+                try:
+                    c = self._next(c)
+                except Unreadable:
+                    return out, False
                 if c >= stop:
                     break
-        return out
+        return out, True
 
     def _at(self, c: int) -> int:
         return self.data_at + (c - 2) * self.cluster
@@ -136,9 +145,13 @@ class Fat(FileSystem):
         if node.id == 0 and self.bits != 32:
             yield self.root_at, self.root_entries * 32
             return
-        limit = 65536 * 32 // self.cluster + 1
-        for c in self._grave(node) if node.deleted else self._chain(int(node.key or 0), limit):    # type: ignore[call-overload]
-            yield self._at(c), self.cluster
+        if node.deleted:
+            yield from ((self._at(c), self.cluster) for c in self._grave(node))
+            return
+        chain, whole = self._chain(int(node.key or 0), 65536 * 32 // self.cluster + 1)             # type: ignore[call-overload]
+        yield from ((self._at(c), self.cluster) for c in chain)
+        if not whole:
+            raise Unreadable(tr("Die Clusterkette des Ordners ist unvollständig"))
 
     def _grave(self, node: Node) -> Iterator[int]:
         """Cluster eines gelöschten Ordners. Seine Kette ist gelöscht: Fortsetzungen gelten nur, solange der Inhalt wirklich eine Ordnerliste ist."""
@@ -159,10 +172,8 @@ class Fat(FileSystem):
     def _scan(self, node: Node, deleted: bool) -> Listing:
         out, damaged, long = [], 0, []
         try:
-            for at, size in self._dir_blocks(node):
-                try:
-                    raw = self.meta(at, size, tr("Ordner"))
-                except Unreadable:
+            for at, raw in ((a, d) for spot in self._dir_blocks(node) for a, d in self.pieces(*spot, tr("Ordner"))):
+                if raw is None:
                     damaged, long = damaged + 1, []
                     continue
                 for o in range(0, len(raw), 32):
@@ -214,27 +225,29 @@ class Fat(FileSystem):
         first = low | (high << 16 if self.bits == 32 else 0)
         return Node(ident, name, bool(e[11] & 16), 0 if e[11] & 16 else size, dos_time(date, time), gone, key=first)
 
-    def listdir(self, node: Node) -> Listing:
+    def _listdir(self, node: Node) -> Listing:
         r = self._scan(node, False)
         r.nodes.sort(key=lambda n: (not n.is_dir, n.name.casefold()))
         return r
 
     # -- Inhalt
-    def layout(self, node: Node) -> Layout:
+    def _layout(self, node: Node) -> Layout:
         first, need = int(node.key or 0), -(-node.size // self.cluster)    # type: ignore[call-overload]
         if not need:
             return Layout(0, inline=b"")
+        whole = True
         if node.deleted:                                   # die Kette ist gelöscht: Datei als zusammenhängend annehmen
             chain, note = [c for c in range(first, first + need) if 2 <= c < self.clusters + 2], tr("Lage nach dem Löschen geschätzt")
         else:
-            chain, note = self._chain(first, need), ""
-        if len(chain) < need:
+            (chain, whole), note = self._chain(first, need), ""
+        if whole and len(chain) < need or not chain:
             raise Unreadable(tr("Die Clusterkette der Datei ist unvollständig"))
         out, pos = Layout(node.size, note=note), 0
         for a, n in runs(chain):
             size = min(n * self.cluster, node.size - pos)
             out.extents.append(Extent(pos, self.start + self._at(a), size))
             pos += size
+        out.unknown(pos, node.size - pos)
         return out
 
     def _busy(self) -> list[int]:

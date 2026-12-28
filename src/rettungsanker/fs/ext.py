@@ -10,6 +10,7 @@ from ..language import tr
 from .base import HOLE, Extent, FileSystem, Layout, Listing, Node
 
 ENCRYPTED, EXTENTS, INLINE = 0x800, 0x80000, 0x10000000
+Part = tuple[int, int, int | None]                         # (Dateiblock, Anzahl, Laufwerksblock); None: Die Zuordnung dazu ist unlesbar
 
 
 class Ext(FileSystem):
@@ -92,12 +93,12 @@ class Ext(FileSystem):
     def _size(i: bytes) -> int:
         return struct.unpack_from("<I", i, 4)[0] | struct.unpack_from("<I", i, 108)[0] << 32
 
-    def _map(self, i: bytes, size: int) -> list[tuple[int, int, int]]:
-        """(Dateiblock, Anzahl, Laufwerksblock); Löcher fehlen."""
+    def _map(self, i: bytes, size: int) -> list[Part]:
+        """Zuordnung der Dateiblöcke, aufsteigend; Löcher fehlen."""
         need = -(-size // self.cluster)
-        out: list[tuple[int, int, int]] = []
+        out: list[Part] = []
         if struct.unpack_from("<I", i, 32)[0] & EXTENTS:
-            self._extents(i[40:100], out, 0)
+            self._extents(i[40:100], out, 0, need)
         else:
             blocks = struct.unpack_from("<15I", i, 40)
             pos = 0
@@ -107,33 +108,44 @@ class Ext(FileSystem):
                 pos += 1
             for level in (1, 2, 3):
                 pos = self._indirect(blocks[11 + level], level, pos, need, out)
-        merged: list[tuple[int, int, int]] = []
-        for f, n, b in sorted(out):
-            if merged and merged[-1][0] + merged[-1][1] == f and merged[-1][2] + merged[-1][1] == b:
+        merged: list[Part] = []
+        for f, n, b in sorted(out, key=lambda x: x[0]):
+            if merged and merged[-1][0] + merged[-1][1] == f and merged[-1][2] is not None and b is not None and merged[-1][2] + merged[-1][1] == b:
                 merged[-1] = (merged[-1][0], merged[-1][1] + n, merged[-1][2])
             else:
                 merged.append((f, n, b))
         return merged
 
-    def _extents(self, node: bytes, out: list[tuple[int, int, int]], depth: int) -> None:
+    def _extents(self, node: bytes, out: list[Part], depth: int, end: int) -> None:
+        """end: Hier endet, was dieser Knoten beschreibt. Ist ein Zweig unlesbar, betrifft das nur seinen Teil der Datei."""
         magic, count, _, level = struct.unpack_from("<HHHH", node, 0)
         if magic != 0xF30A or depth > 5:
             raise Unreadable(tr("Die Datenzuordnung ist beschädigt"))
-        for k in range(min(count, (len(node) - 12) // 12)):
-            e = node[12 + 12 * k:24 + 12 * k]
+        entries = [node[12 + 12 * k:24 + 12 * k] for k in range(min(count, (len(node) - 12) // 12))]
+        first = [struct.unpack_from("<I", e)[0] for e in entries]
+        for e, f, stop in zip(entries, first, [*first[1:], end]):
             if level:
-                f, low, high = struct.unpack_from("<IIH", e)
-                self._extents(self.meta((low | high << 32) * self.cluster, self.cluster, tr("Datenzuordnung")), out, depth + 1)
+                low, high = struct.unpack_from("<IH", e, 4)
+                try:
+                    self._extents(self.meta((low | high << 32) * self.cluster, self.cluster, tr("Datenzuordnung")), out, depth + 1, stop)
+                except Unreadable:
+                    if stop > f:
+                        out.append((f, stop - f, None))
             else:
-                f, n, high, low = struct.unpack("<IHHI", e)
+                n, high, low = struct.unpack_from("<HHI", e, 4)
                 if n <= 32768:                             # größere Werte: reserviert, aber nie beschrieben = Nullen
                     out.append((f, n, low | high << 32))
 
-    def _indirect(self, block: int, level: int, pos: int, need: int, out: list[tuple[int, int, int]]) -> int:
+    def _indirect(self, block: int, level: int, pos: int, need: int, out: list[Part]) -> int:
         per = self.cluster // 4
         if pos >= need or not block:
             return pos + per ** level
-        for b in struct.unpack(f"<{per}I", self.meta(block * self.cluster, self.cluster, tr("Datenzuordnung"))):
+        try:
+            table = self.meta(block * self.cluster, self.cluster, tr("Datenzuordnung"))
+        except Unreadable:                                 # nur die Blöcke, die hier stehen, bleiben unbekannt
+            out.append((pos, min(per ** level, need - pos), None))
+            return pos + per ** level
+        for b in struct.unpack(f"<{per}I", table):
             if level == 1:
                 if b and pos < need:
                     out.append((pos, 1, b))
@@ -146,7 +158,7 @@ class Ext(FileSystem):
     def root(self) -> Node:
         return Node(2, "", True)
 
-    def listdir(self, node: Node) -> Listing:
+    def _listdir(self, node: Node) -> Listing:
         try:
             i = self.inode(node.id)
             if struct.unpack_from("<H", i)[0] & 0xF000 != 0x4000:
@@ -157,6 +169,9 @@ class Ext(FileSystem):
             else:
                 blocks = []
                 for _, n, b in self._map(i, size):
+                    if b is None:
+                        blocks.append(None)
+                        continue
                     for k in range(n):
                         try:
                             blocks.append(self.meta((b + k) * self.cluster, self.cluster, tr("Ordner")))
@@ -190,7 +205,7 @@ class Ext(FileSystem):
             del out[b"lost+found"]                         # fast immer leer; sonst liegen dort Dateien, die eine Reparatur gefunden hat
         return Listing(sorted(out.values(), key=lambda n: (not n.is_dir, n.name.casefold())), damaged)
 
-    def layout(self, node: Node) -> Layout:
+    def _layout(self, node: Node) -> Layout:
         i = self.inode(node.id)
         mode, size = struct.unpack_from("<H", i)[0] & 0xF000, self._size(i)
         if mode == 0xA000 and size < 60:
@@ -208,11 +223,14 @@ class Ext(FileSystem):
             a, e = f * self.cluster, min((f + n) * self.cluster, size)
             if a >= size:
                 break
-            if b + n > self.blocks:
-                raise RettungError(tr("Die Datenzuordnung ist beschädigt."))
             if a > pos:
                 out.extents.append(Extent(pos, HOLE, a - pos))
-            out.extents.append(Extent(a, self.start + b * self.cluster, e - a))
+            if b is None:
+                out.unknown(a, e - a)
+            elif b + n > self.blocks:
+                raise RettungError(tr("Die Datenzuordnung ist beschädigt."))
+            else:
+                out.extents.append(Extent(a, self.start + b * self.cluster, e - a))
             pos = e
         return out
 

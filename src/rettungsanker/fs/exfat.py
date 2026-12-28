@@ -44,27 +44,28 @@ class ExFat(FileSystem):
     def _at(self, c: int) -> int:
         return self.heap + (c - 2) * self.cluster
 
-    def _chain(self, first: int, count: int | None, contiguous: bool) -> list[int]:
+    def _chain(self, first: int, count: int | None, contiguous: bool) -> tuple[list[int], bool]:
+        """-> (Cluster, vollständig?). Ist die Zuordnungstabelle mittendrin unlesbar, zählt, was bis dahin bekannt ist."""
         if contiguous and count is not None:
-            return list(range(max(first, 2), min(first + count, self.clusters + 2)))
+            return list(range(max(first, 2), min(first + count, self.clusters + 2))), True
         out, seen, c = [], set(), first
         while 2 <= c < self.clusters + 2 and c not in seen and (count is None or len(out) < count):
             out.append(c)
             seen.add(c)
             if count is None or len(out) < count:
-                c = struct.unpack("<I", self.meta(self.fat_at + c * 4, 4, "FAT"))[0]
-        return out
+                try:
+                    c = struct.unpack("<I", self.meta(self.fat_at + c * 4, 4, "FAT"))[0]
+                except Unreadable:
+                    return out, False
+        return out, True
 
-    def _clusters(self, node: Node, count: int | None) -> tuple[list[int], str]:
-        """Cluster eines Eintrags und ein Hinweis, falls ihre Lage nur vermutet ist"""
+    def _clusters(self, node: Node, count: int | None) -> tuple[list[int], bool, str]:
+        """-> (Cluster eines Eintrags, vollständig?, Hinweis, falls ihre Lage nur vermutet ist)"""
         first, _, contiguous, _ = node.key                 # type: ignore[misc]
-        if contiguous or not node.deleted:
-            return self._chain(first, count, contiguous), ""
-        try:                                               # Löschen lässt die Kette stehen; sie stimmt, bis jemand den Platz neu vergibt
-            chain = self._chain(first, count, False)
-        except Unreadable:
-            chain = []
-        return (chain, "") if len(chain) == count else (self._chain(first, count, True), tr("Lage nach dem Löschen geschätzt"))
+        chain, whole = self._chain(first, count, contiguous)
+        if contiguous or not node.deleted or len(chain) == count:   # Löschen lässt die Kette stehen; sie stimmt, bis jemand den Platz neu vergibt
+            return chain, whole, ""
+        return *self._chain(first, count, True), tr("Lage nach dem Löschen geschätzt")
 
     def root(self) -> Node:
         return Node(0, "", True, key=(self.root_cluster, None, False, 0))
@@ -72,14 +73,15 @@ class ExFat(FileSystem):
     def _entries(self, node: Node) -> Iterator[tuple[int, bytes] | None]:
         """32-Byte-Einträge mit ihrer Position; None steht für einen unlesbaren Teil."""
         size = node.key[1]                                 # type: ignore[index]
-        for c in self._clusters(node, None if size is None else -(-size // self.cluster))[0]:
-            try:
-                raw = self.meta(self._at(c), self.cluster, tr("Ordner"))
-            except Unreadable:
+        chain, whole, _ = self._clusters(node, None if size is None else -(-size // self.cluster))
+        for at, raw in ((a, d) for c in chain for a, d in self.pieces(self._at(c), self.cluster, tr("Ordner"))):
+            if raw is None:
                 yield None
                 continue
             for o in range(0, len(raw), 32):
-                yield self.start + self._at(c) + o, raw[o:o + 32]
+                yield self.start + at + o, raw[o:o + 32]
+        if not whole:
+            yield None
 
     def _scan(self, node: Node, deleted: bool) -> Listing:
         out, damaged, group = [], 0, []
@@ -136,18 +138,18 @@ class ExFat(FileSystem):
             mtime = local.replace(tzinfo=dt.timezone(dt.timedelta(minutes=15 * quarter))).timestamp()
         return Node(group[0][0], name, is_dir, 0 if is_dir else size, mtime, gone, key=(first, size, bool(stream[1] & 2), valid))
 
-    def listdir(self, node: Node) -> Listing:
+    def _listdir(self, node: Node) -> Listing:
         r = self._scan(node, False)
         r.nodes.sort(key=lambda n: (not n.is_dir, n.name.casefold()))
         return r
 
-    def layout(self, node: Node) -> Layout:
+    def _layout(self, node: Node) -> Layout:
         _, size, _, valid = node.key                       # type: ignore[misc]
         if not size:
             return Layout(0, inline=b"")
         need = -(-size // self.cluster)
-        chain, note = self._clusters(node, need)
-        if len(chain) < need:
+        chain, whole, note = self._clusters(node, need)
+        if whole and len(chain) < need or not chain:
             raise Unreadable(tr("Die Clusterkette der Datei ist unvollständig"))
         out, pos = Layout(size, note=note), 0
         for a, n in runs(chain):
@@ -158,6 +160,7 @@ class ExFat(FileSystem):
             if real < length:
                 out.extents.append(Extent(pos + real, HOLE, length - real))
             pos += length
+        out.unknown(pos, min(size, valid) - pos)
         return out
 
     def used(self) -> list[tuple[int, int]] | None:
@@ -166,7 +169,7 @@ class ExFat(FileSystem):
         import numpy as np
         first, size = self._bitmap
         try:
-            raw = b"".join(self.meta(self._at(c), self.cluster, tr("Belegungskarte")) for c in self._chain(first, -(-size // self.cluster), True))
+            raw = b"".join(self.meta(self._at(c), self.cluster, tr("Belegungskarte")) for c in self._chain(first, -(-size // self.cluster), True)[0])
         except Unreadable:
             return None
         busy = np.flatnonzero(np.unpackbits(np.frombuffer(raw[:size], np.uint8), bitorder="little")[:self.clusters]) + 2

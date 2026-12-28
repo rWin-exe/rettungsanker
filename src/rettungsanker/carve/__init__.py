@@ -13,7 +13,7 @@ import numpy as np
 
 from ..core.reader import Reader
 from ..core.source import BLOCK
-from ..fs.base import Extent, Layout, Node
+from ..fs.base import FOUND, Extent, Layout, Node
 
 WINDOW = 4 << 20
 LIMIT = 4 << 30
@@ -313,4 +313,4 @@ def search(reader: Reader, areas: list[tuple[int, int]] | None = None, *, kinds:
 def as_file(f: Find, tr: Callable[[str], str]) -> tuple[str, Node, Layout]:
     """Fund als Datei für die gewöhnliche Rettung beschreiben. tr: Session.tr, denn beim Fortsetzen muss derselbe Fund wieder genauso heißen"""
     name = f"{f.offset // BLOCK:010d}{'' if f.sure else tr(' (Länge geschätzt)')}.{f.ext}"
-    return f"{tr('Ohne Verzeichnis')}/{f.ext}/{name}", Node(-f.offset - 1, name, False, f.size, key="fund"), Layout(f.size, [Extent(0, f.offset, f.size)])
+    return f"{tr('Ohne Verzeichnis')}/{f.ext}/{name}", Node(-f.offset - 1, name, False, f.size, key=FOUND), Layout(f.size, [Extent(0, f.offset, f.size)])

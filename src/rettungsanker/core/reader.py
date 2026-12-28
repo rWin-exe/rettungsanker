@@ -7,14 +7,15 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from itertools import groupby, islice
 from pathlib import Path
 
 from ..errors import MediumError, SourceGone, Unreadable
 from ..language import tr
 from .blockmap import CHUNK_FAILED, FIRST_BAD, OK, UNTRIED, BlockMap
-from .gaps import Gap, clip, normalize
+from .gaps import Gap, clip, normalize, total
 from .source import BLOCK, Source
 from .store import BlockStore, PartialStore
 
@@ -57,6 +58,10 @@ class Reader:
         self.map.load(db)
         self.store, self.model = BlockStore(folder / "bloecke.dat", db), SpeedModel()
         self.partial = PartialStore(db, self.map.blocks)
+        self.requests = 0                                  # Zugriffe auf die Quelle
+        self.retried = self.gained = 0                     # Bytes, die schon einmal gescheitert waren: noch einmal versucht, davon nachgeholt
+        self.rounds = 0                                    # Wiederholungsrunden bisher
+        self._spent: set[int] | None = None                # in dieser Runde schon versuchte Stücke der Verwaltungsdaten; None außerhalb einer Runde
         self._dead = 0                                     # Stücke, in denen auch einzeln kein Sektor lesbar war
         self._saved = time.monotonic()
 
@@ -72,8 +77,19 @@ class Reader:
             self._singles(a, n)
         if retry:
             for a, n in list(self.map.runs(first, count, lambda s: (s >= FIRST_BAD) & (s < OK))):
-                if self.source.retryable(a * BLOCK, min(n * BLOCK, self.size - a * BLOCK)):
-                    self._singles(a, n, fine=True)
+                self._again(a, n)
+
+    def _again(self, first: int, count: int) -> None:
+        """Gescheiterte Stücke noch einmal versuchen und die Ausbeute festhalten"""
+        assert self.source is not None
+        if not self.source.retryable(first * BLOCK, min(count * BLOCK, self.size - first * BLOCK)):
+            return
+        before = total(self._missing_bytes(first, count))
+        try:
+            self._singles(first, count, fine=True)
+        finally:                                           # auch wenn der Anwender mittendrin anhält
+            self.retried += before
+            self.gained += before - total(self._missing_bytes(first, count))
 
     def attempt(self, first: int, count: int, *, fine: bool = False) -> bool:
         """Genau ein Leseversuch; ein gescheiterter größerer Bereich wird nur vorgemerkt (für den Abbild-Modus)."""
@@ -161,6 +177,7 @@ class Reader:
         want = min(count * BLOCK, self.size - first * BLOCK)
         while True:
             self.tick()
+            self.requests += 1
             try:
                 data = self.source.read(first * BLOCK, want)
                 if len(data) < want:                      # hier endet die Quelle früher als angegeben
@@ -273,18 +290,38 @@ class Reader:
             missing.append((max(offset, self.size), offset + length))
         return clip(normalize(missing), offset, offset + length)
 
-    def meta(self, offset: int, length: int, what: str = "", tries: int = 2) -> bytes:
+    @contextmanager
+    def another_round(self) -> Iterator[None]:
+        """Wiederholungsrunde: Jedes gescheiterte Stück der Verwaltungsdaten bekommt darin einen weiteren Versuch. Sonst gäbe die Rettung
+        eine Datei für immer auf, deren Eintrag oder Ordner nur in den ersten beiden Versuchen unlesbar war."""
+        self.rounds, self._spent = self.rounds + 1, set()
+        try:
+            yield
+        finally:
+            self._spent = None
+
+    def insist(self, offset: int, length: int) -> None:
+        """Verwaltungsdaten holen. Unlesbares wird gleich ein zweites Mal versucht, danach einmal je Wiederholungsrunde."""
+        self.fetch(offset, length)
+        if self.source is None or length <= 0:
+            return
+        first, count = offset // BLOCK, -(-(offset + length) // BLOCK) - offset // BLOCK
+        if self._spent is None:
+            for a, n in list(self.map.runs(first, count, lambda s: s == FIRST_BAD)):
+                self._again(a, n)
+            return
+        for a, n in list(self.map.runs(first, count, lambda s: (s >= FIRST_BAD) & (s < OK))):
+            for block in range(a, a + n):
+                if block not in self._spent:
+                    self._spent.add(block)
+                    self._again(block, 1)
+
+    def meta(self, offset: int, length: int, what: str = "") -> bytes:
         """Verwaltungsdaten vollständig liefern oder Unreadable auslösen."""
         what = what or tr("Verwaltungsdaten")
         if offset < 0:                                     # verfälschter Verweis
             raise Unreadable(what, offset, length)
-        first, count = offset // BLOCK, -(-(offset + length) // BLOCK) - offset // BLOCK
-        self.fetch(offset, length)
-        for _ in range(tries - 1):
-            state = self.map.view(first, count)
-            if (state == OK).all() or self.source is None or bool((state[state != OK] >= FIRST_BAD + tries - 1).all()):
-                break
-            self.fetch(offset, length, retry=True)
+        self.insist(offset, length)
         data, gaps = self.get(offset, length)
         if gaps or len(data) < length:
             raise Unreadable(what, offset, length)

@@ -1,13 +1,12 @@
 """Dateisysteme: NTFS, FAT12/16/32, exFAT, ext2/3/4."""
 from __future__ import annotations
 
-import struct
 from collections.abc import Iterator
 
 from ..core.reader import Reader
 from ..errors import RettungError, Unreadable
 from ..language import tr
-from .base import Extent, FileSystem, Layout, Listing, Node, load_file, read_file
+from .base import BROKEN, Extent, FileSystem, Layout, Listing, Node, load_file, read_file
 
 __all__ = ["Extent", "FileSystem", "Layout", "Listing", "Node", "load_file", "open_fs", "probe", "read_file", "recognised"]
 
@@ -75,7 +74,7 @@ def open_fs(reader: Reader, start: int, size: int) -> FileSystem:
             return cls(reader, start, size)
         except RettungError as e:
             error = error or e
-        except (Unreadable, struct.error, ValueError, IndexError, ArithmeticError) as e:
+        except (Unreadable, *BROKEN) as e:
             if error is None:
                 error = RettungError(tr("Der Anfang des Dateisystems ({}) ist so stark beschädigt, dass es sich nicht öffnen lässt.", cls.kind))
                 error.__cause__ = e

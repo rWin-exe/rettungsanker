@@ -33,7 +33,7 @@ from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
 from rettungsanker.errors import Cancelled, RettungError, SafetyError, TargetError, Unreadable
 from rettungsanker.fs import open_fs
 from rettungsanker.fs.base import Layout, Listing, Node
-from rettungsanker.fs.ntfs import fixup, runlist
+from rettungsanker.fs.ntfs import Ntfs, fixup, runlist
 from rettungsanker.fs.partition import find_volumes
 
 
@@ -378,6 +378,285 @@ class Verzeichnisse(Haertefall):
         self.assertIsNone(fs.used(), "die Belegungskarte zählt hier Bündel statt Blöcke")
         with self.assertRaisesRegex(RettungError, "verschlüsselt"):
             fs.layout(match(fs, "liesmich.txt")[0][1])
+
+
+class Teilschaeden(Haertefall):
+    """Eine kaputte Stelle in den Verwaltungsdaten kostet nur, was dort steht, nicht den ganzen Ordner oder die ganze Datei."""
+
+    def test_fat_ordner_verliert_nur_die_kaputte_stelle(self):
+        """FAT-Ordner füllen ganze Cluster, der Hauptordner bei FAT16 liegt am Stück. Früher ging mit einer Stelle alles verloren."""
+        names = [f"D{i:04d}.TXT" for i in range(512)]
+        entry = lambda n, c: n.replace(".", " " * (12 - len(n))).encode()[:11] + bytes([0x20]) + bytes(14) + struct.pack("<HI", c, 5)
+        for kind, sectors, total in (("FAT16", 8, 65000), ("FAT32", 64, 70000 * 64)):     # Cluster zu 4 und 32 KB
+            table = b"".join(entry(n, 3) for n in names)
+            fat = 80 if kind == "FAT16" else 560
+            boot = bytearray(512)
+            struct.pack_into("<HBHBHHBH", boot, 11, 512, sectors, 32, 1, 512 if kind == "FAT16" else 0, total if total < 65536 else 0, 0xF8, fat if kind == "FAT16" else 0)
+            struct.pack_into("<I", boot, 32, total)
+            if kind == "FAT32":
+                struct.pack_into("<IHHI", boot, 36, fat, 0, 0, 2)
+            boot[510:] = b"\x55\xaa"
+            disk = bytearray(4 << 20)
+            disk[:512] = boot
+            start = (32 + fat) * 512
+            disk[start:start + len(table)] = table
+            if kind == "FAT32":
+                struct.pack_into("<3I", disk, 32 * 512, 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF)
+            fs = open_fs(self.reader(disk), 0, total * 512)
+            self.assertEqual((fs.kind, len(fs.listdir(fs.root()).nodes)), (kind, 512))
+            block = start // BLOCK + 1
+            fs = open_fs(self.reader(disk, {block}), 0, total * 512)
+            listing = fs.listdir(fs.root())
+            gone = range((block * BLOCK - start) // 32, ((block + 1) * BLOCK - start) // 32)
+            self.assertEqual({n.name for n in listing.nodes}, {n for i, n in enumerate(names) if i not in gone}, kind)
+            self.assertEqual(listing.damaged, 1)
+
+    def test_exfat_ordner_verliert_nur_die_kaputte_stelle(self):
+        """Speicherkarten mit exFAT haben meist Cluster zu 32 oder 128 KB. Ein einziger davon ist oft die ganze Liste."""
+        disk, names = bytearray(4 << 20), [f"IMG_{i:04d}.JPG" for i in range(341)]
+        disk[3:11] = b"EXFAT   "
+        struct.pack_into("<QIIIII", disk, 72, len(disk) // 512, 64, 64, 128, 100, 2)      # Zuordnungstabelle ab Sektor 64, Daten ab 128, Hauptordner in Cluster 2
+        disk[108:110] = bytes([9, 6])                                # 512 Bytes je Sektor, 64 Sektoren je Cluster
+        struct.pack_into("<I", disk, 64 * 512 + 8, 0xFFFFFFFF)
+        table = b"".join(bytes([0x85, 2]) + bytes(30) + bytes([0xC0, 3, 0, len(n)]) + bytes(4) + struct.pack("<QIIQ", 5, 0, 3, 5) + b"\xc1\0" + n.encode("utf-16le").ljust(30, b"\0") for n in names)
+        disk[128 * 512:128 * 512 + len(table)] = table
+        fs = open_fs(self.reader(disk), 0, len(disk))
+        self.assertEqual((fs.cluster, [n.name for n in fs.listdir(fs.root()).nodes]), (32768, names))
+        listing = open_fs(self.reader(disk, {17}), 0, len(disk)).listdir(fs.root())
+        self.assertEqual((len(listing.nodes), listing.damaged), (341 - 44, 1), "nur die 128 Einträge der kaputten Stelle und zwei angeschnittene fehlen")
+
+    def partial(self, data, bad, name="groß.bin", size=None):
+        """Rettung, bei der die Stücke bad unlesbar sind -> (Zustand, fehlende Bytes, Inhalt, Hinweis)"""
+        (self.tmp / "q.img").write_bytes(data)
+        with Recovery.start(str(self.tmp / "q.img"), self.tmp) as r:
+            r.source = r.reader.source = FaultySource(r.source, bad)
+            fs = r.open_volume(r.volumes()[0])
+            r.rescue_files([("", fs.root())], Policy(retries=1))
+            state, missing, out, note = r.session.db.execute("SELECT zustand, fehlt, ausgabe, hinweis FROM dateien WHERE pfad = ?", (name,)).fetchone()
+            return state, missing, Path(out).read_bytes() if out else b"", note, r
+
+    def test_ext_mit_unlesbarem_indirektem_block(self):
+        data, want = fixture("ext2"), inhalt()["groß.bin"]
+        fs = open_fs(self.reader(data), 0, len(data))
+        i = fs.inode(match(fs, "groß.bin")[0][1].id)
+        block = struct.unpack_from("<15I", i, 40)[12] * fs.cluster // BLOCK       # einfach indirekter Block
+        state, missing, got, note, _ = self.partial(data, {block})
+        first = 12 * fs.cluster
+        self.assertEqual((state, got[:first]), ("lücken", want[:first]))
+        self.assertIn("Zuordnung", note)
+        known = missing + sum(a == b for a, b in zip(got, want))
+        self.assertGreaterEqual(known, len(want), "was als vorhanden gilt, muss stimmen")
+        self.assertLess(missing, len(want) - first + 1)
+
+    def test_ext4_mit_unlesbarem_zweig(self):
+        """Baum mit zwei Zweigen: Fehlt einer, bleibt der andere erhalten."""
+        data = fixture("ext4")
+        fs = open_fs(self.reader(data), 0, len(data))
+        node = match(fs, "groß.bin")[0][1]
+        old = fs._map(fs.inode(node.id), node.size)
+        self.assertEqual(len(old), 1)
+        _, count, first = old[0]
+        g, k = divmod(node.id - 1, fs.inodes_per_group)
+        at = struct.unpack_from("<I", fs._descriptor(g), 8)[0] * fs.cluster + k * fs.inode_size + 40
+        free = [b for b in range(fs.blocks - 1, 0, -1) if not any(data[b * fs.cluster:(b + 1) * fs.cluster]) and b * fs.cluster // BLOCK != 0][:2 * BLOCK // fs.cluster + 8]
+        leaves = [free[0], next(b for b in free if b * fs.cluster // BLOCK != free[0] * fs.cluster // BLOCK)]
+        half = count // 2
+        for leaf, f, n in ((leaves[0], 0, half), (leaves[1], half, count - half)):
+            struct.pack_into("<HHHHI", data, leaf * fs.cluster, 0xF30A, 1, 4, 0, 0)
+            struct.pack_into("<IHHI", data, leaf * fs.cluster + 12, f, n, 0, first + f)
+        struct.pack_into("<HHHHI", data, at, 0xF30A, 2, 4, 1, 0)
+        struct.pack_into("<IIHH", data, at + 12, 0, leaves[0], 0, 0)
+        struct.pack_into("<IIHH", data, at + 24, half, leaves[1], 0, 0)
+        want = inhalt()["groß.bin"]
+        self.assertEqual(self.partial(data, set())[:3], ("vollständig", 0, want))
+        state, missing, got, _, _ = self.partial(data, {leaves[1] * fs.cluster // BLOCK})
+        cut = half * fs.cluster
+        self.assertEqual((state, missing, got), ("lücken", len(want) - cut, want[:cut] + bytes(len(want) - cut)))
+
+    def test_fat_mit_unlesbarer_zuordnung(self):
+        """Beide Kopien der Zuordnungstabelle sind an derselben Stelle unlesbar, die Datei beginnt aber davor."""
+        files = {"lang.bin": random.Random(1).randbytes(6 << 20), "kurz.txt": b"kurz"}
+        spots = practice.build(self.tmp / "f.img", files)
+        data = (self.tmp / "f.img").read_bytes()
+        fs = open_fs(self.reader(data), 0, len(data))
+        blocks = [(fs.fat_at + i * fs.fat_sectors * fs.sector) // BLOCK + 1 for i in range(2)]
+        first = max(b * BLOCK - fs.fat_at - i * fs.fat_sectors * fs.sector for i, b in enumerate(blocks)) // 4   # erster Eintrag, der in beiden Kopien fehlt
+        self.assertEqual(len(spots["lang.bin"]), 1536)
+        state, missing, got, _, _ = self.partial(data, set(blocks), "lang.bin")
+        cut = (first - match(fs, "lang.bin")[0][1].key + 1) * fs.cluster
+        self.assertEqual((state, len(got) - missing, got[:cut], any(got[cut:])), ("lücken", cut, files["lang.bin"][:cut], False))
+
+    def test_ntfs_mit_unlesbarem_erweiterungseintrag(self):
+        """Stark zerstückelte Dateien verteilen ihre Zuordnung auf mehrere Einträge. Fehlt einer, bleibt der Rest."""
+        data = fixture("ntfs")
+        fs = open_fs(self.reader(data), 0, len(data))
+        node = match(fs, "groß.bin")[0][1]
+        real, cut = Ntfs._collect, 30
+
+        def split(self, n, rec, lost=None):
+            """So, als stünde die zweite Hälfte der Zuordnung in einem unlesbaren Eintrag"""
+            attrs = real(self, n, rec, lost)
+            if n == node.id:
+                a = next(a for a in attrs if a.type == 0x80)
+                (vcn, _, lcn), = a.runs
+                a.runs = [(vcn, cut, lcn)]
+                if lost is None:
+                    raise Unreadable("Dateieintrag")
+                lost.append(99)
+            return attrs
+        want = inhalt()["groß.bin"]
+        with mock.patch.object(Ntfs, "_collect", split):
+            state, missing, got, _, _ = self.partial(data, set())
+        keep = cut * fs.cluster
+        self.assertEqual((state, missing, got), ("lücken", len(want) - keep, want[:keep] + bytes(len(want) - keep)))
+
+    def test_spaeter_lesbare_zuordnung_wird_nachgeholt(self):
+        data, want = fixture("ext2"), inhalt()["groß.bin"]
+        fs = open_fs(self.reader(data), 0, len(data))
+        block = struct.unpack_from("<15I", fs.inode(match(fs, "groß.bin")[0][1].id), 40)[12] * fs.cluster // BLOCK
+        (self.tmp / "q.img").write_bytes(data)
+        with Recovery.start(str(self.tmp / "q.img"), self.tmp) as r:
+            r.source = r.reader.source = FaultySource(r.source, {block})
+            root = r.open_volume(r.volumes()[0]).root()
+            r.rescue_files([("", root)], Policy(retries=0))
+            state = lambda: r.session.db.execute("SELECT zustand FROM dateien WHERE pfad = 'groß.bin'").fetchone()[0]
+            self.assertEqual(state(), "lücken")
+            r.source.bad.clear()
+            r.rescue_files([], Policy(retries=1))
+            self.assertEqual(state(), "vollständig")
+            self.assertEqual((r.session.folder / "1_Vollständig/groß.bin").read_bytes(), want)
+
+
+class Wiederholungen(Haertefall):
+    def lost(self):
+        """Laufwerk, bei dem ein Dateieintrag unlesbar ist -> (Rettung, Stück, Pfad)"""
+        (self.tmp / "q.img").write_bytes(fixture("ntfs"))
+        r = Recovery.start(str(self.tmp / "q.img"), self.tmp)
+        fs = open_fs(self.reader(fixture("ntfs")), 0, 12 << 20)
+        block = (fs.start + fs._record_offset(match(fs, "groß.bin")[0][1].id)) // BLOCK
+        r.source = r.reader.source = FaultySource(r.source, {block})
+        self.assertGreater(len(r.open_volume(r.volumes()[0]).listdir(r.fs.root()).nodes), 5)
+        return r, block
+
+    def state(self, r, path="groß.bin"):
+        return r.session.db.execute("SELECT zustand FROM dateien WHERE pfad = ?", (path,)).fetchone()[0]
+
+    def test_unlesbare_dateieintraege_werden_erneut_versucht(self):
+        """Früher bekam ein Dateieintrag insgesamt nur zwei Versuche, egal wie viele Runden folgten."""
+        r, block = self.lost()
+        attempts = lambda: sum(o == block * BLOCK and n == BLOCK for o, n in r.source.log)
+        with r:
+            r.rescue_files([("", r.fs.root())], Policy(retries=0))
+            self.assertEqual((self.state(r), attempts()), ("nicht gefunden", 2))
+            r.rescue_files([], Policy(retries=4, min_yield=-1))
+            self.assertEqual((self.state(r), attempts()), ("nicht gefunden", 6), "je Runde ein weiterer Versuch")
+            r.source.bad.clear()
+            r.rescue_files([], Policy(retries=1))
+            self.assertEqual(self.state(r), "vollständig")
+
+    def test_gezieltes_nachlesen_nicht_gefundener_dateien(self):
+        """Lief früher bis zum Ende der Zeit im Leerlauf, ohne ein einziges Mal zu lesen."""
+        r, block = self.lost()
+        with r, mock.patch.object(rescue, "PAUSE", 0.01):
+            r.rescue_files([("", r.fs.root())], Policy(retries=0))
+            real, left = r.source.read, [12]
+
+            def read(offset, length):
+                left[0] -= offset == block * BLOCK
+                if not left[0]:
+                    r.source.bad.clear()
+                return real(offset, length)
+            r.source.read = read
+            FileRescue(r.session, r.reader, r.fs).focus(["groß.bin"], 0.5)
+            self.assertEqual(self.state(r), "vollständig")
+
+    def test_nachlesen_endet_wenn_es_nichts_zu_versuchen_gibt(self):
+        r, block = self.lost()
+        with r:
+            r.rescue_files([("", r.fs.root())], Policy(retries=0))
+            r.reader.source = None
+            start = time.monotonic()
+            FileRescue(r.session, r.reader, r.fs).focus(["groß.bin"], 5)
+            self.assertLess(time.monotonic() - start, 2)
+
+    def test_neu_gefundene_dateien_zaehlen_nicht_als_verlust(self):
+        """Wird in einer Wiederholung ein Ordner lesbar, kommen Dateien mit neuen Lücken dazu. Das galt als negative Ausbeute und beendete die Rettung."""
+        files = practice.contents()
+        spots = practice.build(self.tmp / "q.img", files)
+        data = (self.tmp / "q.img").read_bytes()
+        fs = open_fs(self.reader(data), 0, len(data))
+        folder = (fs.start + fs._at(match(fs, "Dokumente")[0][1].key)) // BLOCK
+        diary = spots["Dokumente/Tagebuch.txt"]
+        lines = []
+        with Recovery.start(str(self.tmp / "q.img"), self.tmp, on_log=lambda level, text: lines.append(text)) as r:
+            source = r.source = r.reader.source = FaultySource(r.source, {folder, *diary[2:6]})
+            fs = r.open_volume(r.volumes()[0])
+            real, seen = source.read, [0]
+
+            def read(offset, length):
+                seen[0] += offset == folder * BLOCK and length == BLOCK
+                if seen[0] == 3:                                     # der Ordner kommt in der zweiten Runde zurück, das Tagebuch erst später
+                    source.bad.discard(folder)
+                if "Durchgang 2:" in " ".join(lines):
+                    source.bad.clear()
+                return real(offset, length)
+            source.read = read
+            r.rescue_files([("", fs.root())], Policy(retries=3))
+            self.assertEqual({z for z, in r.session.db.execute("SELECT zustand FROM dateien")}, {"vollständig"})
+            self.assertEqual((r.session.folder / "1_Vollständig/Dokumente/Tagebuch.txt").read_bytes(), files["Dokumente/Tagebuch.txt"])
+        self.assertNotIn("-", " ".join(x for x in lines if x.startswith("Durchgang")))
+
+    def test_nur_neues_wird_geschrieben(self):
+        """Eine große Datei mit einer kaputten Stelle wurde bei jedem Versuch ganz neu auf das Ziel geschrieben."""
+        content = random.Random(3).randbytes(200 * BLOCK)
+        s, r = self.rescued({"film.bin": content}, {("film.bin", 20), ("film.bin", 90)})
+        out = Path(s.db.execute("SELECT ausgabe FROM dateien").fetchone()[0])
+        written, real = [], rescue.read_file
+
+        def read_file(*a, **k):
+            for at, data, gaps in real(*a, **k):
+                written.append(len(data))
+                yield at, data, gaps
+        job = lambda: FileRescue(s, r, Speicher(r, {"film.bin": content}), policy=Policy(retries=1, min_yield=-1))
+        with mock.patch.object(rescue, "read_file", read_file):
+            job().run()
+            self.assertEqual(sum(written), 0, "nichts Neues, also auch nichts zu schreiben")
+            at = json.loads(s.db.execute("SELECT lage FROM dateien").fetchone()[0])["extents"][0][1] // BLOCK
+            r.source.bad.discard(at + 20)
+            job().run()
+            self.assertEqual(sum(written), BLOCK, "nur die nachgeholte Stelle")
+            self.assertEqual(out.read_bytes(), content[:90 * BLOCK] + bytes(BLOCK) + content[91 * BLOCK:])
+            self.assertEqual(s.db.execute("SELECT zustand, fehlt FROM dateien").fetchone(), ("lücken", BLOCK))
+            r.source.bad.clear()
+            out.write_bytes(b"vom Anwender verpfuscht")               # was als vollständig gilt, wird immer ganz geschrieben
+            job().run()
+        line, = report.lines(s)
+        self.assertEqual((line.state, Path(line.file).read_bytes()), ("vollständig", content))
+
+    def test_nach_einem_abbruch_wird_ganz_geschrieben(self):
+        """Der Stand kennt schon mehr, als in der Datei steht: Angehalten zwischen Lesen und Schreiben"""
+        content = random.Random(3).randbytes(40 * BLOCK)
+        s, r = self.rescued({"film.bin": content}, {("film.bin", 5), ("film.bin", 9)})
+        at = json.loads(s.db.execute("SELECT lage FROM dateien").fetchone()[0])["extents"][0][1] // BLOCK
+        r.source.bad.discard(at + 5)
+        r.fetch((at + 5) * BLOCK, BLOCK, retry=True)
+        FileRescue(s, r, Speicher(r, {"film.bin": content}), policy=Policy(retries=1)).run()
+        line, = report.lines(s)
+        self.assertEqual((line.missing, Path(line.file).read_bytes()), (BLOCK, content[:9 * BLOCK] + bytes(BLOCK) + content[10 * BLOCK:]))
+
+    def test_abgebrochene_vollsuche_zaehlt_nicht(self):
+        """Nach einer angehaltenen Suche stand ihr halbes Ergebnis beim nächsten Mal als ganzes da."""
+        data = fixture("ntfs")
+        fs, left = open_fs(self.reader(data), 0, len(data)), [1]
+
+        def tick():
+            left[0] -= 1
+            if left[0] < 0:
+                raise Cancelled
+        fs.records = 1000                                            # sonst käme tick nur einmal an die Reihe
+        with self.assertRaises(Cancelled):
+            list(fs.deleted(tick))
+        self.assertIn("gelöscht.bin", [n.name for _, n in fs.deleted()])
 
 
 class AlteNamen(Haertefall):
@@ -815,7 +1094,7 @@ class Geloescht(Haertefall):
                     at -= 32
                     if data[at + 11] != 0x0F:
                         break
-                for c in fs._chain(n.key, 1 << 20):
+                for c in fs._chain(n.key, 1 << 20)[0]:
                     for i in range(fs.fats):
                         struct.pack_into("<I", data, fs.fat_at + i * fs.fat_sectors * fs.sector + 4 * c, 0)
         path.write_bytes(data)
@@ -1031,6 +1310,19 @@ class BeschaedigteSitzung(Haertefall):
         self.assertNotIn("Traceback", text)
         with Session(folder):
             pass
+
+    def test_kaputte_lagebeschreibung_betrifft_nur_eine_datei(self):
+        practice.build(self.tmp / "x.img")
+        with Recovery.start(str(self.tmp / "x.img"), self.tmp) as r:
+            with mock.patch.object(FileRescue, "_round"):            # nur die Dateiliste
+                r.rescue_files([("", r.open_volume(r.volumes()[0]).root())])
+            r.session.db.execute("UPDATE dateien SET lage = '{kaputt' WHERE pfad LIKE '%Tagebuch%'")
+            node = json.dumps({"id": -5, "name": "0001.jpg", "is_dir": False, "key": "fund"})
+            r.session.db.execute("INSERT INTO dateien (pfad, knoten, groesse, zustand, lage) VALUES ('Ohne Verzeichnis/0001.jpg', ?, 5, 'offen', '{kaputt')", (node,))
+            r.rescue_files([], Policy(retries=0))
+            states = dict(r.session.db.execute("SELECT pfad, zustand FROM dateien"))
+            self.assertEqual(states.pop("Ohne Verzeichnis/0001.jpg"), "nicht rettbar", "ihre Lage steht nirgends sonst")
+            self.assertEqual(set(states.values()), {"vollständig"}, "die Lage steht noch auf dem Laufwerk")
 
     def test_kaputte_dateiangaben_halten_den_rest_nicht_auf(self):
         s, r = self.rescued({"a.txt": b"hallo welt"}, {})

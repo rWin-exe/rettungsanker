@@ -15,7 +15,7 @@ from typing import BinaryIO
 
 from ..errors import NotStored, RettungError, TargetError, Unreadable
 from ..fs import open_fs
-from ..fs.base import ONLINE, Extent, FileSystem, Layout, Node, Unit, find_gaps, read_file
+from ..fs.base import FOUND, ONLINE, Extent, FileSystem, Layout, Node, Unit, find_gaps, read_file
 from ..language import os_error, tr
 from . import gaps as gp
 from .reader import Reader
@@ -26,6 +26,7 @@ from .store import free_space, make_room, set_time, sync
 SKIP = {"desktop.ini", "thumbs.db", "pagefile.sys", "hiberfil.sys", "swapfile.sys"}
 OPEN, DONE, PARTIAL, LOST, FAILED = "offen", "vollständig", "lücken", "nicht gefunden", "nicht rettbar"
 GROUP = 64                                                # so viele Dateien werden gemeinsam auf das Ziel gesichert
+PAUSE = 1.0                                               # Mindestabstand (Sekunden) zwischen zwei Versuchen beim gezielten Nachlesen
 
 
 @dataclass(slots=True)
@@ -72,7 +73,7 @@ def _node(text: str) -> tuple[Node, int]:
 
 
 def _layout_json(x: Layout) -> str:
-    return json.dumps({"size": x.size, "note": x.note, "inline": base64.b64encode(x.inline).decode() if x.inline is not None else None,
+    return json.dumps({"size": x.size, "note": x.note, "partial": x.partial, "inline": base64.b64encode(x.inline).decode() if x.inline is not None else None,
                        "extents": [[e.file, e.source, e.length] for e in x.extents], "units": [[u.file, u.size, u.parts] for u in x.units]})
 
 
@@ -81,7 +82,7 @@ def load_layout(text: str) -> Layout:
     try:
         d = json.loads(text)
         return Layout(d["size"], [Extent(*e) for e in d["extents"]], base64.b64decode(d["inline"]) if d["inline"] is not None else None,
-                      [Unit(f, s, [tuple(p) for p in parts]) for f, s, parts in d["units"]], lznt1 if d["units"] else None, d["note"])
+                      [Unit(f, s, [tuple(p) for p in parts]) for f, s, parts in d["units"]], lznt1 if d["units"] else None, d["note"], d.get("partial", False))
     except (TypeError, ValueError, KeyError, binascii.Error, struct.error) as e:
         raise RettungError(tr("Die Lagebeschreibung einer Datei in der Sitzung ist beschädigt.")) from e
 
@@ -97,6 +98,8 @@ class FileRescue:
         self._busy: dict[int, list[gp.Gap]] = {}          # belegte Bereiche je Partition, für die Beurteilung gelöschter Dateien
         self._began, self._planned = time.monotonic(), 0.0
         self._written: list[tuple[BinaryIO, Path]] = []   # geschrieben, aber vielleicht noch nicht auf dem Laufwerk angekommen
+        self._stands: dict[int, int] = {}                 # Datei -> so viele Bytes fehlten beim letzten Schreiben
+        self._new = 0                                     # Dateien, die in diesem Durchgang zum ersten Mal gelesen wurden
         reader.before_save()                               # was ein früherer, angehaltener Durchgang noch nicht gesichert hat
         reader.before_save = self._settle
 
@@ -200,17 +203,18 @@ class FileRescue:
         self._began, self._planned = time.monotonic(), 0.0
         self._round(retry=False)
         for r in range(2, self.policy.retries + 2):
-            before = self._missing()
-            if not before and not self._count(LOST):
+            if not self._unfinished():
                 break
-            self.plan()
-            self._phase(tr("Kaputte Stellen erneut lesen"), r)
-            self._round(retry=True)
-            won = before - self._missing()
-            self.progress.recovered += max(0, won)
-            share = won / before if before else 0.0
+            tried, won, self._new = self.reader.retried, self.reader.gained, 0
+            with self.reader.another_round():
+                self.plan()
+                self._phase(tr("Kaputte Stellen erneut lesen"), r)
+                self._round(retry=True)
+            tried, won = self.reader.retried - tried, self.reader.gained - won
+            self.progress.recovered += won
+            share = won / tried if tried else 0.0
             self.session.log(tr("Durchgang {}: {} Stücke nachgeholt ({})", r, won // BLOCK, f"{share:.1%}"))
-            if share < self.policy.min_yield:
+            if share < self.policy.min_yield and not self._new:   # eben erst gefundene Dateien haben noch keine Wiederholung bekommen
                 self.session.log(tr("Weitere Wiederholungen lohnen sich nicht: zu geringe Ausbeute."))
                 break
         if n := self._count(ONLINE):
@@ -218,6 +222,10 @@ class FileRescue:
             self.session.log(tr("Nur online vorhanden: {}. Auf diesem Laufwerk liegt davon bloß ein Platzhalter, den Inhalt bekommst du beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive.", files(n)), "warnung")
         self._phase(tr("Fertig"), self.progress.round)
         self.reader.checkpoint()
+
+    def _unfinished(self) -> bool:
+        """Fehlt noch etwas: Teile einer Datei, eine ganze Datei oder ein Stück einer Ordnerliste, in dem weitere stehen können?"""
+        return bool(self._missing() or self._count(LOST) or self.db.execute("SELECT count(*) FROM ordner WHERE schaeden > 0").fetchone()[0])
 
     def _check_room(self) -> None:
         """Alles Gelesene liegt im Zwischenspeicher und noch einmal als fertige Datei auf dem Ziel."""
@@ -228,20 +236,24 @@ class FileRescue:
             self.session.log(tr("Der Platz auf dem Ziel reicht wahrscheinlich nicht: Gebraucht werden etwa {}, frei sind {}. Gerettet wird von der kleinsten zur größten Datei, bis das Ziel voll ist.", size(need), size(free)), "warnung")
 
     def focus(self, paths: Iterable[str], minutes: float) -> int:
-        """Wenige besonders wichtige Dateien immer wieder lesen (einzelne Stücke kommen erst nach vielen Versuchen)."""
-        end, wanted, won = time.monotonic() + minutes * 60, set(paths), 0
+        """Wenige besonders wichtige Dateien immer wieder lesen (einzelne Stücke kommen erst nach vielen Versuchen). -> nachgeholte Stücke"""
+        end, wanted, won = time.monotonic() + minutes * 60, set(paths), self.reader.gained
         self._phase(tr("Gezieltes Nachlesen"), self.progress.round + 1)
         while time.monotonic() < end:
             rows = [r for r in self._rows() if r[1] in wanted and r[2] in (PARTIAL, LOST)]
-            if not rows:
+            began, requests = time.monotonic(), self.reader.requests
+            with self.reader.another_round():
+                for row in rows:
+                    if time.monotonic() > end:
+                        break
+                    self._file(row, retry=True)
+            if self.reader.requests == requests:               # fertig, oder es gibt nichts mehr zu versuchen, etwa bei Lücken eines Abbilds
                 break
-            before = self._missing()
-            for row in rows:
-                if time.monotonic() > end:
-                    break
-                self._file(row, retry=True)
-            won += before - self._missing()
-        return won // BLOCK
+            self.progress.recovered = self.reader.gained - won
+            while time.monotonic() < min(began + PAUSE, end):  # dieselbe Stelle nicht tausendmal je Sekunde belasten
+                self.reader.tick()
+                time.sleep(0.05)
+        return (self.reader.gained - won) // BLOCK
 
     def _rows(self) -> list[tuple]:
         return self.db.execute("SELECT id, pfad, zustand, lage, ausgabe, knoten, groesse, fehlt FROM dateien ORDER BY groesse, pfad").fetchall()
@@ -252,39 +264,67 @@ class FileRescue:
                 self._file(row, retry=retry)
 
     def _file(self, row: tuple, *, retry: bool) -> None:
-        ident, path, state, layout_text, out, node_text, _, _ = row
+        ident, path, state, layout_text, out_text, node_text, _, missing = row
         self.progress.current = path
         self.reader.tick()
         self._refresh()
+        out = Path(out_text) if out_text else None
         try:
             node, part = _node(node_text)
-        except RettungError as e:
+            layout, new = self._located(node, part, layout_text, retry=retry)
+        except Unreadable as e:
+            self._state(ident, LOST, str(e))
+            return
+        except NotStored as e:
+            self._state(ident, ONLINE, str(e))
+            return
+        except RettungError as e:                              # betrifft nur diese eine Datei
             self._state(ident, FAILED, str(e))
             self.session.log(f"{path}: {e}", "warnung")
             return
-        if layout_text is None:
-            try:
-                layout = self._system(part).layout(node)
-            except Unreadable as e:
-                self._state(ident, LOST, str(e))
-                return
-            except NotStored as e:
-                self._state(ident, ONLINE, str(e))
-                return
-            except RettungError as e:
-                self._state(ident, FAILED, str(e))
-                self.session.log(f"{path}: {e}", "warnung")
-                return
+        if new:
             self.db.execute("UPDATE dateien SET lage = ?, groesse = ?, mtime = ? WHERE id = ?", (_layout_json(layout), layout.size, node.mtime, ident))
-        else:
-            layout = load_layout(layout_text)
         if node.deleted:
             layout.note = "; ".join(x for x in (layout.note, self._reused(layout, part)) if x)
+        self._new += state in (OPEN, LOST)
+        # Beim Wiederholen ändert sich an einer Datei meist gar nichts oder nur wenig. Sie jedes Mal ganz zu schreiben, belastet das Ziel und kostet Zeit, die dem Lesen fehlt.
+        before = self._gaps(layout) if state == PARTIAL and not new and out and out.exists() else None
+        if before is not None and self._stands.get(ident, missing) != gp.total(before):
+            before = None                                      # die Datei auf dem Ziel ist älter als der Stand: ganz schreiben
         for a, n in layout.ranges():
             self.reader.fetch(a, n, retry=retry)
             self._refresh()
-        self._write(ident, path, layout, node.mtime, Path(out) if out else None, state)
+        after = self._gaps(layout)
+        if before is None or not after or (layout.units and after != before):
+            self._write(ident, path, layout, node.mtime, out, state)
+        elif after != before:
+            assert out is not None
+            self._add_to(ident, out, layout, node.mtime, gp.subtract(before, after), gp.total(after))
+        self._stands[ident] = gp.total(after)
         self._planned += self._effort(1, layout.size)
+
+    def _located(self, node: Node, part: int, known: str | None, *, retry: bool) -> tuple[Layout, bool]:
+        """Lage einer Datei: gemerkt oder neu bestimmt. Neu auch dann, wenn die gemerkte beschädigt ist oder ein Teil davon noch fehlte. -> (Lage, neu?)"""
+        old = None
+        if known is not None:
+            try:
+                old = load_layout(known)
+            except RettungError:
+                if node.key == FOUND:                          # sie steht nirgends sonst
+                    raise
+        if old is not None and not (old.partial and retry):
+            return old, False
+        try:
+            layout = self._system(part).layout(node)
+        except Unreadable:
+            if old is None:
+                raise
+            return old, False
+        return layout, old is None or layout.extents != old.extents or layout.units != old.units
+
+    def _gaps(self, layout: Layout) -> list[gp.Gap]:
+        """Was von einer Datei noch fehlt. Gepackte müssten dafür entpackt werden; ob sich etwas geändert hat, zeigen auch die Bereiche auf dem Laufwerk."""
+        return find_gaps(self.reader, layout) if not layout.units else gp.normalize((a + x, a + y) for a, n in layout.ranges() for x, y in self.reader.gaps(a, n))
 
     def _reused(self, layout: Layout, part: int) -> str:
         """Hat das Dateisystem den Platz einer gelöschten Datei inzwischen neu vergeben? Dann ist ihr Inhalt dort überschrieben."""
@@ -323,7 +363,7 @@ class FileRescue:
                 self._state(ident, FAILED, tr("zu groß für das Dateisystem des Ziels (FAT32 speichert höchstens 4 GB je Datei)"))
                 self.session.log(tr("{}: zu groß für das Dateisystem des Ziels", path), "warnung")
                 return
-            raise TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}", os_error(e))) from e
+            raise self._unwritable(e) from e
         missing = gp.normalize(missing)
         if area != (wanted := DAMAGED if missing else COMPLETE):
             out = self.session.move(out, wanted, path)
@@ -335,6 +375,30 @@ class FileRescue:
         self._written.append((f, out))
         if len(self._written) >= GROUP:
             self._settle()
+
+    def _add_to(self, ident: int, out: Path, layout: Layout, mtime: float | None, spots: list[gp.Gap], missing: int) -> None:
+        """Nachgeholte Stellen in eine vorhandene, weiterhin unvollständige Datei eintragen"""
+        try:
+            f = open(out, "r+b")                               # noqa: SIM115 – wird erst nach dem gemeinsamen Sichern geschlossen
+            try:
+                for at, data, _ in read_file(self.reader, layout, within=spots):
+                    f.seek(at)
+                    f.write(data)
+                f.flush()
+            except BaseException:
+                f.close()
+                raise
+        except OSError as e:
+            raise self._unwritable(e) from e
+        set_time(out, mtime)
+        self.db.execute("UPDATE dateien SET fehlt = ?, hinweis = ? WHERE id = ?", (missing, layout.note, ident))
+        self._written.append((f, out))
+        if len(self._written) >= GROUP:
+            self._settle()
+
+    @staticmethod
+    def _unwritable(e: OSError) -> TargetError:
+        return TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}", os_error(e)))
 
     def _settle(self) -> None:
         """Geschriebene Dateien sicher auf das Ziel bringen. Gemeinsam geht das viel schneller, aber immer bevor der Stand gespeichert wird."""
