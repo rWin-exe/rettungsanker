@@ -70,9 +70,9 @@ def _volume(r: Recovery, a: Namespace, screen: Screen, *, show: bool = False) ->
             tr("Keine Partition gefunden. Mit 'suchen' lassen sich Dateien auch ohne Verzeichnis retten.")
         )
     if show:
-        for i, (v, fs, reason) in enumerate(found, 1):
-            kind = fs.kind if fs else tr("nicht lesbar ({})", reason)
-            screen.line(f"{i:3d}  {size(v.size):>9s}  {kind:10s} {v.label}")
+        for i, x in enumerate(found, 1):
+            kind = x.fs.kind if x.fs else tr("nicht lesbar ({})", x.reason)
+            screen.line(f"{i:3d}  {size(x.volume.size):>9s}  {kind:10s} {x.name}")
     if a.partition:
         wanted = found[a.partition - 1].fs if a.partition <= len(found) else None
         if not wanted:

@@ -39,6 +39,11 @@ class Opened(NamedTuple):
     fs: FileSystem | None
     reason: str = ""  # warum es nicht lesbar ist
 
+    @property
+    def name(self) -> str:
+        """Bezeichnung des Dateisystems, sonst die aus der Partitionstabelle. Dort heißt unter Windows meist jede gleich."""
+        return self.fs and self.fs.label or self.volume.label
+
 
 class Recovery:
     def __init__(

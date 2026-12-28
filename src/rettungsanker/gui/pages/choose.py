@@ -111,7 +111,7 @@ class DiagnosisPage(Page):
             add(tr("Betriebsstunden"), number(f.health.hours))
         for i, x in enumerate(f.partitions, 1):
             kind = x.fs.kind if x.fs else tr("nicht lesbar ({})", x.reason)
-            add(tr("Partition {}", i), " · ".join(filter(None, (size(x.volume.size), kind, x.volume.label))))
+            add(tr("Partition {}", i), " · ".join(filter(None, (size(x.volume.size), kind, x.name))))
         return more
 
 
@@ -128,15 +128,15 @@ class SelectionPage(Page):
             wide=True,
         )
         assert flow.recovery is not None
-        self.readable = [(x.volume, x.fs) for x in partitions if x.fs]
+        self.readable = [x for x in partitions if x.fs]
         bar = Gtk.Box(spacing=8)
         self.choice: Gtk.DropDown | None = None
         if len(self.readable) > 1:
-            names = [f"{v.label or fs.kind} ({size(v.size)})" for v, fs in self.readable]
+            names = [f"{x.name or x.fs.kind} ({size(x.volume.size)})" for x in self.readable if x.fs]
             self.choice = Gtk.DropDown.new_from_strings(names)
             self.choice.set_tooltip_text(tr("Partition"))
-            self.choice.set_selected(next((i for i, (_, fs) in enumerate(self.readable) if fs is flow.recovery.fs), 0))
-            self.choice.connect("notify::selected", lambda c, _: self._load(self.readable[c.get_selected()][1]))
+            self.choice.set_selected(next((i for i, x in enumerate(self.readable) if x.fs is flow.recovery.fs), 0))
+            self.choice.connect("notify::selected", lambda c, _: self._load(c.get_selected()))
             bar.append(self.choice)
         bar.append(button(tr("_Eigene Dateien vorschlagen"), self.suggest, icon="user-home-symbolic"))
         bar.append(button(tr("Alle Haken _entfernen"), lambda: self.tree.clear()))
@@ -150,10 +150,12 @@ class SelectionPage(Page):
         self.summary = label("", "numeric", wrap=False)
         self.go = button(tr("_Rettung starten"), self._start, main=True, icon="media-playback-start-symbolic")
         self.foot(self.go, start=self.summary)
-        self._load(self.readable[self.choice.get_selected() if self.choice else 0][1])
+        self._load(self.choice.get_selected() if self.choice else 0)
         self.connect("showing", lambda _: self.tree.scan())  # zurück auf dieser Seite: weiterzählen
 
-    def _load(self, fs: FileSystem) -> None:
+    def _load(self, number: int) -> None:
+        fs = self.readable[number].fs
+        assert fs is not None
         self.flow.worker.forget()
         self.undelete.set_visible(fs.can_undelete)
         self.tree.load(fs)

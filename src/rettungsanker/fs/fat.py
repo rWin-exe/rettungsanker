@@ -99,8 +99,24 @@ class Fat(FileSystem):
             self.bits = 32
         self.kind, self.volume_size = f"FAT{self.bits}", min(size, total * self.sector)
         self.root_cluster = struct.unpack_from("<I", b, 44)[0] if self.bits == 32 else 0
-        self.label = b[71 if self.bits == 32 else 43 :][:11].decode("cp850", "replace").strip()
         self._fat: dict[int, bytes] = {}
+        self.label = self._own_label() or b[71 if self.bits == 32 else 43 :][:11].decode("cp850", "replace").strip()
+        if self.label == "NO NAME":
+            self.label = ""
+
+    def _own_label(self) -> str:
+        """Bezeichnung aus dem Hauptordner. Wird ein Stick später umbenannt, steht sie nur dort."""
+        at, size = (self._at(self.root_cluster), self.cluster) if self.bits == 32 else (self.root_at, 4096)
+        try:
+            raw = self.meta(at, min(size, 4096), tr("Ordner"))
+        except Unreadable:
+            return ""
+        for e in (raw[o : o + 32] for o in range(0, len(raw), 32)):
+            if e[0] == 0:
+                break
+            if e[0] != 0xE5 and e[11] & 0x3F != 0x0F and e[11] & 8:
+                return e[:11].decode("cp850", "replace").strip()
+        return ""
 
     # -- Zuordnungstabelle
     def _fat_bytes(self, pos: int, length: int) -> bytes:

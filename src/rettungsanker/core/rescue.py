@@ -117,7 +117,7 @@ class FileRescue:
         Reihe sind.
         """
         self.session, self.reader, self.fs, self.policy = session, reader, fs, policy or Policy()
-        self.progress, self._notify, self._last = Progress(), on_progress, 0.0
+        self.progress, self._notify, self._next = Progress(), on_progress, 0.0
         self.db = session.db
         # (Anfang, Größe, Ergebnisordner), in der Reihenfolge der Rettung
         self._parts: list[tuple[int, int, str]] = session.get("partitionen") or []
@@ -539,9 +539,9 @@ class FileRescue:
 
     def _refresh(self, *, force: bool = False) -> None:
         now = time.monotonic()
-        if not force and now - self._last < 0.5:
+        if not force and now < self._next:
             return
-        self._last, p, m = now, self.progress, self.reader.model
+        p, m = self.progress, self.reader.model
         rows = dict(
             (s, (n, b))
             for s, n, b in self.db.execute(
@@ -563,4 +563,6 @@ class FileRescue:
             )
         else:
             p.remaining = self._missing() / BLOCK * m.t_fail
+        # bei sehr vielen Dateien dauert die Abfrage selbst; mehr als ein Dreißigstel der Zeit soll sie nicht kosten
+        self._next = time.monotonic() + max(0.5, 30 * (time.monotonic() - now))
         self._notify(p)

@@ -162,6 +162,21 @@ class Partitionen(Haertefall):
         self.assertEqual([(x.start, x.kind, x.found_by) for x in v], [(0, "NTFS", "ganzes Laufwerk")])
         self.assertEqual(len(match(open_fs(r, 0, len(body)), "Viele/*")), 150)
 
+    def test_bezeichnung_eines_umbenannten_sticks(self):
+        """Umbenennen ändert nur den Hauptordner. Im Startsektor steht weiter „NO NAME“, und so hieß dann die Partition."""
+        for old, want in ((b"NO NAME    ", "TESTFAT"), (b"FRUEHER    ", "TESTFAT")):
+            data = fixture("fat32")
+            data[71:82] = old
+            self.assertEqual(open_fs(self.reader(data), 0, len(data)).label, want)
+        fs = open_fs(self.reader(data), 0, len(data))
+        root = fs._at(fs.root_cluster)
+        self.assertEqual(
+            open_fs(self.reader(data, {root // BLOCK}), 0, len(data)).label, "FRUEHER", "Hauptordner kaputt"
+        )
+        data[71:82] = b"NO NAME    "
+        data[root + 11] = 0x20  # gar keine Bezeichnung vergeben
+        self.assertEqual(open_fs(self.reader(data), 0, len(data)).label, "")
+
     def test_gewaehlte_partition_gilt_weiter(self):
         """Ein Blick auf die Liste der Partitionen wählt nicht heimlich wieder die größte."""
         small, large = fixture("ntfs"), fixture("fat32")
