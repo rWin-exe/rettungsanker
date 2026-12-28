@@ -775,28 +775,6 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Gesamtbild ergänzt": "merged picture filled in",
     "{} Bildzeilen berechnet": "{} picture rows calculated",
 
-    # ---- LVM
-    "lvm": "lvm",
-    "LVM-Volumes in einem Abbild anzeigen oder auslesen": "Show or extract LVM volumes from an image",
-    "Logical Volume auslesen, z. B. root oder vg/root": "extract logical volume, e.g. root or vg/root",
-    "LV als Abbilddatei hier ablegen": "write the LV here as an image file",
-    "Bitte das Laufwerk zuerst mit 'abbild --datei' als Abbilddatei sichern; LVM wird aus der Abbilddatei gelesen.":
-        "Please first save the drive as an image file; LVM volumes are read from that image file.",
-    "Für das Auslesen eines Logical Volumes fehlt --ziel DATEI.": "To extract a logical volume, --ziel/--target FILE is missing.",
-    "Für das Auslesen eines Logical Volumes fehlt --lv NAME.": "To extract a logical volume, --lv NAME is missing.",
-    "Das Logical Volume {} wurde nicht gefunden.": "Logical volume {} was not found.",
-    "Der Name {} kommt mehrfach vor; bitte VG/LV angeben.": "The name {} occurs more than once; please give VG/LV.",
-    "Lese {}/{} …": "Reading {}/{} …",
-    "Lese {}/{}: {} von {}": "Reading {}/{}: {} of {}",
-    "Gespeichert: {} ({})": "Saved: {} ({})",
-    "Das Logical Volume hat keine lesbaren Segmente.": "The logical volume has no readable segments.",
-    "Verfahren {} wird nicht unterstützt.": "Method {} is not supported.",
-    "Das Logical Volume liegt auf mehreren Physical Volumes.": "The logical volume spans several physical volumes.",
-    "In diesem Abbild wurde kein LVM-Physical-Volume gefunden.": "No LVM physical volume was found in this image.",
-    "Die LVM-Metadaten im Abbild sind unlesbar.": "The LVM metadata in the image cannot be read.",
-    "Das Logical Volume reicht über das Ende des Abbilds hinaus.": "The logical volume extends beyond the end of the image.",
-    "Lesefehler im Abbild bei Byte {}.": "Read error in the image at byte {}.",
-
     # ---- Reparatur: SQLite
     "SQLite": "SQLite",
     "Der SQLite-Kopf ist unlesbar.": "The SQLite header cannot be read.",
