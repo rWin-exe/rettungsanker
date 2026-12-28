@@ -23,7 +23,7 @@ from . import gaps as gp
 from .reader import Reader
 from .session import COMPLETE, DAMAGED, Session, numbered
 from .source import BLOCK
-from .store import free_space, make_room, set_time, sync
+from .store import free_space, make_room, set_time, sync, sync_names
 
 SKIP = {"desktop.ini", "thumbs.db", "pagefile.sys", "hiberfil.sys", "swapfile.sys"}
 OPEN, DONE, PARTIAL, LOST, FAILED = "offen", "vollständig", "lücken", "nicht gefunden", "nicht rettbar"
@@ -103,6 +103,20 @@ def load_layout(text: str) -> Layout:
         raise RettungError(tr("Die Lagebeschreibung einer Datei in der Sitzung ist beschädigt.")) from e
 
 
+@dataclass(slots=True)
+class _Fresh:
+    """Geschriebene Datei, die vielleicht noch nicht auf dem Ziel angekommen ist"""
+
+    file: BinaryIO
+    at: Path  # im Arbeitsordner oder, wenn es sie schon gab, bei den beschädigten
+    new: bool
+    ident: int
+    path: str
+    missing: int  # Bytes
+    note: str
+    mtime: float | None
+
+
 class FileRescue:
     def __init__(
         self,
@@ -125,8 +139,7 @@ class FileRescue:
         # belegte Bereiche je Partition, für die Beurteilung gelöschter Dateien
         self._busy: dict[int, list[gp.Gap]] = {}
         self._began, self._planned = time.monotonic(), 0.0
-        # geschrieben, aber vielleicht noch nicht auf dem Laufwerk angekommen
-        self._written: list[tuple[BinaryIO, Path]] = []
+        self._written: list[_Fresh] = []
         self._stands: dict[int, int] = {}  # Datei -> so viele Bytes fehlten beim letzten Schreiben
         self._new = 0  # Dateien, die in diesem Durchgang zum ersten Mal gelesen wurden
         reader.before_save()  # was ein früherer, angehaltener Durchgang noch nicht gesichert hat
@@ -325,6 +338,7 @@ class FileRescue:
         return (self.reader.gained - won) // BLOCK
 
     def _rows(self) -> list[tuple]:
+        self._settle()  # erst danach stimmen Zustände und Pfade
         return self.db.execute(
             "SELECT id, pfad, zustand, lage, ausgabe, knoten, groesse, fehlt FROM dateien ORDER BY groesse, pfad"
         ).fetchall()
@@ -333,6 +347,7 @@ class FileRescue:
         for row in self._rows():
             if row[2] in (OPEN, LOST) or (retry and row[2] == PARTIAL):
                 self._file(row, retry=retry)
+        self._settle()
 
     def _file(self, row: tuple, *, retry: bool) -> None:
         ident, path, state, layout_text, out_text, node_text, _, missing = row
@@ -369,11 +384,12 @@ class FileRescue:
             self.reader.fetch(a, n, retry=retry)
             self._refresh()
         after = self._gaps(layout)
+        # was als vollständig gelten soll, wird immer ganz geschrieben: Die Rohfassung kann jemand verändert haben
         if before is None or not after or (layout.units and after != before):
-            self._write(ident, path, layout, node.mtime, out, state)
+            self._write(ident, path, layout, node.mtime, out)
         elif after != before:
             assert out is not None
-            self._add_to(ident, out, layout, node.mtime, gp.subtract(before, after), gp.total(after))
+            self._add_to(ident, path, layout, node.mtime, out, gp.subtract(before, after), gp.total(after))
         self._stands[ident] = gp.total(after)
         self._planned += self.reader.model.estimate(1, layout.size)
 
@@ -424,31 +440,33 @@ class FileRescue:
             else ""
         )
 
-    def _write(self, ident: int, path: str, layout: Layout, mtime: float | None, out: Path | None, state: str) -> None:
-        """Datei zusammensetzen. Lücken bleiben Nullen; später nachgeholte Stücke werden ergänzt."""
-        area = DAMAGED
-        if fresh := out is None or not out.exists():
+    def _write(self, ident: int, path: str, layout: Layout, mtime: float | None, out: Path | None) -> None:
+        """Datei zusammensetzen. Lücken bleiben Nullen; später nachgeholte Stücke werden ergänzt.
+
+        Eine neue entsteht im Arbeitsordner: Fiele der Strom aus, stünde an ihrem Platz sonst eine halbe, die wie eine
+        ganze aussieht. out: bisherige Fassung; sie liegt noch bei den beschädigten und wird dort überschrieben.
+        """
+        new = out is None or not out.exists()
+        at = self.session.workplace(ident) if new or out is None else out
+        if new:
             make_room(self.session.folder, layout.written)
-            # bei gepackten Dateien zeigt es erst das Entpacken
-            if not layout.units and not find_gaps(self.reader, layout):
-                area = COMPLETE
-            out = self.session.place(area, path)
         missing: list[gp.Gap] = []
-        f = None
         try:
-            f = open(out, "r+b")  # noqa: SIM115 – wird erst nach dem gemeinsamen Sichern geschlossen
-            for at, data, bad in read_file(self.reader, layout):
-                f.seek(at)
-                f.write(data)
-                missing += bad
-            f.truncate(layout.size)
-            f.flush()
-        except BaseException as e:
-            if f:
+            f = open(at, "wb" if new else "r+b")  # noqa: SIM115 – wird erst nach dem Sichern geschlossen
+            try:
+                for pos, data, bad in read_file(self.reader, layout):
+                    f.seek(pos)
+                    f.write(data)
+                    missing += bad
+                f.truncate(layout.size)
+                f.flush()
+            except BaseException:
                 with contextlib.suppress(OSError):
                     f.close()
-            if fresh:
-                out.unlink(missing_ok=True)  # nichts Halbes liegen lassen
+                raise
+        except BaseException as e:
+            if new:
+                at.unlink(missing_ok=True)
             if not isinstance(e, OSError):
                 raise
             if e.errno == errno.EFBIG:  # betrifft nur diese Datei, die anderen passen
@@ -458,24 +476,19 @@ class FileRescue:
                 self.session.log(tr("{}: zu groß für das Dateisystem des Ziels", path), "warnung")
                 return
             raise self._unwritable(e) from e
-        missing = gp.normalize(missing)
-        if area != (wanted := DAMAGED if missing else COMPLETE):
-            out = self.session.move(out, wanted, path)
-        set_time(out, mtime)
-        self.db.execute(
-            "UPDATE dateien SET zustand = ?, fehlt = ?, ausgabe = ?, hinweis = ? WHERE id = ?",
-            (PARTIAL if missing else DONE, gp.total(missing), str(out), layout.note, ident),
-        )
-        if not missing and state == PARTIAL:
-            self.session.log(tr("Jetzt vollständig: {}", path))
-        self._written.append((f, out))
-        if len(self._written) >= GROUP:
-            self._settle()
+        self._hand_in(_Fresh(f, at, new, ident, path, gp.total(gp.normalize(missing)), layout.note, mtime))
 
     def _add_to(
-        self, ident: int, out: Path, layout: Layout, mtime: float | None, spots: list[gp.Gap], missing: int
+        self,
+        ident: int,
+        path: str,
+        layout: Layout,
+        mtime: float | None,
+        out: Path,
+        spots: list[gp.Gap],
+        missing: int,
     ) -> None:
-        """Nachgeholte Stellen in eine vorhandene, weiterhin unvollständige Datei eintragen"""
+        """Nachgeholte Stellen in eine vorhandene Datei eintragen"""
         try:
             f = open(out, "r+b")  # noqa: SIM115 – wird erst nach dem gemeinsamen Sichern geschlossen
             try:
@@ -488,9 +501,10 @@ class FileRescue:
                 raise
         except OSError as e:
             raise self._unwritable(e) from e
-        set_time(out, mtime)
-        self.db.execute("UPDATE dateien SET fehlt = ?, hinweis = ? WHERE id = ?", (missing, layout.note, ident))
-        self._written.append((f, out))
+        self._hand_in(_Fresh(f, out, False, ident, path, missing, layout.note, mtime))
+
+    def _hand_in(self, x: _Fresh) -> None:
+        self._written.append(x)
         if len(self._written) >= GROUP:
             self._settle()
 
@@ -499,22 +513,35 @@ class FileRescue:
         return TargetError(tr("Schreiben auf das Ziel ist fehlgeschlagen: {}", os_error(e)))
 
     def _settle(self) -> None:
-        """Geschriebene Dateien sicher auf das Ziel bringen. Gemeinsam geht das viel schneller, aber immer bevor der
-        Stand gespeichert wird.
+        """Geschriebene Dateien sicher auf das Ziel und dann an ihren Platz bringen. Gemeinsam geht das viel schneller,
+        aber immer bevor der Stand gespeichert wird: Er darf nichts nennen, was es nach einem Stromausfall nicht gibt.
         """
         files, self._written = self._written, []
         if not files:
             return
         try:
-            for f, _ in files:
-                with f:
+            for x in files:
+                with x.file as f:
                     sync(f.fileno())
-        except OSError as e:
-            self.db.rollback()  # nichts davon darf als vollständig gelten; beim Fortsetzen entsteht es neu
-            for f, path in files:
-                for step in (f.close, path.unlink):
-                    with contextlib.suppress(OSError):
-                        step()
+            for x in files:
+                out = self.session.bring(x.at, DAMAGED if x.missing else COMPLETE, x.path)
+                set_time(out, x.mtime)
+                self.db.execute(
+                    "UPDATE dateien SET zustand = ?, fehlt = ?, ausgabe = ?, hinweis = ? WHERE id = ?",
+                    (PARTIAL if x.missing else DONE, x.missing, str(out), x.note, x.ident),
+                )
+                if not x.new and not x.missing:
+                    self.session.log(tr("Jetzt vollständig: {}", x.path))
+            sync_names(self.session.folder)
+        except (OSError, TargetError) as e:
+            self.db.rollback()  # nichts davon darf als gerettet gelten; beim Fortsetzen entsteht es neu
+            for x in files:
+                with contextlib.suppress(OSError):
+                    x.file.close()
+                if x.new:
+                    x.at.unlink(missing_ok=True)
+            if isinstance(e, TargetError):
+                raise
             raise TargetError(
                 tr("Schreiben auf das Ziel ist fehlgeschlagen: {}. Ist das Ziellaufwerk selbst defekt?", os_error(e))
             ) from e

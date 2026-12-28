@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -124,9 +125,14 @@ class Imager:
         return good
 
 
+def mapfile_and_part(target: Path) -> tuple[Path, Path]:
+    """-> (Mapfile zu einer Abbilddatei, ihr Name, solange sie noch nicht fertig ist)"""
+    return target.with_suffix(".mapfile"), target.with_name(f"{target.name}.teil")
+
+
 def unused(target: Path) -> None:
-    """Weder die Abbilddatei noch ihr Mapfile darf es schon geben."""
-    for p in (target, target.with_suffix(".mapfile")):
+    """Weder die Abbilddatei noch ihr Mapfile darf es schon geben, auch keine angefangene."""
+    for p in (target, *mapfile_and_part(target)):
         if p.exists():
             raise SafetyError(tr("{} existiert bereits. Es wird nichts überschrieben.", p))
 
@@ -137,11 +143,16 @@ def export_image(
     tick: Callable[[], None] = lambda: None,
     on_step: Callable[[int, int], None] = lambda done, total: None,
 ) -> int:
-    """Rohes Abbild (mit Löchern) und ddrescue-Mapfile schreiben. -> Zahl fehlender Bytes"""
-    unused(target)
-    done = 0
+    """Rohes Abbild (mit Löchern) und ddrescue-Mapfile schreiben. -> Zahl fehlender Bytes
+
+    Den richtigen Namen bekommt es erst, wenn es fertig ist: Nach einem Stromausfall sähe ein halbes sonst aus wie ein
+    ganzes, denn die volle Größe hat es von Anfang an. Ein eigenes angefangenes wird neu geschrieben.
+    """
+    done, (mapfile, part) = 0, mapfile_and_part(target)
+    if target.exists():
+        raise SafetyError(tr("{} existiert bereits. Es wird nichts überschrieben.", target))
     try:
-        with open(target, "xb") as f:
+        with open(part, "wb") as f:
             f.truncate(reader.size)
             for first, count in reader.map.runs(0, reader.map.blocks, lambda s: s == OK):
                 for b in range(first, first + count, STEP):
@@ -156,16 +167,25 @@ def export_image(
                     on_step(done * BLOCK, reader.map.ok * BLOCK)
             f.flush()
             sync(f.fileno())
-        target.with_suffix(".mapfile").write_text(
-            reader.map.to_ddrescue(BLOCK, reader.size), encoding="ascii", errors="replace"
-        )
+        # zuerst das Mapfile: Ohne es sähen die Lücken des Abbilds aus wie Nullen
+        with open(mapfile, "w", encoding="ascii", errors="replace") as f:
+            f.write(reader.map.to_ddrescue(BLOCK, reader.size))
+            f.flush()
+            sync(f.fileno())
+        if target.exists():
+            raise SafetyError(tr("{} existiert bereits. Es wird nichts überschrieben.", target))
+        os.rename(part, target)
     except BaseException as e:
-        if not isinstance(e, FileExistsError):
-            target.unlink(missing_ok=True)  # ein halbes Abbild sähe aus wie ein ganzes
+        for p in (part, mapfile):
+            p.unlink(missing_ok=True)
         if isinstance(e, OSError):
             raise TargetError(tr("Das Abbild lässt sich nicht schreiben: {}", os_error(e))) from e
         raise
+    return missing_bytes(reader)
+
+
+def missing_bytes(reader: Reader) -> int:
     return sum(n for _, n in reader.map.runs(0, reader.map.blocks, lambda s: s != OK)) * BLOCK
 
 
-__all__ = ["UNTRIED", "Areas", "Imager", "Reading", "export_image", "unused"]
+__all__ = ["UNTRIED", "Areas", "Imager", "Reading", "export_image", "mapfile_and_part", "missing_bytes", "unused"]

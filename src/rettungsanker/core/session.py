@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import fcntl
 import json
@@ -25,7 +26,7 @@ from . import devices
 DB_NAME = "sitzung.sqlite"
 # auf dem Ziel heißen die Ordner wie in der Sprache der Sitzung
 COMPLETE, REPAIRED, DAMAGED = "1_Vollständig", "2_Repariert", "3_Beschädigt"
-WORK = ".arbeit"  # unfertige Reparaturen; wird bei jedem Öffnen geleert
+WORK = ".arbeit"  # hier entstehen alle Dateien; wird bei jedem Öffnen geleert
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS karte (id INTEGER PRIMARY KEY, daten BLOB);
@@ -121,6 +122,8 @@ class Session:
             self._ready: set[Path] = set()  # schon angelegte und geprüfte Ergebnisordner
             self.strict = self._target_is_strict()
             shutil.rmtree(folder / WORK, ignore_errors=True)
+            if not create and str(self.get("version", "1")).startswith("1."):
+                self._replace_halves()
         except BaseException:
             if self._log:
                 self._log.close()
@@ -187,23 +190,61 @@ class Session:
         except OSError:
             return True
 
-    def place(self, area: str, path: str) -> Path:
-        """Freien Dateinamen in einem Ergebnisbereich bestimmen und die Datei leer anlegen (nie überschreiben)."""
+    def _replace_halves(self) -> None:
+        """Bis Version 1.6.1 entstanden Dateien gleich an ihrem Platz. Brach dabei der Strom ab, blieb dort eine halbe
+        liegen, die wie eine ganze aussah; die heile kam beim Fortsetzen als „(2)“ daneben.
+        """
+        rows = self.db.execute("SELECT id, ausgabe FROM dateien WHERE ausgabe LIKE '% (_)%'").fetchall()
+        for ident, out in rows:
+            good = Path(out)
+            half = good.with_name(re.sub(r" \(\d\)(?=(\.[^.]*)?$)", "", good.name))
+            if half != good and half.is_file() and good.is_file() and self._left_behind(half, good):
+                os.replace(good, half)
+                self.db.execute("UPDATE dateien SET ausgabe = ? WHERE id = ?", (str(half), ident))
+                self.db.commit()
+                self.log(tr("Halbe Datei nach einem Abbruch durch die ganze ersetzt: {}", half.name))
+
+    def _left_behind(self, found: Path, whole: Path) -> bool:
+        """Blieb found nach einem Abbruch zurück? Dann steht sie nicht in der Sitzung, und alles darin steckt auch in
+        whole. Ersetzen verliert also nichts.
+        """
+        if found.is_symlink() or not found.is_file():
+            return False
+        if self.db.execute("SELECT 1 FROM dateien WHERE ? IN (ausgabe, repariert) LIMIT 1", (str(found),)).fetchone():
+            return False
+        with open(found, "rb") as a, open(whole, "rb") as b:
+            while part := a.read(1 << 20):
+                if b.read(len(part)) != part:
+                    return False
+        return True
+
+    def workplace(self, name: object) -> Path:
+        """Platz für eine entstehende Datei"""
+        (self.folder / WORK).mkdir(exist_ok=True)
+        return self.folder / WORK / str(name)
+
+    def place(self, area: str, path: str, whole: Path | None = None) -> Path:
+        """Freien Dateinamen in einem Ergebnisbereich bestimmen und die Datei leer anlegen (nie überschreiben). whole: die
+        fertige Datei, die dorthin soll
+        """
         parts = [safe_name(p, self.strict) for p in path.split("/") if p]
         base = self.folder / self.tr(area)
         try:
-            return self._place(base, parts, path)
+            return self._place(base, parts, path, whole)
         except OSError as e:
             if e.errno != errno.ENAMETOOLONG:
                 raise TargetError(tr("Datei lässt sich nicht anlegen: {} ({})", path, os_error(e))) from e
         try:  # Windows erlaubt viel längere Pfade als Linux: kürzen statt aufgeben
             return self._place(
-                base, [self.tr("Zu lange Pfade"), f"{zlib.crc32(path.encode('utf-8', 'replace')):08x}", parts[-1]], path
+                base,
+                [self.tr("Zu lange Pfade"), f"{zlib.crc32(path.encode('utf-8', 'replace')):08x}", parts[-1]],
+                path,
+                whole,
             )
         except OSError as e:
             raise TargetError(tr("Datei lässt sich nicht anlegen: {} ({})", path, os_error(e))) from e
 
-    def _place(self, base: Path, parts: list[str], path: str) -> Path:
+    def _place(self, base: Path, parts: list[str], path: str, whole: Path | None) -> Path:
         folder = base.joinpath(*parts[:-1])
         if folder not in self._ready or not folder.is_dir():
             folder.mkdir(parents=True, exist_ok=True)
@@ -215,12 +256,15 @@ class Session:
                 os.close(os.open(target := folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
                 return target
             except FileExistsError:
-                continue
+                if whole and self._left_behind(target, whole):
+                    return target
         raise TargetError(tr("Zu viele gleichnamige Dateien: {}", path))
 
-    def move(self, current: Path, area: str, path: str) -> Path:
-        """Ergebnisdatei in einen anderen Bereich verschieben."""
-        target = self.place(area, path)
+    def bring(self, current: Path, area: str, path: str) -> Path:
+        """Fertige Datei an ihren Platz bringen; steht sie schon im richtigen Bereich, bleibt sie dort."""
+        if current.is_relative_to(self.folder / self.tr(area)):
+            return current
+        target = self.place(area, path, current)
         os.replace(current, target)
         folder = current.parent
         while folder != self.folder and folder.parent != self.folder:
@@ -232,6 +276,8 @@ class Session:
         return target
 
     def close(self) -> None:
+        with contextlib.suppress(OSError):
+            (self.folder / WORK).rmdir()  # nur wenn er leer ist
         try:
             self.db.commit()
         finally:  # auch wenn das Ziel gerade verschwunden ist, wird die Sperre frei

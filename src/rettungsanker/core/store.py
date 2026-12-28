@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import errno
 import os
 import sqlite3
@@ -22,6 +23,8 @@ RESERVE = 64 << 20  # so viel bleibt auf dem Ziel frei, sonst ließe sich auch d
 CHECK = 4096  # nach so vielen Stücken (16 MB) wird der freie Platz geprüft
 # Platz für "besteht aus Nullen"; erst ab so vielen Stücken am Stück (64 KB), sonst zerfiele das Verzeichnis
 EMPTY, LEAST = -1, 16
+UNKNOWN = (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP)  # das Dateisystem kann nicht sichern
+SYNCFS = getattr(ctypes.CDLL(None, use_errno=True), "syncfs", None)  # kennt nur Linux
 
 
 # Netzwerkfreigaben können manches nicht, was hier nur zur Sicherheit oder der Ordnung halber geschieht. Daran soll keine Rettung scheitern.
@@ -30,8 +33,23 @@ def sync(fd: int) -> None:
     try:
         os.fdatasync(fd)
     except OSError as e:
-        if e.errno not in (errno.EINVAL, errno.ENOSYS, errno.EOPNOTSUPP):
+        if e.errno not in UNKNOWN:
             raise
+
+
+def sync_names(folder: Path) -> None:
+    """Umbenanntes sicher auf das Ziel bringen. Sonst könnte nach einem Stromausfall der Stand gespeichert, die Datei aber
+    noch nicht an ihrem Platz sein.
+    """
+    if SYNCFS is None:
+        os.sync()
+        return
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        if SYNCFS(fd) and (code := ctypes.get_errno()) not in UNKNOWN:
+            raise OSError(code, "syncfs")
+    finally:
+        os.close(fd)
 
 
 def set_time(path: Path, mtime: float | None) -> None:

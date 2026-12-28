@@ -533,6 +533,7 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "{}: zu groß für das Dateisystem des Ziels": "{}: too large for the file system of the target",
     "Schreiben auf das Ziel ist fehlgeschlagen: {}": "Writing to the target failed: {}",
     "Schreiben auf das Ziel ist fehlgeschlagen: {}. Ist das Ziellaufwerk selbst defekt?": "Writing to the target failed: {}. Is the target drive itself failing?",
+    "Halbe Datei nach einem Abbruch durch die ganze ersetzt: {}": "Half a file left by an interruption was replaced by the whole one: {}",
     "Jetzt vollständig: {}": "Now complete: {}",
     "Heile Bereiche zügig lesen": "Reading healthy areas quickly",
     "Übersprungene Bereiche lesen": "Reading skipped areas",

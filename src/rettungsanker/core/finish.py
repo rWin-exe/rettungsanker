@@ -26,7 +26,7 @@ from .reader import Reader
 from .rescue import DONE, PARTIAL, load_layout
 from .session import REPAIRED, WORK, Session
 from .source import readable
-from .store import set_time
+from .store import set_time, sync
 from .workshop import LIMIT, Fixed, Similar, Workshop, capacity, work
 
 SEARCHABLE = 64 << 20
@@ -284,8 +284,10 @@ class Finisher:
             return
         if ident in self.merged:
             o.copies = self.merged[ident].foreign
+        with open(file, "rb") as f:
+            sync(f.fileno())
         self._discard(ident)
-        target = self.session.move(file, REPAIRED, path + ext)
+        target = self.session.bring(file, REPAIRED, path + ext)
         set_time(target, mtime)
         self.db.execute(
             "UPDATE dateien SET repariert = ?, bewertung = ? WHERE id = ?", (str(target), o.text(target), ident)

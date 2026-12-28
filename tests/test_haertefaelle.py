@@ -1153,19 +1153,19 @@ class Ziel(Haertefall):
             r.close()
 
     def test_zu_grosse_datei_fuer_fat32(self):
-        real = open
+        class Small(io.FileIO):
+            def write(self, data):
+                if self.tell() + len(data) > 9500:
+                    raise OSError(errno.EFBIG, "File too large")
+                return super().write(data)
 
-        def small(path, *a, **k):
-            if "gross.bin" in str(path):
-                raise OSError(27, "File too large")
-            return real(path, *a, **k)
-
-        with mock.patch("rettungsanker.core.rescue.open", small, create=True):
-            s, _ = self.rescued({"gross.bin": bytes(9000), "klein.bin": b"abc" * 3000}, [])
+        with mock.patch("rettungsanker.core.rescue.open", lambda p, how: Small(p, how.replace("b", "")), create=True):
+            s, _ = self.rescued({"gross.bin": b"x" * 9900, "klein.bin": b"abc" * 3000}, [])
         rows = {p: (z, h) for p, z, h in s.db.execute("SELECT pfad, zustand, hinweis FROM dateien")}
         self.assertIn("FAT32", rows["gross.bin"][1])
         self.assertEqual(rows["klein.bin"][0], "vollständig")
-        self.assertEqual([p.name for p in s.folder.rglob("*.bin")], ["klein.bin"], "nichts Halbes bleibt liegen")
+        left = [p.name for p in s.folder.rglob("*") if p.is_file() and not p.name.startswith((".sperre", "sitzung"))]
+        self.assertEqual(sorted(left), ["bloecke.dat", "klein.bin", "protokoll.log"], "nichts Halbes bleibt liegen")
 
 
 class Laufwerke(Haertefall):
@@ -1615,6 +1615,121 @@ class Ablauf(Haertefall):
 
         r = self.reader(bytes(1 << 20))
         self.assertEqual([p for p, _ in match(Tree(r, {}), "**/ordner*")], ["ordner", "ordner.txt"])
+
+
+CRASH = """
+import os, sys
+from pathlib import Path
+from rettungsanker.core import rescue
+from rettungsanker.core.recovery import Recovery
+from rettungsanker.core.rescue import Policy
+where, image, target = sys.argv[1:]
+count, read, bring, names = [0], rescue.read_file, rescue.Session.bring, rescue.sync_names
+def broken_read(reader, layout, **more):
+    for pos, data, bad in read(reader, layout, **more):
+        half = where == "beim Schreiben" and len(data) > 20000
+        yield pos, data[: len(data) // 2] if half else data, bad
+        if half:
+            os._exit(9)
+def broken_bring(session, *args):
+    count[0] += 1
+    if where == "beim Umbenennen" and count[0] > 5:
+        session.place(args[1], args[2])
+        os._exit(9)
+    return bring(session, *args)
+def broken_names(folder):
+    os._exit(9) if where == "vor dem Speichern" else names(folder)
+rescue.read_file, rescue.Session.bring, rescue.sync_names = broken_read, broken_bring, broken_names
+r = Recovery.start(image, Path(target))
+r.rescue_files([("", r.open_volume(r.volumes()[0]).root())], Policy(retries=0))
+"""
+
+
+CRASH_IMAGE = """
+import os, sys
+from rettungsanker import cli
+from rettungsanker.core import imager, recovery
+where, image, target = sys.argv[1:]
+job = recovery.Recovery._job
+def last(self, kind, **options):
+    os._exit(9) if where == "vor dem Speichern" and kind is None else job(self, kind, **options)
+if where == "beim Schreiben":
+    imager.sync = lambda fd: os._exit(9)
+if where == "vor dem Umbenennen":
+    os.rename = lambda a, b: os._exit(9)
+recovery.Recovery._job = last
+cli.main(["abbild", image, "--ziel", target, "--datei", target + "/platte.img"])
+"""
+
+
+class Absturz(Haertefall):
+    """Stromausfall oder abgeschossenes Programm: Was als vollständig dasteht, muss es auch sein."""
+
+    def setUp(self):
+        super().setUp()
+        self.want = practice.contents()
+        practice.build(self.tmp / "x.img", self.want)
+
+    def crash(self, script, where):
+        """-> Ordner, in dem ein mittendrin beendetes Programm alles stehen gelassen hat"""
+        target = Path(tempfile.mkdtemp(dir=self.tmp))
+        r = subprocess.run(
+            [sys.executable, "-c", script, where, self.tmp / "x.img", target],
+            env={**os.environ, "PYTHONPATH": str(hilfe.ROOT / "src"), "LANGUAGE": "de"},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 9, r.stderr)
+        return target
+
+    def test_ein_halbes_abbild_sieht_nicht_fertig_aus(self):
+        """Es hat von Anfang an die volle Größe. Und fortsetzen ließ es sich nicht: Die Datei gab es ja schon."""
+        for where in ("beim Schreiben", "vor dem Umbenennen", "vor dem Speichern"):
+            with self.subTest(where):
+                target = self.crash(CRASH_IMAGE, where)
+                self.assertEqual((target / "platte.img").exists(), where == "vor dem Speichern")
+                code, text = call("weiter", next(target.glob("Rettung*")))
+                self.assertEqual(code, 0, text)
+                self.assertEqual((target / "platte.img").read_bytes(), (self.tmp / "x.img").read_bytes())
+                self.assertEqual(sorted(p.name for p in target.glob("platte*")), ["platte.img", "platte.mapfile"])
+
+    def results(self, folder):
+        areas = [folder / a for a in ("1_Vollständig", "3_Beschädigt")]
+        return {str(p.relative_to(a)): p.read_bytes() for a in areas for p in a.rglob("*") if p.is_file()}
+
+    def test_nie_eine_halbe_datei_am_platz_einer_ganzen(self):
+        for where in ("beim Schreiben", "beim Umbenennen", "vor dem Speichern"):
+            with self.subTest(where):
+                folder = next(self.crash(CRASH, where).glob("Rettung*"))
+                for name, data in self.results(folder).items():
+                    self.assertIn(data, (self.want[name], b""), f"{name} ist nur halb da")
+                code, text = call("weiter", folder)
+                self.assertEqual(code, 0, text)
+                self.assertEqual(self.results(folder), self.want, "alles genau einmal, nichts Halbes, keine „(2)“")
+                self.assertFalse((folder / ".arbeit").exists())
+
+    def test_halbe_dateien_frueherer_versionen(self):
+        """Bis 1.6.1 blieb die halbe am richtigen Platz liegen, und die ganze stand als „(2)“ daneben."""
+        call("retten", self.tmp / "x.img", "--ziel", self.tmp)
+        folder = next(self.tmp.glob("Rettung*"))
+        photo, note = (folder / "1_Vollständig" / p for p in ("Bilder/Urlaub 1.jpg", "Notizen für morgen.txt"))
+        with contextlib.closing(sqlite3.connect(folder / "sitzung.sqlite")) as db:
+            for p in (photo, note):
+                second = p.with_name(f"{p.stem} (2){p.suffix}")
+                p.rename(second)
+                db.execute("UPDATE dateien SET ausgabe = ? WHERE ausgabe = ?", (str(second), str(p)))
+            db.execute("UPDATE meta SET v = '\"1.6.1\"' WHERE k = 'version'")
+            db.commit()
+        photo.write_bytes(self.want["Bilder/Urlaub 1.jpg"][:20000])
+        note.write_text("etwas Eigenes des Anwenders")
+        code, text = call("bericht", folder, "--csv")
+        self.assertEqual(code, 0, text)
+        got = self.results(folder)
+        self.assertEqual(got.pop("Notizen für morgen (2).txt"), self.want["Notizen für morgen.txt"])
+        self.assertEqual(got.pop("Notizen für morgen.txt"), b"etwas Eigenes des Anwenders", "nicht unsere")
+        self.assertEqual(got, {k: v for k, v in self.want.items() if k != "Notizen für morgen.txt"})
+        self.assertIn(str(photo), text)
+        self.assertNotIn("Urlaub 1 (2).jpg", text)
 
 
 class Fortsetzen(Haertefall):

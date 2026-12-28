@@ -22,7 +22,7 @@ from . import devices, health, report
 from . import gaps as gp
 from .blockmap import BlockMap, load_mapfile, mapfile_next_to
 from .finish import Finisher
-from .imager import Imager, Reading, export_image, unused
+from .imager import Imager, Reading, export_image, mapfile_and_part, missing_bytes, unused
 from .privileges import Access, Awake
 from .reader import Reader
 from .rescue import FileRescue, Policy, Progress
@@ -687,12 +687,20 @@ class Recovery:
         """Ganzes Laufwerk oder nur die belegten Bereiche sichern. target: danach als gewöhnliche Abbilddatei samt
         Mapfile ablegen. -> darin fehlende Bytes
         """
+        begun = False
         if target:
             target = target.absolute()  # beim Fortsetzen ist der Arbeitsordner oft ein anderer
-            self.check_export(target)
+            # schon gelesen und dann abgebrochen: Was unter diesem Namen begonnen wurde, stammt von hier
+            begun = bool(self.job.get("gelesen")) and self.job.get("datei") == str(target)
+            if not begun:
+                self.check_export(target)
         if not self.job.get("gelesen"):
             self._read_image(used_only, retries, target, on_phase, on_progress)
-        missing = self.export(target, on_export) if target else 0
+        missing = 0
+        if target and begun and target.exists() and target.stat().st_size == self.reader.size:
+            missing = missing_bytes(self.reader)  # war schon fertig, nur der Stand noch nicht gespeichert
+        elif target:
+            missing = self.export(target, on_export)
         self._job(None)
         return missing
 
@@ -756,8 +764,8 @@ class Recovery:
 
     def export_name(self, folder: Path) -> Path:
         """Noch unbenutzter Name für eine Abbilddatei samt Mapfile"""
-        names = map(Path, numbered(str(folder / f"{tr('laufwerk')}.img")))
-        return next(p for p in names if not p.exists() and not p.with_suffix(".mapfile").exists())
+        spots = map(Path, numbered(str(folder / f"{tr('laufwerk')}.img")))
+        return next(p for p in spots if not any(x.exists() for x in (p, *mapfile_and_part(p))))
 
     def check_export(self, target: Path) -> None:
         """Lässt sich die Abbilddatei dort ablegen? Das soll sich vor dem Lesen zeigen, nicht erst nach Stunden."""
