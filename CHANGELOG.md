@@ -111,7 +111,7 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 
 - Viele Ideen stammen von [TestDisk und PhotoRec](https://www.cgsecurity.org/) und [GNU ddrescue](https://www.gnu.org/software/ddrescue/); der Quelltext ist eigener.
 - Oberfläche und Befehlszeile sind in überschaubare Teile zerlegt; gemeinsame Abläufe stehen nur noch im Kern.
-- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 391, dazu eine Prüfung jedes Pakets in seiner Distribution.
+- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 406, dazu eine Prüfung jedes Pakets in seiner Distribution.
 - Suche, Prüfung und Reparatur sind an rund 7.000 Dateien aus fremden Programmen erprobt.
 
 ## 1.6.1 – 28. Dezember 2026

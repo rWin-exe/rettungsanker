@@ -54,6 +54,7 @@ echo "$datei in $abbild"
 docker run --rm -e LC_ALL=C.UTF-8 -v "$ordner:/dateien:ro" $mehr -w /dateien "$abbild" sh -ec "
     $holen
     rettungsanker --version
+    rettungsanker --sprache fr --help | grep -q 'Récupérer des fichiers'
     $fenster
     mkdir /tmp/ziel
     rettungsanker ueben --ziel /tmp/ziel
