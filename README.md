@@ -17,7 +17,7 @@
 
 ## Funktionen
 
-- **Retten:** Dateien und Ordner auswählen, die kleinsten zuerst. Jederzeit anhalten und an derselben Stelle weitermachen, auch wenn das Laufwerk zwischendurch ausfällt. Scheitert ein 4-KB-Stück, werden bei den Wiederholungen die 512-Byte-Sektoren einzeln gelesen – nur wirklich unlesbare Sektoren bleiben Lücke.
+- **Retten:** Dateien und Ordner auswählen, die kleinsten zuerst. Jederzeit anhalten und an derselben Stelle weitermachen, auch wenn das Laufwerk zwischendurch ausfällt. Hat das Laufwerk 512-Byte-Sektoren, werden sie in unlesbaren 4-KB-Stücken einzeln versucht.
 - **Abbild:** Ein noch gut lesbares Laufwerk ganz sichern. Leere Bereiche brauchen auf dem Ziel keinen Platz. ddrescue-Mapfiles werden geschrieben und gelesen.
 - **Diagnose:** Eigenangaben des Laufwerks und eine Leseprobe ergeben eine klare Empfehlung.
 - **Dateisysteme:** NTFS, FAT12/16/32, exFAT und ext2/3/4, auch mit beschädigten Verzeichnissen oder zerstörter Partitionstabelle.

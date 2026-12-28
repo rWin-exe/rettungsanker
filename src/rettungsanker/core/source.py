@@ -22,6 +22,7 @@ from ..language import os_error, tr
 BLOCK = 4096
 MAX_READ = 1 << 20
 MEDIA_SIZE = 0x80081272 if sys.platform == "linux" else 0x40086481   # BLKGETSIZE64 und das Gegenstück DIOCGMEDIASIZE von FreeBSD
+SECTOR_SIZES = ((0x127B, "I"),) if sys.platform == "linux" else ((0x40046480, "I"), (0x4008648B, "q"))   # BLKPBSZGET; DIOCGSECTORSIZE und DIOCGSTRIPESIZE
 _GONE = {errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.EBADF, errno.ESHUTDOWN}
 
 
@@ -41,7 +42,7 @@ class Source:
     identity = ""
     size = 0
     max_read = MAX_READ
-    sector_size = 512                                  # kleinste lesbare Einheit; 4-Kn-Laufwerke liefern 4096
+    sector_size = 512                                  # so viele Bytes fallen bei einem Schaden gemeinsam aus, soweit bekannt
 
     def read(self, offset: int, length: int) -> bytes:
         raise NotImplementedError
@@ -152,11 +153,17 @@ class DeviceSource(Source):
             os.close(self._fd)
             self._fd = -1
             raise RettungError(tr("Interner Schutz: Das Laufwerk wurde nicht rein lesend geöffnet."))
-        if sys.platform == "linux":                        # logische Blockgröße, z. B. 4096 bei 4-Kn-Laufwerken
+        self.sector_size = self._sector_size()
+
+    def _sector_size(self) -> int:
+        """Physische Sektorgröße. Fast alle Festplatten seit 2011 speichern in 4096 Bytes, auch wenn sie sich mit 512 ansprechen lassen."""
+        size = 512
+        for request, kind in SECTOR_SIZES:
             try:
-                self.sector_size = struct.unpack("i", fcntl.ioctl(self._fd, 0x1268, bytes(4)))[0] or 512   # BLKSSZGET
+                size = max(size, struct.unpack(kind, fcntl.ioctl(self._fd, request, bytes(struct.calcsize(kind))))[0])
             except OSError:
-                self.sector_size = 512
+                continue
+        return size
 
     def _device_size(self) -> int:
         try:

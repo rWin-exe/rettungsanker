@@ -46,6 +46,7 @@ class SpeedModel:
 class Reader:
     WAIT = 900.0             # so lange auf ein verschwundenes Laufwerk warten (Sekunden)
     CHECKPOINT = 3.0
+    DEAD = 8                 # nach so vielen ganz toten Stücken zeigt sich, ob das Feinlesen etwas bringt
 
     def __init__(self, source: Source | None, folder: Path, db: sqlite3.Connection, size: int,
                  tick: Callable[[], None] = lambda: None, on_wait: Callable[[bool], None] = lambda waiting: None):
@@ -56,6 +57,7 @@ class Reader:
         self.map.load(db)
         self.store, self.model = BlockStore(folder / "bloecke.dat", db), SpeedModel()
         self.partial = PartialStore(db, self.map.blocks)
+        self._dead = 0                                     # Stücke, in denen auch einzeln kein Sektor lesbar war
         self._saved = time.monotonic()
 
     # -- vom Laufwerk holen
@@ -98,12 +100,24 @@ class Reader:
         bad = sum(not self._try(b, 1, learn=False, fine=fine) for b in range(first, first + count))
         self.model.observe(count, bad)
 
+    def _promising(self, block: int) -> bool:
+        """Lohnt es, ein gescheitertes Stück Sektor für Sektor zu lesen? Jeder Fehlversuch belastet ein krankes Laufwerk.
+
+        Bei 4096-Byte-Sektoren fällt immer das ganze Stück aus. Über USB erfährt das System das oft nicht, deshalb zählt auch das
+        Ergebnis: Mehr ganz tote als teilweise lesbare Stücke sprechen dagegen. Mitten in einer Fehlerzone ist ebenfalls nichts zu holen.
+        """
+        assert self.source is not None
+        if self.source.sector_size > PartialStore.SECTOR or (self._dead >= self.DEAD and self._dead > len(self.partial)):
+            return False
+        around = self.map.view(max(0, block - 1), 3)
+        return bool(((around < FIRST_BAD) | (around == OK)).any()) or self.partial.get(block - 1) is not None
+
     def _fine(self, block: int) -> bool:
         """Gescheitertes 4-KB-Stück Sektor für Sektor (512 Byte) lesen. -> Stück jetzt vollständig?"""
         assert self.source is not None
         sector = PartialStore.SECTOR
         start, valid = block * BLOCK, min(BLOCK, self.size - block * BLOCK)
-        if valid <= 0 or getattr(self.source, "sector_size", sector) > sector:
+        if valid <= 0 or not self._promising(block):
             return False
         previous = self.partial.get(block)
         parts, mask = (bytearray(previous[0]), previous[1]) if previous else (bytearray(BLOCK), 0)
@@ -139,6 +153,7 @@ class Reader:
                     return True
                 self.partial.put(block, bytes(parts), mask)
                 break
+        self._dead += not mask
         return False
 
     def _try(self, first: int, count: int, *, learn: bool = True, fine: bool = False) -> bool:
