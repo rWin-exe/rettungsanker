@@ -238,6 +238,8 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Ein Mapfile gehört immer zu genau einer Datei.": "A mapfile always belongs to exactly one file.",
     "ddrescue-Mapfile zu einer Abbilddatei; Bereiche ohne + gelten als Lücken": "ddrescue mapfile for an image file; areas without + count as gaps",
     "Ein Mapfile lässt sich nur beim Öffnen einer Abbilddatei angeben.": "A mapfile can only be given when opening an image file.",
+    "Diese Rettung mit Mapfile stammt aus Version 1.3.0 bis 1.6.0 und lässt sich nicht richtig fortsetzen. Bitte mit Abbild und Mapfile neu beginnen; beide sind unverändert.":
+        "This recovery with a mapfile was made by version 1.3.0 to 1.6.0 and cannot be continued correctly. Please start again with the image and the mapfile; both are unchanged.",
     "Zu diesem Abbild gibt es ein Mapfile ({}). Ohne --karte gelten seine Lücken als Nullen; mit --karte wird es berücksichtigt.":
         "There is a mapfile for this image ({}). Without --karte/--map its gaps count as zeros; with it the mapfile is used.",
     "{}: {} gibt es schon, nichts überschrieben.": "{}: {} already exists, nothing was overwritten.",

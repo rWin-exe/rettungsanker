@@ -2,12 +2,12 @@
 import hashlib
 import random
 import sqlite3
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import hilfe  # noqa: F401 – richtet den Suchpfad ein
+
 from rettungsanker.core.blockmap import BlockMap
 from rettungsanker.core.reader import Reader, SpeedModel
 from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
@@ -155,6 +155,11 @@ class Kern(unittest.TestCase):
         for text in ("0xZZ 0x10 +\n", "0x0 0x10 X\n", "-1 0x10 -\n", "0x0\n", "0x0 -5 +\n"):
             with self.assertRaisesRegex(RettungError, "Mapfile, Zeile 1"):
                 BlockMap(16).from_ddrescue(text, 4096)
+        # Das letzte Stück ist meist kürzer als 4 KB. Gelesen ist es, wenn der Bereich bis zum Ende der Datei reicht.
+        for end, missing in ((0xA200, []), (0xA100, [(10, 1)])):
+            m = BlockMap(11)
+            m.from_ddrescue(f"0x0 + 1\n0x0 0x{end:X} +\n", 4096, 0xA200)
+            self.assertEqual(m.missing(0, 11), missing)
         # Bereits gelesene Stücke bleiben von einem kaputten Bereich unberührt.
         m = BlockMap(4)
         m.from_ddrescue("0 0x3000 +\n0x1000 0x2000 -\n", 4096)

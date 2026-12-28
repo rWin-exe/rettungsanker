@@ -357,7 +357,7 @@ def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
         if a.karte:
             from .core.blockmap import BlockMap, load_mapfile
             m = BlockMap(-(-len(data) // 4096))
-            m.from_ddrescue(load_mapfile(a.karte), 4096)
+            m.from_ddrescue(load_mapfile(a.karte), 4096, len(data))
             holes = gp.normalize((x * 4096, min((x + n) * 4096, len(data))) for x, n in m.missing(0, m.blocks))
         else:
             holes = gp.find_zero_gaps(data)

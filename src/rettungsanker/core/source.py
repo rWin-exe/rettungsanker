@@ -95,7 +95,8 @@ class MapfileSource(Source):
     """Abbilddatei mit bekanntem ddrescue-Mapfile: Nur als gerettet markierte Stücke sind lesbar.
 
     In einer Abbilddatei sind Lücken Nullen. Ohne diese Schranke würden sie als gelesene Daten gelten und
-    Dateien fälschlich als vollständig erscheinen. states ist die Blockkarte mit den Zuständen der Quelle.
+    Dateien fälschlich als vollständig erscheinen. states ist die Blockkarte aus dem Mapfile, nicht die der Sitzung:
+    Dort steht nur, was schon gelesen wurde, und alles Übrige gälte als kaputt.
     """
 
     def __init__(self, inner: Source, states):

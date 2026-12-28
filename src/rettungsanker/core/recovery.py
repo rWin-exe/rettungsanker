@@ -64,7 +64,7 @@ class Recovery:
                 if drive:
                     raise RettungError(tr("Ein Mapfile lässt sich nur beim Öffnen einer Abbilddatei angeben."))
                 seed = BlockMap(-(-source.size // BLOCK))
-                seed.from_ddrescue(load_mapfile(Path(mapfile)), BLOCK)
+                seed.from_ddrescue(load_mapfile(Path(mapfile)), BLOCK, source.size)
             check = devices.check_target(target, drive, allow_same_bridge=allow_same_bridge)
             cls._check_unused(drive, allow_system)
             if not drive and target.resolve() == Path(origin).resolve():
@@ -95,7 +95,9 @@ class Recovery:
             try:
                 r.reader.map.seed_gaps(seed)
                 r.source = r.reader.source = MapfileSource(source, seed)
-                r.session.set("karte", True)
+                session.db.execute("CREATE TABLE mapfile (id INTEGER PRIMARY KEY, daten BLOB)")
+                seed.save(session.db, "mapfile")           # beim Fortsetzen muss noch feststehen, was im Abbild heil ist
+                session.set("karte", True)
                 r.reader.checkpoint()
             except BaseException:
                 r.close()
@@ -146,13 +148,22 @@ class Recovery:
             session.close()
             raise
         try:
-            if not offline and r.drive is None and r.source is not None and session.get("karte"):
-                r.source = r.reader.source = MapfileSource(r.source, r.reader.map)
+            if source and session.get("karte"):
+                r.source = r.reader.source = MapfileSource(source, cls._mapfile(session, r.reader.map.blocks))
             r._check_content()
         except BaseException:
             r.close()
             raise
         return r
+
+    @staticmethod
+    def _mapfile(session: Session, blocks: int) -> BlockMap:
+        """Zustände aus dem Mapfile, mit dem die Rettung begonnen wurde"""
+        if not session.db.execute("SELECT count(*) FROM sqlite_master WHERE name = 'mapfile'").fetchone()[0]:
+            raise RettungError(tr("Diese Rettung mit Mapfile stammt aus Version 1.3.0 bis 1.6.0 und lässt sich nicht richtig fortsetzen. Bitte mit Abbild und Mapfile neu beginnen; beide sind unverändert."))
+        states = BlockMap(blocks)
+        states.load(session.db, "mapfile")
+        return states
 
     def _check_content(self) -> None:
         """Ist es wirklich dasselbe Laufwerk? Name und Seriennummer kommen bei USB oft nur vom Adapter."""
