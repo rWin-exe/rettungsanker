@@ -264,8 +264,9 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Der Stand der Rettung lässt sich nicht speichern ({}). Ist das Ziel voll oder schreibgeschützt?": "The progress of the recovery cannot be saved ({}). Is the target full or write-protected?",
 
     # ---- Oberfläche: Start
-    "Für die Oberfläche fehlen GTK 4 und libadwaita. Was zu installieren ist, sagt ./install.sh im Programmordner. Die Befehlszeile funktioniert auch ohne.":
-        "The graphical interface needs GTK 4 and libadwaita. ./install.sh in the program folder tells you what to install. The command line works without them.",
+    "Für die Oberfläche fehlen GTK 4 und libadwaita. Die Befehlszeile funktioniert auch ohne.": "The graphical interface needs GTK 4 and libadwaita. The command line works without them.",
+    "Es fehlt das Python-Modul {}.": "The Python module {} is missing.",
+    "Ein Python-Modul lässt sich nicht laden: {}": "A Python module cannot be loaded: {}",
     "Die Oberfläche braucht GTK {} und libadwaita {} oder neuer, installiert sind {} und {}. Die Befehlszeile funktioniert auch so.":
         "The graphical interface needs GTK {} and libadwaita {} or later, but {} and {} are installed. The command line works anyway.",
     "Es ist kein Bildschirm verfügbar. Die Befehle zeigt: rettungsanker --help": "No display is available. To see the commands: rettungsanker --help",
@@ -914,7 +915,8 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Verbindung unterbrochen": "Broken pipe or connection reset",
 
     # ---- Rechenkern
-    "Zum ersten Start wird ein C-Compiler benötigt (Manjaro/Arch: sudo pacman -S gcc).": "The first start needs a C compiler (Manjaro/Arch: sudo pacman -S gcc).",
+    "Zum ersten Start wird ein C-Compiler benötigt, zum Beispiel gcc.": "The first start needs a C compiler, for example gcc.",
+    "Der Rechenkern läuft auf diesem System nicht: {}": "The native library does not run on this system: {}",
     "Der Rechenkern ließ sich nicht übersetzen:\n{}": "The native library could not be compiled:\n{}",
     "Der Rechenkern passt nicht zu dieser Programmversion.": "The native library does not match this version of the program.",
     "Der Zwischenspeicher für den Rechenkern ist nicht sicher ({}). Bitte XDG_CACHE_HOME prüfen.": "The cache for the native library is not safe ({}). Please check XDG_CACHE_HOME.",

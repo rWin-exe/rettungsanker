@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 
-from .. import APP_NAME
+from .. import APP_NAME, missing
 from ..errors import RettungError
 from ..language import tr
 
@@ -21,13 +21,10 @@ def require() -> None:
 
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
-        from gi.repository import Adw, Gtk
-    except (ImportError, ValueError) as e:
-        raise RettungError(
-            tr(
-                "Für die Oberfläche fehlen GTK 4 und libadwaita. Was zu installieren ist, sagt ./install.sh im Programmordner. Die Befehlszeile funktioniert auch ohne."
-            )
-        ) from e
+        from gi.repository import Adw, Gdk, Gtk
+    except (ImportError, ValueError, AssertionError) as e:  # das letzte, wenn GTK selbst eine Bibliothek fehlt
+        text = tr("Für die Oberfläche fehlen GTK 4 und libadwaita. Die Befehlszeile funktioniert auch ohne.")
+        raise RettungError(f"{text}\n\n{missing.advice()}".strip()) from e
     found = (Gtk.get_major_version(), Gtk.get_minor_version()), (Adw.get_major_version(), Adw.get_minor_version())
     if found[0] < GTK or found[1] < ADWAITA:
         raise RettungError(
@@ -36,7 +33,8 @@ def require() -> None:
                 *(".".join(map(str, v)) for v in (GTK, ADWAITA, *found)),
             )
         )
-    if not Gtk.init_check():
+    # neuere Fassungen von GTK melden Erfolg, auch wenn es gar keinen Bildschirm gibt
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         raise RettungError(tr("Es ist kein Bildschirm verfügbar. Die Befehle zeigt: rettungsanker --help"))
 
 
@@ -59,10 +57,12 @@ def explain(text: str) -> None:
 def run() -> int:
     try:
         require()
+        try:
+            from .app import Application
+        except ImportError as e:
+            raise missing.module(e) from e
     except RettungError as e:
         if not sys.stderr.isatty():
             explain(str(e))
         raise
-    from .app import Application
-
     return Application().run(None)

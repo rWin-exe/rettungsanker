@@ -3,6 +3,7 @@
 import io
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -173,6 +174,25 @@ class Sonstiges(unittest.TestCase):
                 own_tmp.chmod(0o700)
                 self.assertTrue(native._private_dir(own_tmp))
                 self.assertEqual(native._cache(), own_tmp)
+
+    def test_fertiger_kern_passt_nicht_zum_system(self):
+        """Das Archiv zum Entpacken enthält einen Kern für glibc. Woanders wird er aus dem Quelltext übersetzt, und ohne
+        Quelltext steht in der Meldung, woran es liegt.
+        """
+        with tempfile.TemporaryDirectory() as name:
+            here, cache = Path(name) / "native", Path(name) / "cache"
+            here.mkdir()
+            shutil.copy(native.HERE / "rettung.c", here)
+            (here / "_rettung.so").write_bytes(b"\x7fELF fuer etwas anderes")
+            with (
+                mock.patch.object(native, "HERE", here),
+                mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}),
+            ):
+                self.assertEqual(native._load().rk_version(), native.VERSION)
+                self.assertEqual(len(list(cache.glob("rettungsanker/*.so"))), 1)
+                (here / "rettung.c").unlink()
+                with self.assertRaisesRegex(RettungError, "_rettung.so"):
+                    native._load()
 
 
 if __name__ == "__main__":

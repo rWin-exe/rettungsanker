@@ -7,7 +7,7 @@ import os
 import sqlite3
 import sys
 
-from .. import language
+from .. import language, missing
 from ..errors import Cancelled, RettungError, SourceGone
 from ..language import os_error, tr
 from .arguments import language_first, parser
@@ -34,8 +34,10 @@ def main(argv: list[str] | None = None) -> int:
             from ..gui import run
 
             return run()
-        from .commands import COMMANDS  # erst hier: Hilfe und Oberfläche kommen ohne aus
-
+        try:
+            from .commands import COMMANDS  # erst hier: Hilfe und Oberfläche kommen ohne aus
+        except ImportError as e:
+            raise missing.module(e) from e
         return COMMANDS[a.befehl](a, screen)
     except Cancelled as e:
         screen.line("\n" + (str(e) or tr("Angehalten.")))

@@ -1,7 +1,8 @@
 """Anbindung des Rechenkerns (rettung.c) über ctypes.
 
-Der Kern wird beim ersten Start übersetzt und im Zwischenspeicher des Benutzers abgelegt. Eine mitinstallierte,
-bereits übersetzte Bibliothek (_rettung.so neben dieser Datei) hat Vorrang.
+Liegt er fertig übersetzt neben dieser Datei (_rettung.so, so ist es in allen Paketen), wird er benutzt. Sonst oder wenn
+er für einen anderen Prozessor oder eine andere C-Bibliothek übersetzt ist, entsteht er beim ersten Start aus dem
+Quelltext und bleibt im Zwischenspeicher des Benutzers.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import missing
 from ..errors import RettungError
 from ..language import tr
 
@@ -53,7 +55,7 @@ def build(target: Path) -> Path:
     """rettung.c übersetzen; das Ergebnis erscheint erst nach Erfolg unter dem endgültigen Namen."""
     cc = next((c for c in (os.environ.get("CC"), "cc", "gcc", "clang") if c and shutil.which(c)), None)
     if cc is None:
-        raise RettungError(tr("Zum ersten Start wird ein C-Compiler benötigt (Manjaro/Arch: sudo pacman -S gcc)."))
+        raise RettungError(missing.advice() or tr("Zum ersten Start wird ein C-Compiler benötigt, zum Beispiel gcc."))
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(suffix=".so", dir=target.parent)
     os.close(fd)
@@ -93,20 +95,28 @@ def _cache() -> Path:
     )
 
 
-def _locate() -> Path:
-    shipped = HERE / "_rettung.so"
-    if shipped.exists():
-        return shipped
-    digest = hashlib.sha256((HERE / "rettung.c").read_bytes()).hexdigest()[:16]
+def _open(path: Path) -> C.CDLL:
+    k = C.CDLL(str(path))
+    if k.rk_version() != VERSION:
+        raise OSError(tr("Der Rechenkern passt nicht zu dieser Programmversion."))
+    return k
+
+
+def _load() -> C.CDLL:
+    source = HERE / "rettung.c"
+    try:
+        return _open(HERE / "_rettung.so")
+    except OSError as e:
+        if not source.exists():
+            raise RettungError(tr("Der Rechenkern läuft auf diesem System nicht: {}", e)) from e
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
     path = _cache() / f"rettung-{digest}.so"
-    return path if path.exists() else build(path)
+    return _open(path if path.exists() else build(path))
 
 
 @lru_cache(maxsize=1)
 def lib() -> C.CDLL:
-    k = C.CDLL(str(_locate()))
-    if k.rk_version() != VERSION:
-        raise RettungError(tr("Der Rechenkern passt nicht zu dieser Programmversion."))
+    k = _load()
     i64, i32, p = C.c_int64, C.c_int, C.c_void_p
     k.rk_inflate.argtypes = [p, i64, i64, p, i32, i64, C.POINTER(C.POINTER(_Segment))]
     k.rk_free_segments.argtypes = [C.POINTER(_Segment), i32]
