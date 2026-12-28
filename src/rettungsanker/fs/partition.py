@@ -112,7 +112,8 @@ def _mbr(reader: Reader, sector: int) -> list[Volume]:
         if kind == 0 or count == 0 or kind == 0xEE or first * sector >= reader.size:
             continue
         if kind in (0x05, 0x0F, 0x85):  # erweiterte Partition: verkettete Tabellen
-            at, seen = first, set()
+            at = first
+            seen: set[int] = set()
             while at and at not in seen and len(seen) < 128:
                 seen.add(at)
                 raw = _try(reader, at * sector, 512)

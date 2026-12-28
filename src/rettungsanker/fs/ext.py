@@ -231,26 +231,27 @@ class Ext(FileSystem):
                 blocks: list[bytes | None] = [i[44:100]]
             else:
                 blocks = []
-                for _, n, b in self._map(i, size):
+                for _, count, b in self._map(i, size):
                     if b is None:
                         blocks.append(None)
                         continue
-                    for k in range(n):
+                    for k in range(count):
                         try:
                             blocks.append(self.meta((b + k) * self.cluster, self.cluster, tr("Ordner")))
                         except Unreadable:
                             blocks.append(None)
         except Unreadable:
             return Listing([], 1)
-        out, damaged = {}, blocks.count(None)
+        out: dict[bytes, Node] = {}
+        damaged = blocks.count(None)
         for raw in blocks:
             pos = 0
             while raw and pos + 8 <= len(raw):
-                ino, length, n, kind = struct.unpack_from("<IHBB", raw, pos)
+                ino, length, letters, kind = struct.unpack_from("<IHBB", raw, pos)
                 if length < 8 or pos + length > len(raw):
                     break
-                name = readable(stored := raw[pos + 8 : pos + 8 + n])
-                if ino and n and name not in (".", ".."):
+                name = readable(stored := raw[pos + 8 : pos + 8 + letters])
+                if ino and letters and name not in (".", ".."):
                     out[stored] = Node(ino, name, kind == 2, key=kind)
                 pos += length
         for n in out.values():

@@ -140,7 +140,8 @@ def _column(v: np.ndarray, above: np.ndarray, below: np.ndarray | None, row: int
 
 class Document:
     def __init__(self, d: bytes, gaps: list[Gap]):
-        self.d, self.gaps, self.notes = d, gaps, []
+        self.d, self.gaps = d, gaps
+        self.notes: list[str] = []
         self.objects: dict[int, Obj] = {}
         self.lost: list[int] = []
         self._scan()
@@ -399,7 +400,7 @@ class Document:
                 rest = max(0, len(flat) - pos - sum(lengths[i:]))
                 guess = pos + rest // max(1, len(groups) - i + (last < 0))
                 known = flat[: pos // row * row].reshape(-1, row)
-                next_rows = below[(row - offset) % row :] if i + 1 == last else None
+                next_rows = below[(row - offset) % row :] if below is not None and i + 1 == last else None
                 shift = _column(v, known, next_rows, row, step)
                 if shift is None:
                     continue
@@ -449,15 +450,14 @@ class Document:
                 return False
             good = [k for k in (int(m.group(1)) for m in REF.finditer(kids)) if walk(k, depth + 1)]
             o.head = re.sub(rb"/Kids\s*\[[^\]]*\]", b"/Kids [" + b" ".join(b"%d 0 R" % k for k in good) + b"]", o.head)
-            before = len(seen)
             o.head = re.sub(rb"/Count\s+-?\d+", b"/Count %d" % self._count(good, pages), o.head)
-            return bool(good) and before >= 0
+            return bool(good)
 
         root = roots[-1] if roots else None
-        top = _value(self.objects[root].head, b"Pages") if root else None
+        top = _value(self.objects[root].head, b"Pages") if root is not None else None
         ok = bool(top and (r := REF.fullmatch(top)) and walk(int(r.group(1)), 0))
         missing = [n for n in pages if n not in seen]
-        if ok and not missing:
+        if root is not None and ok and not missing:
             return root
         order = seen + missing  # verwaiste Seiten anhängen, Reihenfolge wie in der Datei
         if not ok:

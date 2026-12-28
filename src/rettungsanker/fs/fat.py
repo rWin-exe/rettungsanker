@@ -142,7 +142,8 @@ class Fat(FileSystem):
 
     def _chain(self, c: int, limit: int) -> tuple[list[int], bool]:
         """-> (Cluster, vollständig?). Ist die Zuordnungstabelle mittendrin unlesbar, zählt, was bis dahin bekannt ist."""
-        out, seen, stop = [], set(), {12: 0xFF8, 16: 0xFFF8, 32: 0x0FFFFFF8}[self.bits]
+        out: list[int] = []
+        seen, stop = set(), {12: 0xFF8, 16: 0xFFF8, 32: 0x0FFFFFF8}[self.bits]
         while 2 <= c < self.clusters + 2 and c not in seen and len(out) < limit:
             out.append(c)
             seen.add(c)
@@ -196,7 +197,9 @@ class Fat(FileSystem):
             c += 1
 
     def _scan(self, node: Node, deleted: bool) -> Listing:
-        out, damaged, long = [], 0, []
+        out: list[Node] = []
+        long: list[bytes] = []
+        damaged = 0
         try:
             for at, raw in ((a, d) for spot in self._dir_blocks(node) for a, d in self.pieces(*spot, tr("Ordner"))):
                 if raw is None:
@@ -246,8 +249,8 @@ class Fat(FileSystem):
             start, dot, rest = name.rpartition(".")
             name = f"{start if dot and ext.casefold().startswith(rest.casefold()) else name}.{ext}"
         legal = lambda n: n and not any(c in ILLEGAL or ord(c) < 32 for c in n)
-        name = next(filter(legal, (name, f"{stem}.{ext}" if ext else stem)), None)
-        if name is None:
+        name = next(filter(legal, (name, f"{stem}.{ext}" if ext else stem)), "")
+        if not name:
             return None
         high, time, date, low, size = struct.unpack_from("<HHHHI", e, 20)
         first = low | (high << 16 if self.bits == 32 else 0)

@@ -41,7 +41,8 @@ class Recovery:
         on_log: Callable[[str, str], None] = lambda level, text: None,
     ):
         self.session, self.source, self.access, self.drive = session, source, access, drive
-        self._stop, self._awake, self._on_log = False, None, on_log
+        self._stop = False
+        self._awake: Awake | None = None
         size = source.size if source else int(session.get("groesse") or 0)
         if not size:
             raise RettungError(tr("Die Sitzung enthält noch keine Angaben zum Laufwerk."))
@@ -747,12 +748,14 @@ def match(fs: FileSystem, pattern: str, tick: Callable[[], None] = lambda: None)
     Kleinschreibung egal.
     """
     parts = [p for p in pattern.replace("\\", "/").split("/") if p]
+    parts = [
+        p for p, before in zip(parts, ["", *parts]) if not p == before == "**"
+    ]  # zwei hintereinander bedeuten dasselbe wie eins
     if not parts:
         return [("", fs.root())]
+    deep = [p == "**" for p in parts]
     regex = [
-        None
-        if p == "**"
-        else re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in p), re.I | re.S)
+        re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in p), re.I | re.S)
         for p in parts
     ]
     out: dict[tuple[str, int], Node] = {}  # auch zwei verschiedene Dateien können gleich heißen
@@ -766,7 +769,7 @@ def match(fs: FileSystem, pattern: str, tick: Callable[[], None] = lambda: None)
         seen.add((node.id, k))
         for n in fs.complete(node, tick).nodes:
             at = f"{path}/{n.name}".lstrip("/")
-            if regex[k] is None:
+            if deep[k]:
                 if n.is_dir and not n.link:
                     todo.append((at, n, k))
                 j = k + 1

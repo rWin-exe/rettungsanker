@@ -93,9 +93,10 @@ class _Doc:
             starts = self._starts(
                 at + 2 if table is None else table, at + 2 + 2 * height if first is None else first, end, height, width
             )
-            for y, (a, b) in enumerate(zip(starts, starts[1:])):
-                if a is None or b is None or b < a:
+            for y, (first_, last) in enumerate(zip(starts, starts[1:])):
+                if first_ is None or last is None or last < first_:
                     continue
+                a, b = first_, last
                 if self.hit(a, b):  # Zeile bis zur Lücke entpacken
                     clear = min(g for g, e in self.gaps if e > a)
                     b, part = max(a, clear), True
@@ -300,14 +301,15 @@ def _layers(d: _Doc, at: int, depth: int) -> bytes | None:
             body.append(d.data[p:o])
             p = o
             continue
-        items, plain = [], []
+        items: list[tuple[_Channel, np.ndarray, np.ndarray, int]] = []
+        plain: list[bytes | None] = []
         for c, s in zip(channels, spots):
             wide = (c.width * depth + 7) // 8
             if not wide or not c.height:
                 plain.append(d.data[s : s + c.size])
                 continue
             rows, known, kind = d.plane(s, c.size, wide, c.height)
-            items.append([c, rows, known, kind])
+            items.append((c, rows, known, kind))
             plain.append(None)
         before = d.lost
         colour = [i for i in items if i[0].kind >= -1]

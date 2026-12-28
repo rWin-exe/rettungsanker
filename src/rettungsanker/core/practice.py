@@ -64,10 +64,9 @@ def _sound() -> bytes:
 
     t = np.arange(22050 * 6) / 22050
     tune = [262, 294, 330, 349, 392, 440, 392, 330, 294, 330, 262, 262]
-    s = sum(
-        np.where((t >= i / 2) & (t < i / 2 + 0.5), np.sin(2 * np.pi * f * t) * np.exp(-3 * (t - i / 2).clip(0)), 0)
-        for i, f in enumerate(tune)
-    )
+    s = np.zeros(len(t))
+    for i, f in enumerate(tune):
+        s += np.where((t >= i / 2) & (t < i / 2 + 0.5), np.sin(2 * np.pi * f * t) * np.exp(-3 * (t - i / 2).clip(0)), 0)
     pcm = (s * 14000).astype("<i2").tobytes()
     return (
         b"RIFF"

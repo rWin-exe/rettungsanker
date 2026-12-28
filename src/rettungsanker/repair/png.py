@@ -139,8 +139,9 @@ class RowSolver:
             if (k == 0 and after is not None and after.first) or (after is None and anchored):
                 weight.append(0.0)
                 continue
-            gap = (after.start if after else before.end + 8 * SPREAD) - (before.end if before else 16)
             near = [p for p in (before, after) if p is not None]
+            begin = before.end if before else 16
+            gap = after.start - begin if after else 8 * SPREAD
             weight.append(max(1.0, gap * sum(len(p.values) for p in near) / max(1, sum(p.end - p.start for p in near))))
         spare = max(0, len(self.raw) - sum(length))
         dropped = pos = 0
@@ -201,8 +202,8 @@ class RowSolver:
                 row, col = divmod(a, 4)
                 end = min(row + m - 1, len(tail) - 1)
                 cost[r] += (tail[end, col] - (tail[row - 1, col] if row else 0)) * 0.5
-        best = np.argsort(cost, kind="stable")[:24]
-        best = [int(r) for r in best if cost[r] <= cost[best[0]] + 12]
+        ranking = np.argsort(cost, kind="stable")[:24].tolist()
+        best = [r for r in ranking if cost[r] <= cost[ranking[0]] + 12]
         if len(best) > 1:  # nicht eindeutig: Bildinhalt der ersten Zeilen vergleichen
             rows = min(n - 1, 60)
             rough = [_roughness(full[r : r + rows * self.S].reshape(-1, self.S), self.bpp) * 4 + cost[r] for r in best]

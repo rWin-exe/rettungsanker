@@ -246,7 +246,7 @@ class Reader:
                         lo, hi = max(offset, cur * BLOCK), min(end, b * BLOCK)
                         if hi > lo:
                             gaps.append((lo - offset, hi - offset))
-                    data, mask = self.partial.get(b)
+                    data, mask = self.partial[b]
                     base = b * BLOCK
                     for i in range(BLOCK // sector):
                         sec_a = base + i * sector
@@ -279,7 +279,7 @@ class Reader:
             for b in self.partial.between(a, a + n):
                 if b > cur:
                     out.append((cur * BLOCK, b * BLOCK))
-                data, mask = self.partial.get(b)
+                _, mask = self.partial[b]
                 base = b * BLOCK
                 valid = min(BLOCK, self.size - base)
                 for i in range(BLOCK // sector):

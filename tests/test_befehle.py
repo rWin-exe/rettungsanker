@@ -412,6 +412,7 @@ class Befehle(unittest.TestCase):
             self.assertEqual(names("BILDER"), ["Bilder"])
             self.assertEqual(len(names("**/*.jpg")), 6)
             self.assertEqual(names("**/tage*"), ["Dokumente/Tagebuch.txt"])
+            self.assertEqual(names("**/**/*.jpg"), names("**/*.jpg"), "zwei ** hintereinander")
             self.assertEqual(names(""), [""])
             self.assertEqual(names("*/Urlaub ?.jpg")[:1], ["Bilder/Urlaub 1.jpg"])
 

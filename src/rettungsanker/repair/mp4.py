@@ -60,7 +60,8 @@ def _samples(t: dict[bytes, bytes]) -> list[tuple[int, int]]:
     chunks = struct.unpack_from(f">{n}{'Q' if wide else 'I'}", box, 8)
     m = struct.unpack_from(">I", t[b"stsc"], 4)[0]
     rule = [struct.unpack_from(">II", t[b"stsc"], 8 + 12 * i) for i in range(m)]
-    out, k, r = [], 0, 0
+    out: list[tuple[int, int]] = []
+    k = r = 0
     for c, at in enumerate(chunks, 1):
         while r + 1 < len(rule) and rule[r + 1][0] <= c:
             r += 1

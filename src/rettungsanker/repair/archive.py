@@ -50,14 +50,14 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
             raise NotRepairable(tr("Das Entpacken hat zu lange gedauert.")) from e
         good, kept, target = 0, 0, io.BytesIO()
         with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
-            for e in files:
-                p = out / e["Path"]
+            for entry in files:
+                p = out / entry["Path"]
                 if not p.is_file() or p.is_symlink() or not p.resolve().is_relative_to(out.resolve()):
                     continue
                 content = p.read_bytes()
-                if zlib.crc32(content) == int(e["CRC"], 16):
+                if zlib.crc32(content) == int(entry["CRC"], 16):
                     z.writestr(
-                        zipfile.ZipInfo(e["Path"].replace("\\", "/"), (2000, 1, 1, 0, 0, 0)),
+                        zipfile.ZipInfo(entry["Path"].replace("\\", "/"), (2000, 1, 1, 0, 0, 0)),
                         content,
                         zipfile.ZIP_DEFLATED,
                     )

@@ -106,7 +106,7 @@ def lines(session: Session) -> list[Line]:
 
 
 def summary(items: list[Line]) -> list[tuple[str, int, int]]:
-    count, total = Counter(x.state for x in items), Counter()
+    count, total = Counter(x.state for x in items), Counter[str]()
     for x in items:
         total[x.state] += x.size
     return [(s, count[s], total[s]) for s in ORDER if count[s]]

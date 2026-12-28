@@ -40,6 +40,17 @@ where = ["src"]
 [tool.setuptools.dynamic]
 version = {attr = "rettungsanker.__version__"}
 
+[tool.mypy]
+files = ["src/rettungsanker"]
+python_version = "3.12"                                  # ältere Angaben verstehen die Typen von numpy nicht mehr; lauffähig bleibt alles ab 3.11
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["gi.*"]
+ignore_missing_imports = true
+
 [tool.ruff]
 line-length = 120
 target-version = "py311"

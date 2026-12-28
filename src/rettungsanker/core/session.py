@@ -15,6 +15,7 @@ import zlib
 from collections.abc import Callable, Iterator
 from itertools import count, islice
 from pathlib import Path
+from typing import TextIO
 
 from .. import __version__, language
 from ..errors import InUse, RettungError, SafetyError, TargetError
@@ -106,7 +107,7 @@ class Session:
                     e,
                 )
             ) from e
-        self._log = None
+        self._log: TextIO | None = None
         try:
             if create:
                 self.set("version", __version__)
@@ -148,6 +149,7 @@ class Session:
             raise RettungError(tr("Die Sitzung ist beschädigt: Eintrag „{}“ lässt sich nicht lesen.", key)) from e
 
     def log(self, text: str, level: str = "info") -> None:
+        assert self._log is not None
         self._log.write(f"{time.strftime(tr('%d.%m.%Y %H:%M:%S'))}  {tr(level).upper():7s} {text}\n")
         if self._observer:
             self._observer(level, text)
@@ -229,10 +231,13 @@ class Session:
         return target
 
     def close(self) -> None:
-        self.db.commit()
-        self.db.close()
-        self._log.close()
-        self._lock.close()
+        try:
+            self.db.commit()
+        finally:  # auch wenn das Ziel gerade verschwunden ist, wird die Sperre frei
+            self.db.close()
+            if self._log:
+                self._log.close()
+            self._lock.close()
 
     def __enter__(self) -> Session:
         return self

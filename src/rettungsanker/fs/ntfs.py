@@ -547,8 +547,7 @@ class Ntfs(FileSystem):
         flags, attrs = struct.unpack_from("<H", rec, 22)[0], attributes(rec)
         data, out = next((a for a in attrs if a.type == DATA and not a.name), None), []
         for a in attrs:
-            node = self._name(a.content, n) if a.type == FILE_NAME and a.content else None
-            if node is None:
+            if a.type != FILE_NAME or not a.content or (node := self._name(a.content, n)) is None:
                 continue
             node.is_dir, node.deleted = bool(flags & DIRECTORY), not flags & IN_USE
             if data is not None:

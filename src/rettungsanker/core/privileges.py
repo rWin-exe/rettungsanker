@@ -34,7 +34,9 @@ class Access:
     """Öffnet Laufwerke rein lesend und liefert SMART-Werte."""
 
     def __init__(self, command: list[str] | None = None):
-        self._command, self._sock, self._process, self._lock = command, None, None, threading.Lock()
+        self._command, self._lock = command, threading.Lock()
+        self._sock: socket.socket | None = None
+        self._process: subprocess.Popen | None = None
 
     # -- Hilfsprogramm
     def _start(self) -> None:
@@ -48,7 +50,7 @@ class Access:
             for option in (socket.SO_SNDBUF, socket.SO_RCVBUF):
                 s.setsockopt(socket.SOL_SOCKET, option, 1 << 18)
         try:
-            self._process = subprocess.Popen(command, stdin=theirs, stdout=subprocess.DEVNULL)
+            self._process = subprocess.Popen(command, stdin=theirs.fileno(), stdout=subprocess.DEVNULL)
         except OSError as e:
             ours.close()
             raise RettungError(tr("Das Hilfsprogramm lässt sich nicht starten: {}", os_error(e))) from e

@@ -7,6 +7,7 @@ import re
 import struct
 import zipfile
 import zlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -23,6 +24,17 @@ XML = (".xml", ".rels", ".xhtml", ".opf", ".ncx", ".rdf", ".svg")
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PACKAGE = "http://schemas.openxmlformats.org/package/2006"
+SHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+PLAIN_TEXT = (
+    '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/>'
+    "</w:rPr></w:rPrDefault></w:docDefaults>"
+)
+HEADING = '<w:pPr><w:keepNext/><w:spacing w:before="200" w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/></w:rPr>'
+BULLET = (
+    '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/>'
+    '<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>'
+)
 # Verzichtbare Bestandteile: Fehlen sie, ersetzt eine leere Fassung den Teil, und das Dokument lässt sich wieder öffnen
 SPARE = {
     "word/settings.xml": f"{HEAD}<w:settings {W}/>",
@@ -50,6 +62,22 @@ TYPES = {
     "xl/styles.xml": "spreadsheetml.styles",
     "xl/sharedStrings.xml": "spreadsheetml.sharedStrings",
     "ppt/presentation.xml": "presentationml.presentation.main",
+}
+SERIES = (  # Teile, die es mehrfach geben kann
+    (r"word/header\d*\.xml", "wordprocessingml.header"),
+    (r"word/footer\d*\.xml", "wordprocessingml.footer"),
+    (r"xl/worksheets/s", "spreadsheetml.worksheet"),
+    (r"ppt/slides/s", "presentationml.slide"),
+)
+DEFAULT_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "emf": "image/x-emf",
+    "wmf": "image/x-wmf",
+    "rels": "application/vnd.openxmlformats-package.relationships+xml",
+    "xml": "application/xml",
 }
 
 
@@ -87,14 +115,9 @@ def members(d: bytes, gaps: list[Gap]) -> list[Member]:
         count, _, o = struct.unpack_from("<HII", d, end + 10)
         for _ in range(count):
             if o + 46 > len(d) or overlaps(gaps, o, o + 46) or d[o : o + 4] != b"PK\x01\x02":
-                n = next(
-                    (
-                        p
-                        for p in iter(lambda q=[o]: q.__setitem__(0, d.find(b"PK\x01\x02", q[0] + 1)) or q[0], -1)
-                        if not overlaps(gaps, p, p + 46)
-                    ),
-                    -1,
-                )
+                n = d.find(b"PK\x01\x02", o + 1)
+                while n >= 0 and overlaps(gaps, n, n + 46):
+                    n = d.find(b"PK\x01\x02", n + 1)
                 if n < 0 or n > end:
                     break
                 o = n  # beschädigter Eintrag: beim nächsten weitermachen
@@ -141,8 +164,8 @@ def _healed(name: str, parts: list[tuple[np.ndarray, bool]]) -> bytes | None:
     """XML aus lesbaren Stücken wieder wohlgeformt machen."""
     pieces: list[str] = []
     for v, joined in parts:
-        text, cut = v.copy(), np.flatnonzero(v < 0)
-        runs = np.split(text, np.unique(np.concatenate([cut, cut + 1]))) if len(cut) else [text]
+        cut = np.flatnonzero(v < 0)
+        runs = np.split(v, np.unique(np.concatenate([cut, cut + 1]))) if len(cut) else [v]
         strings = [
             r.astype(np.uint8).tobytes().decode("utf-8", "ignore") for r in runs if len(r) >= SHORTEST and r[0] >= 0
         ]
@@ -258,134 +281,110 @@ def _content(d: bytes, m: Member, gaps: list[Gap]) -> None:
     m.data, m.state = content, "beschädigt" if m.share < 1 else "verloren"
 
 
-def _office(parts: dict[str, Member], notes: list[str]) -> None:
-    """Fehlende Pflichtteile eines Office-Dokuments ersetzen, damit es sich wieder öffnen lässt."""
+class _Office:
+    """Fehlende Pflichtteile eines Office-Dokuments durch einfache Fassungen ersetzen, damit es sich wieder öffnen lässt."""
 
-    def add(name: str, text: str) -> None:
-        parts[name] = Member(name, 8, -1, 0, 0, 0, 0, text.encode("utf-8"), "ersetzt")
-        notes.append(tr("{} durch eine Standardfassung ersetzt", name))
+    def __init__(self, parts: dict[str, Member], notes: list[str]):
+        self.parts, self.notes = parts, notes
 
-    lost = lambda n: n not in parts or parts[n].state in ("verloren", "beschädigt")
-    for name in [n for n in parts if n in SPARE and lost(n)]:
-        add(name, SPARE[name])
-    document = parts.get("word/document.xml")
-    if document is not None and document.data:
-        text = document.data.decode("utf-8", "replace")
-        if "word/styles.xml" in parts and lost("word/styles.xml") or "word/styles.xml" not in parts:
+    def complete(self) -> None:
+        for name in [n for n in self.parts if n in SPARE and self.lost(n)]:
+            self.add(name, SPARE[name])
+        document = self.parts.get("word/document.xml")
+        if document is not None and document.data:
+            self._word(document.data.decode("utf-8", "replace"))
+        self._workbook()
+        main = next(
+            (n for n in ("word/document.xml", "xl/workbook.xml", "ppt/presentation.xml") if n in self.parts), None
+        )
+        if main is None:
+            self._opendocument()
+            return
+        if self.lost("[Content_Types].xml"):
+            self._content_types()
+        if self.lost("_rels/.rels"):
+            self.add("_rels/.rels", _links([(f"{REL}/officeDocument", main)]))
+        if main == "word/document.xml" and self.lost("word/_rels/document.xml.rels"):
+            self._word_links()
+
+    def lost(self, name: str) -> bool:
+        return name not in self.parts or self.parts[name].state in ("verloren", "beschädigt")
+
+    def add(self, name: str, text: str) -> None:
+        self.parts[name] = Member(name, 8, -1, 0, 0, 0, 0, text.encode("utf-8"), "ersetzt")
+        self.notes.append(tr("{} durch eine Standardfassung ersetzt", name))
+
+    def _word(self, text: str) -> None:
+        """Formatvorlagen und Aufzählungen, die das Dokument benutzt"""
+        if self.lost("word/styles.xml"):
             used = sorted(set(re.findall(r'<w:(?:p|r|tbl)Style w:val="([^"]+)"', text)))
-            styles = "".join(
-                f'<w:style w:type="paragraph" w:styleId="{s}"><w:name w:val="{s}"/><w:pPr><w:keepNext/><w:spacing w:before="200" w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/></w:rPr></w:style>'
-                if re.search(r"(?i)berschrift|heading|titel|title", s)
-                else f'<w:style w:type="paragraph" w:styleId="{s}"><w:name w:val="{s}"/></w:style>'
-                for s in used
-            )
-            add(
-                "word/styles.xml",
-                f'{HEAD}<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>{styles}</w:styles>',
-            )
-        if "<w:numId" in text and lost("word/numbering.xml"):
+            self.add("word/styles.xml", f"{HEAD}<w:styles {W}>{PLAIN_TEXT}{''.join(map(_style, used))}</w:styles>")
+        if "<w:numId" in text and self.lost("word/numbering.xml"):
             ids = sorted(set(re.findall(r'<w:numId w:val="(\d+)"', text)), key=int)
-            level = '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>'
-            add(
-                "word/numbering.xml",
-                f"{HEAD}<w:numbering {W}>"
-                + "".join(f'<w:abstractNum w:abstractNumId="{n}">{level}</w:abstractNum>' for n in ids)
-                + "".join(f'<w:num w:numId="{n}"><w:abstractNumId w:val="{n}"/></w:num>' for n in ids)
-                + "</w:numbering>",
-            )
-    sheets = [n for n in parts if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n) and not lost(n)]
-    if sheets and lost("xl/workbook.xml"):
+            kinds = "".join(f'<w:abstractNum w:abstractNumId="{n}">{BULLET}</w:abstractNum>' for n in ids)
+            lists = "".join(f'<w:num w:numId="{n}"><w:abstractNumId w:val="{n}"/></w:num>' for n in ids)
+            self.add("word/numbering.xml", f"{HEAD}<w:numbering {W}>{kinds}{lists}</w:numbering>")
+
+    def _word_links(self) -> None:
+        """Welches Bild wohin gehört, stand im verlorenen Teil. Angenommen wird die Reihenfolge im Text."""
+        main = "word/document.xml"
+        text = self.parts[main].data.decode("utf-8", "replace")
+        wanted = dict.fromkeys(re.findall(r'r:(?:embed|id|link)="(rId\d+)"', text))
+        others = [n for n in self.parts if re.fullmatch(r"word/[^/]+\.xml", n) and n != main]
+        media = [n for n in self.parts if n.startswith("word/media/")]
+        links = [(f"{REL}/image", n[5:], i) for i, n in zip(wanted, media)]
+        links += [(f"{REL}/{n[5:-4].rstrip('0123456789')}", n[5:], f"rn{k}") for k, n in enumerate(others)]
+        self.add("word/_rels/document.xml.rels", _links(links))
+
+    def _workbook(self) -> None:
+        sheets = [n for n in self.parts if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n) and not self.lost(n)]
+        if not sheets or not self.lost("xl/workbook.xml"):
+            return
         rows = "".join(
-            f'<sheet name="{tr("Tabelle")}{i}" sheetId="{i}" r:id="rId{i}"/>' for i in range(1, len(sheets) + 1)
+            f'<sheet name="{tr("Tabelle")}{i}" sheetId="{i}" r:id="rId{i}"/>' for i, _ in enumerate(sheets, 1)
         )
-        add(
-            "xl/workbook.xml",
-            f'{HEAD}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{REL}"><sheets>{rows}</sheets></workbook>',
+        self.add(
+            "xl/workbook.xml", f'{HEAD}<workbook xmlns="{SHEET}" xmlns:r="{REL}"><sheets>{rows}</sheets></workbook>'
         )
-        more = [
-            (n, k) for n, k in (("xl/styles.xml", "styles"), ("xl/sharedStrings.xml", "sharedStrings")) if not lost(n)
-        ]
-        links = [(n[3:], "worksheet") for n in sheets] + [(n[3:], k) for n, k in more]
-        rows = "".join(
-            f'<Relationship Id="rId{i}" Type="{REL}/{k}" Target="{n}"/>' for i, (n, k) in enumerate(links, 1)
-        )
-        add(
-            "xl/_rels/workbook.xml.rels",
-            f'{HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rows}</Relationships>',
-        )
-    main = next((n for n in ("word/document.xml", "xl/workbook.xml", "ppt/presentation.xml") if n in parts), None)
-    if main is None:
-        if "content.xml" in parts and lost("META-INF/manifest.xml"):
-            kind = (
-                parts["mimetype"].data.decode("ascii", "ignore")
-                if "mimetype" in parts and not lost("mimetype")
-                else "application/vnd.oasis.opendocument.text"
-            )
-            rows = "".join(
-                f'<manifest:file-entry manifest:full-path="{n}" manifest:media-type="{"text/xml" if n.endswith(".xml") else ""}"/>'
-                for n in parts
-                if n not in ("mimetype", "META-INF/manifest.xml")
-            )
-            add(
-                "META-INF/manifest.xml",
-                f'{HEAD}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:media-type="{kind}"/>{rows}</manifest:manifest>',
-            )
-        return
-    if lost("[Content_Types].xml"):
-        kinds = {
-            "png": "image/png",
-            "jpg": "image/jpeg",
-            "jpeg": "image/jpeg",
-            "gif": "image/gif",
-            "emf": "image/x-emf",
-            "wmf": "image/x-wmf",
-            "rels": "application/vnd.openxmlformats-package.relationships+xml",
-            "xml": "application/xml",
-        }
-        rows = "".join(f'<Default Extension="{k}" ContentType="{v}"/>' for k, v in kinds.items())
-        for n in parts:
-            kind = TYPES.get(n) or (
-                f"wordprocessingml.{m[1]}"
-                if (m := re.match(r"word/(header|footer)\d*\.xml", n))
-                else "spreadsheetml.worksheet"
-                if n.startswith("xl/worksheets/s")
-                else "presentationml.slide"
-                if n.startswith("ppt/slides/s")
-                else None
-            )
-            if kind:
+        links = [(f"{REL}/worksheet", n[3:]) for n in sheets]
+        links += [(f"{REL}/{k}", f"{k}.xml") for k in ("styles", "sharedStrings") if not self.lost(f"xl/{k}.xml")]
+        self.add("xl/_rels/workbook.xml.rels", _links(links))
+
+    def _content_types(self) -> None:
+        rows = "".join(f'<Default Extension="{k}" ContentType="{v}"/>' for k, v in DEFAULT_TYPES.items())
+        for n in self.parts:
+            if kind := TYPES.get(n) or next((k for p, k in SERIES if re.match(p, n)), None):
                 rows += f'<Override PartName="/{n}" ContentType="application/vnd.openxmlformats-officedocument.{kind}+xml"/>'
-        add(
-            "[Content_Types].xml",
-            f'{HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">{rows}</Types>',
-        )
-    if lost("_rels/.rels"):
-        add(
-            "_rels/.rels",
-            f'{HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{REL}/officeDocument" Target="{main}"/></Relationships>',
-        )
-    rels = f"{main.rpartition('/')[0]}/_rels/{main.rpartition('/')[2]}.rels"
-    if lost(rels) and main == "word/document.xml":
-        rows, names = (
-            [],
-            [n for n in parts if n.startswith("word/") and "/" not in n[5:] and n.endswith(".xml") and n != main],
-        )
-        wanted = [
-            i
-            for i in dict.fromkeys(
-                re.findall(r'r:(?:embed|id|link)="(rId\d+)"', parts[main].data.decode("utf-8", "replace"))
-            )
+        self.add("[Content_Types].xml", f'{HEAD}<Types xmlns="{PACKAGE}/content-types">{rows}</Types>')
+
+    def _opendocument(self) -> None:
+        manifest = "META-INF/manifest.xml"
+        if "content.xml" not in self.parts or not self.lost(manifest):
+            return
+        kind = "application/vnd.oasis.opendocument.text"
+        if not self.lost("mimetype"):
+            kind = self.parts["mimetype"].data.decode("ascii", "ignore")
+        files = [("/", kind)] + [
+            (n, "text/xml" if n.endswith(".xml") else "") for n in self.parts if n not in ("mimetype", manifest)
         ]
-        media = [n for n in parts if n.startswith("word/media/")]
-        rows += [f'<Relationship Id="{i}" Type="{REL}/image" Target="{n[5:]}"/>' for i, n in zip(wanted, media)]
-        rows += [
-            f'<Relationship Id="rn{k}" Type="{REL}/{n[5:-4].rstrip("0123456789")}" Target="{n[5:]}"/>'
-            for k, n in enumerate(names)
-        ]
-        add(
-            rels,
-            f'{HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{"".join(rows)}</Relationships>',
-        )
+        rows = "".join(f'<manifest:file-entry manifest:full-path="{n}" manifest:media-type="{k}"/>' for n, k in files)
+        space = 'xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"'
+        self.add(manifest, f"{HEAD}<manifest:manifest {space}>{rows}</manifest:manifest>")
+
+
+def _links(items: Sequence[tuple[str, ...]]) -> str:
+    """Verweisliste eines Dokumentteils: (Art, Ziel) oder (Art, Ziel, Kennung)"""
+    rows = "".join(
+        f'<Relationship Id="{more[0] if more else f"rId{i}"}" Type="{kind}" Target="{target}"/>'
+        for i, (kind, target, *more) in enumerate(items, 1)
+    )
+    return f'{HEAD}<Relationships xmlns="{PACKAGE}/relationships">{rows}</Relationships>'
+
+
+def _style(name: str) -> str:
+    """Einfache Formatvorlage; Überschriften bleiben als solche erkennbar."""
+    look = HEADING if re.search(r"(?i)berschrift|heading|titel|title", name) else ""
+    return f'<w:style w:type="paragraph" w:styleId="{name}"><w:name w:val="{name}"/>{look}</w:style>'
 
 
 def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
@@ -417,7 +416,7 @@ def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
         or name.casefold().endswith((".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"))
     )
     if office:
-        _office(parts, notes)
+        _Office(parts, notes).complete()
     gone = [m.name for m in parts.values() if m.state in ("verloren", "beschädigt") and not m.name.endswith("/")]
     if gone:
         notes.append(tr("nicht zu retten: {}", ", ".join(gone[:6]) + (" …" if len(gone) > 6 else "")))

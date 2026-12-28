@@ -233,6 +233,9 @@ class PartialStore:
     def get(self, block: int) -> tuple[bytes, int] | None:
         return self._data.get(block)
 
+    def __getitem__(self, block: int) -> tuple[bytes, int]:
+        return self._data[block]
+
     def put(self, block: int, data: bytes, mask: int) -> None:
         if len(data) != BLOCK or not 0 < mask < OK:
             raise ValueError("invalid partial block")

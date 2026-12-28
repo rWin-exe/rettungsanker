@@ -25,9 +25,22 @@ jobs:
         with:
           python-version: ${{ matrix.version }}
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dosfstools ffmpeg p7zip-full qpdf
-      - run: pip install "numpy>=1.26" "Pillow>=10" ruff
-      - run: ruff check src tests
+      - run: pip install "numpy>=1.26" "Pillow>=10"
       - run: python -m unittest discover -s tests
+
+  # Stil, Formatierung und Typen. Die Versionen sind festgelegt, sonst schlüge jede neue Fassung der Werkzeuge an.
+  code:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: pip install "numpy>=1.26" "Pillow>=10" ruff==0.16.9 mypy==2.3.1 clang-format==23.1.8
+      - run: ruff check src tests
+      - run: ruff format --check src tests
+      - run: clang-format --dry-run -Werror src/rettungsanker/native/rettung.c
+      - run: mypy
 
   # Deutsche Systemsprache bei englischer Ausgabe: kein Systemtext darf durchschlagen
   locale:

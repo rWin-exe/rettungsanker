@@ -50,7 +50,8 @@ class ExFat(FileSystem):
         """-> (Cluster, vollständig?). Ist die Zuordnungstabelle mittendrin unlesbar, zählt, was bis dahin bekannt ist."""
         if contiguous and count is not None:
             return list(range(max(first, 2), min(first + count, self.clusters + 2))), True
-        out, seen, c = [], set(), first
+        out: list[int] = []
+        seen, c = set(), first
         while 2 <= c < self.clusters + 2 and c not in seen and (count is None or len(out) < count):
             out.append(c)
             seen.add(c)
@@ -63,7 +64,7 @@ class ExFat(FileSystem):
 
     def _clusters(self, node: Node, count: int | None) -> tuple[list[int], bool, str]:
         """-> (Cluster eines Eintrags, vollständig?, Hinweis, falls ihre Lage nur vermutet ist)"""
-        first, _, contiguous, _ = node.key  # type: ignore[misc]
+        first, _, contiguous, _ = self._key(node)
         chain, whole = self._chain(first, count, contiguous)
         # Löschen lässt die Kette stehen; sie stimmt, bis jemand den Platz neu vergibt
         if contiguous or not node.deleted or len(chain) == count:
@@ -73,9 +74,14 @@ class ExFat(FileSystem):
     def root(self) -> Node:
         return Node(0, "", True, key=(self.root_cluster, None, False, 0))
 
+    @staticmethod
+    def _key(node: Node) -> tuple[int, int | None, bool, int]:
+        """(erster Cluster, Größe oder None beim Hauptordner, zusammenhängend?, gültige Länge)"""
+        return node.key  # type: ignore[return-value]
+
     def _entries(self, node: Node) -> Iterator[tuple[int, bytes] | None]:
         """32-Byte-Einträge mit ihrer Position; None steht für einen unlesbaren Teil."""
-        size = node.key[1]  # type: ignore[index]
+        size = self._key(node)[1]
         chain, whole, _ = self._clusters(node, None if size is None else -(-size // self.cluster))
         for at, raw in ((a, d) for c in chain for a, d in self.pieces(self._at(c), self.cluster, tr("Ordner"))):
             if raw is None:
@@ -87,7 +93,9 @@ class ExFat(FileSystem):
             yield None
 
     def _scan(self, node: Node, deleted: bool) -> Listing:
-        out, damaged, group = [], 0, []
+        out: list[Node] = []
+        group: list[tuple[int, bytes]] = []
+        damaged = 0
         try:
             for item in self._entries(node):
                 if item is None:
@@ -151,7 +159,8 @@ class ExFat(FileSystem):
         return r
 
     def _layout(self, node: Node) -> Layout:
-        _, size, _, valid = node.key  # type: ignore[misc]
+        _, size, _, valid = self._key(node)
+        size = size or 0
         if not size:
             return Layout(0, inline=b"")
         need = -(-size // self.cluster)
@@ -182,4 +191,4 @@ class ExFat(FileSystem):
         ]
 
     def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
-        return self._buried(tick, self._scan, lambda n: n.key[0])  # type: ignore[index]
+        return self._buried(tick, self._scan, lambda n: self._key(n)[0])

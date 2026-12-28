@@ -12,6 +12,7 @@ import io
 import struct
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from functools import reduce
 
 import numpy as np
 
@@ -225,6 +226,12 @@ class _Strip:
     def n(self) -> int:
         return len(self.coef)
 
+    @property
+    def place(self) -> int:
+        """Anfang eines schon eingeordneten Streifens"""
+        assert self.at is not None
+        return self.at
+
 
 class _Assembler:
     def __init__(self, j: JpegFile, gaps: Sequence[Gap]):
@@ -323,12 +330,12 @@ class _Assembler:
         """Erwartete Lage aus der Datenmenge der Lücken: (Schätzung, Streuung, frühestens, spätestens)."""
         before = next((i for i in range(k - 1, -1, -1) if self.strips[i].at is not None), None)
         after = next((i for i in range(k + 1, len(self.strips)) if self.strips[i].at is not None), None)
-        lo = self.strips[before].at + self.strips[before].n if before is not None else 0
-        hi = self.strips[after].at if after is not None else self.N
+        lo = self.strips[before].place + self.strips[before].n if before is not None else 0
+        hi = self.strips[after].place if after is not None else self.N
         i0, i1 = -1 if before is None else before, len(self.strips) if after is None else after
         inner = [i for i in range(i0 + 1, i1)]
-        weight = [self.gaps[min(i, len(self.gaps) - 1)] for i in range(max(i0, 0), max(i1, max(i0, 0) + 1))]
-        weight = [b - a for a, b in weight]
+        holes = [self.gaps[min(i, len(self.gaps) - 1)] for i in range(max(i0, 0), max(i1, max(i0, 0) + 1))]
+        weight = [b - a for a, b in holes]
         spare = max(0, hi - lo - sum(self.strips[i].n for i in inner))
         ahead = sum(self.strips[i].n for i in inner if i < k)
         est = lo + ahead + spare * sum(weight[: k - max(i0, 0)]) / max(1, sum(weight))
@@ -374,7 +381,7 @@ class _Assembler:
         s = self.strips[n]
         ref, known = np.zeros((self.R, self.top.shape[1]), np.float32), np.zeros(self.R, bool)
         take = np.arange(2, min(s.n, self.R + 2)) if below else np.arange(max(0, s.n - self.R), s.n)
-        col = (s.at + take) % self.R
+        col = (s.place + take) % self.R
         ref[col], known[col] = (s.top if below else s.bottom)[take], True
         return ref, known
 
@@ -452,21 +459,21 @@ class _Assembler:
         if hi < lo:
             s.at = old
             return old
-        cues = []
+        seams = []
         above, below = self._neighbour(k, False), self._neighbour(k, True)
         if above:
-            cues.append(self._seam(*above, s.top[2 : 2 + self.R], 2))
+            seams.append(self._seam(*above, s.top[2 : 2 + self.R], 2))
         if below:
             j = max(2, s.n - self.R)
-            cues.append(self._seam(*below, s.bottom[j:], j))
-        cues.append(self._wrap_evidence(s))
-        cues = [c for c in cues if c is not None] + self._profile(k, est)
+            seams.append(self._seam(*below, s.bottom[j:], j))
+        seams.append(self._wrap_evidence(s))
+        cues = [c for c in seams if c is not None] + self._profile(k, est)
         n = np.arange(max(lo, int(est - 4 * spread)), min(hi, int(est + 4 * spread)) + 1)
         if not len(n):
             return old if refine else int(min(max(est, lo), hi))
         cost = 0.5 * ((n - est) / spread) ** 2
         if cues:
-            cost = cost + sum(cues)[n % self.R]
+            cost = cost + reduce(np.add, cues)[n % self.R]
         return int(n[cost.argmin()])
 
     # -- Helligkeit und Farbe
@@ -474,7 +481,7 @@ class _Assembler:
         """Von oben nach unten angleichen; Pixelwerte müssen danach im erlaubten Bereich liegen."""
         loose = sorted(
             (k for k, s in enumerate(self.strips) if not s.chunk.synced and s.at is not None),
-            key=lambda k: self.strips[k].at,
+            key=lambda k: self.strips[k].place,
         )
         for k in loose:
             self.owner[self.owner == k] = -1
@@ -488,7 +495,7 @@ class _Assembler:
             low, high = np.percentile(np.concatenate([s.top.ravel(), s.bottom.ravel()]), (0.5, 99.5))
             self._put(
                 k,
-                s.at,
+                s.place,
                 np.array([-(low + high) / 2, *(-np.median(s.mean[:, c]) for c in range(1, self.nc))], np.float32),
             )
             loose.remove(k)
@@ -507,12 +514,12 @@ class _Assembler:
                 shift[0] -= high - 127
             elif low < -130 and high + (-128 - low) < 140:
                 shift[0] += -128 - low
-            self._put(k, s.at, shift)
+            self._put(k, s.place, shift)
 
     def _shift(self, s: _Strip, side: int) -> np.ndarray | None:
         """Mittlerer Unterschied zur nächsten bekannten MCU darüber (side=-1) oder darunter."""
         i = np.arange(2, min(s.n, 2 * self.R)) if side < 0 else np.arange(max(2, s.n - 2 * self.R), s.n)
-        x = s.at + i
+        x = s.place + i
         i, x = i[(x >= 0) & (x < self.N)], x[(x >= 0) & (x < self.N)]
         best, values, weights = np.full(len(i), -1), [], []
         for reach in range(1, 40):
@@ -548,9 +555,9 @@ class _Assembler:
         """Eingescannte Seiten: den vorherrschenden Papierton übernehmen."""
         ref = self.mean[self.owner >= 0]
         for c in range(self.nc):
-            a, e = np.histogram(ref[:, c], 256, (-128, 128))
-            b, _ = np.histogram(s.mean[:, c] + shift[c], 256, (-128, 128))
-            a, b = np.convolve(a, np.ones(5), "same"), np.convolve(b, np.ones(5), "same")
+            there, e = np.histogram(ref[:, c], 256, (-128, 128))
+            here, _ = np.histogram(s.mean[:, c] + shift[c], 256, (-128, 128))
+            a, b = np.convolve(there, np.ones(5), "same"), np.convolve(here, np.ones(5), "same")
             if a.max() > 0.3 * len(ref) and b.max() > 0.3 * s.n:
                 x, y = ref[:, c], s.mean[:, c] + shift[c]
                 shift[c] += np.median(x[abs(x - e[a.argmax()]) < 4]) - np.median(y[abs(y - e[b.argmax()]) < 4])
@@ -561,7 +568,7 @@ class _Assembler:
         for k, s in enumerate(self.strips):
             x = np.flatnonzero(self.owner == k)
             if len(x):
-                out[x] = s.coef[x - s.at]
+                out[x] = s.coef[x - s.place]
                 if s.shift is not None and s.shift.any():
                     for c in range(self.nc):
                         out[x, self.first[c] : self.first[c + 1], 0] += round(float(s.shift[c]) * 8 / self.q[c][0])

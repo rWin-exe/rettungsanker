@@ -179,7 +179,9 @@ class FileSystem:
         """Gelöschte Dateien aus den Ordnerlisten, auch aus gelöschten Ordnern. place: Lage eines Ordners (schützt vor
         Kreisen).
         """
-        live, gone, seen = [("", self.root())], [], set()
+        live: list[tuple[str, Node]] = [("", self.root())]
+        gone: list[tuple[str, Node]] = []
+        seen: set[object] = set()
         while live or gone:  # Vorhandenes zuerst: Sein Platz kann einem gelöschten Ordner gehört haben
             path, node = (live or gone).pop()
             tick()

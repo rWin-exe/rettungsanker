@@ -163,6 +163,7 @@ def serve(sock: socket.socket, opener=open_readonly) -> None:
         try:
             m = json.loads(raw)
             command = m.get("befehl")
+            reply: dict[str, object]
             if command == "hallo":
                 reply = {"version": VERSION, "uid": os.geteuid()}
             elif command == "oeffnen":
