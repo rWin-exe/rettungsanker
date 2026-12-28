@@ -76,6 +76,7 @@ class Layout:
     unpack: Callable[[bytes, int], bytes] | None = None
     note: str = ""
     partial: bool = False  # ein Teil der Zuordnung war unlesbar und lässt sich später vielleicht nachholen
+    guess: bool = False  # Lage oder Länge ist geschätzt
 
     def unknown(self, file: int, length: int) -> None:
         """Für diese Stelle der Datei ist nicht bekannt, wo sie liegt: Sie zählt als Lücke, der Rest wird trotzdem

@@ -362,7 +362,7 @@ def as_file(f: Find, tr: Callable[[str], str]) -> tuple[str, Node, Layout]:
     return (
         f"{folder}/{name}",
         Node(-f.offset - 1, name, False, f.size, mtime=f.shape.time, key=FOUND),
-        Layout(f.size, extents),
+        Layout(f.size, extents, guess=not f.sure),
     )
 
 

@@ -52,6 +52,8 @@ TEXTS: dict[str, str] = {
     "repariert": "repaired",
     "beschädigt": "damaged",
     "nicht gefunden": "not found",
+    "ungewiss": "uncertain",
+    "vollständig gelesen, aber nicht belegt, dass alles dazugehört: bitte ansehen": "fully read, but without proof that everything belongs to it: please take a look",
     "nicht rettbar": "not recoverable",
     "nur online": "online only",
     "offen": "pending",
@@ -771,6 +773,10 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "gelöschte Partition": "deleted partition",
     "nicht prüfbar, das Archiv ist verschlüsselt oder zu neu für 7z": "cannot be checked, the archive is encrypted or too new for 7z",
     "nicht prüfbar, das Programm 7z kennt hier keine gepackten RAR-Archive": "cannot be checked, the 7z program here does not support compressed RAR archives",
+    "Name unlesbar": "Name unreadable",
+    "Datei {}": "File {}",
+    "Dateieinträge": "file entries",
+    "Journal": "journal",
     "keine Prüfmöglichkeit für diesen Dateityp": "no way to check this file type",
 
     # ---- Reparatur: allgemein, Text, Office, Archive

@@ -80,6 +80,7 @@ def _layout_json(x: Layout) -> str:
             "size": x.size,
             "note": x.note,
             "partial": x.partial,
+            "guess": x.guess,
             "inline": base64.b64encode(x.inline).decode() if x.inline is not None else None,
             "extents": [[e.file, e.source, e.length] for e in x.extents],
             "units": [[u.file, u.size, u.parts] for u in x.units],
@@ -100,6 +101,7 @@ def load_layout(text: str) -> Layout:
             lznt1 if d["units"] else None,
             d["note"],
             d.get("partial", False),
+            d.get("guess", False),
         )
     except (TypeError, ValueError, KeyError, binascii.Error, struct.error) as e:
         raise RettungError(tr("Die Lagebeschreibung einer Datei in der Sitzung ist beschädigt.")) from e
@@ -117,6 +119,7 @@ class _Fresh:
     missing: int  # Bytes
     note: str
     mtime: float | None
+    doubt: bool  # Gehört wirklich alles dazu? Lage geschätzt oder Platz inzwischen neu vergeben
 
 
 class FileRescue:
@@ -505,7 +508,8 @@ class FileRescue:
                 (_layout_json(layout), layout.size, node.mtime, ident),
             )
         if node.deleted or (node.key != FOUND and self._parts[part][3] is not None):
-            layout.note = "; ".join(x for x in (layout.note, self._reused(layout, part)) if x)
+            reused = self._reused(layout, part)
+            layout.note, layout.guess = "; ".join(x for x in (layout.note, reused) if x), layout.guess or bool(reused)
         self._new += state in (OPEN, LOST)
         # Beim Wiederholen ändert sich an einer Datei meist gar nichts oder nur wenig. Sie jedes Mal ganz zu schreiben, belastet das Ziel und kostet Zeit, die dem Lesen fehlt.
         before = self._gaps(layout) if state == PARTIAL and not new and out and out.exists() else None
@@ -611,7 +615,8 @@ class FileRescue:
                 self.session.log(tr("{}: zu groß für das Dateisystem des Ziels", path), "warnung")
                 return
             raise self._unwritable(e) from e
-        self._hand_in(_Fresh(f, at, new, ident, path, gp.total(gp.normalize(missing)), layout.note, mtime))
+        lost = gp.total(gp.normalize(missing))
+        self._hand_in(_Fresh(f, at, new, ident, path, lost, layout.note, mtime, layout.guess))
 
     def _add_to(
         self,
@@ -636,7 +641,7 @@ class FileRescue:
                 raise
         except OSError as e:
             raise self._unwritable(e) from e
-        self._hand_in(_Fresh(f, out, False, ident, path, missing, layout.note, mtime))
+        self._hand_in(_Fresh(f, out, False, ident, path, missing, layout.note, mtime, layout.guess))
 
     def _hand_in(self, x: _Fresh) -> None:
         self._written.append(x)
@@ -665,6 +670,8 @@ class FileRescue:
                     "UPDATE dateien SET zustand = ?, fehlt = ?, ausgabe = ?, hinweis = ? WHERE id = ?",
                     (PARTIAL if x.missing else DONE, x.missing, str(out), x.note, x.ident),
                 )
+                if x.doubt:
+                    self.db.execute("INSERT OR IGNORE INTO zweifel VALUES (?)", (x.ident,))
                 if not x.new and not x.missing:
                     self.session.log(tr("Jetzt vollständig: {}", x.path))
             sync_names(self.session.folder)

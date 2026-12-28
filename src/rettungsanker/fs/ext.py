@@ -1,4 +1,4 @@
-"""ext2, ext3 und ext4; weicht bei Schäden auf die Superblock-Kopien aus."""
+"""ext2, ext3 und ext4; weicht bei Schäden auf die Superblock-Kopien und das Journal aus."""
 
 from __future__ import annotations
 
@@ -11,14 +11,33 @@ from ..core.reader import Reader
 from ..core.source import readable
 from ..errors import RettungError, Unreadable
 from ..language import tr
-from .base import HOLE, Extent, FileSystem, Layout, Listing, Node, areas
+from .base import BROKEN, HOLE, Extent, FileSystem, Layout, Listing, Node, Tick, areas
+from .journal import Journal
 
 ENCRYPTED, EXTENTS, INLINE = 0x800, 0x80000, 0x10000000
+FILE, FOLDER, LINK = 0x8000, 0x4000, 0xA000  # Art eines Dateieintrags
+ROOT, FIRST = 2, 11  # Nummern des Hauptordners und des ersten gewöhnlichen Eintrags
+Entry = tuple[int, int, bytes]  # Ordnereintrag: (Nummer, Art, Name)
 Part = tuple[int, int, int | None]  # (Dateiblock, Anzahl, Laufwerksblock); None: Die Zuordnung dazu ist unlesbar
+
+
+def entries(raw: bytes) -> tuple[list[Entry], bool]:
+    """Einträge eines Ordnerblocks. -> (Einträge samt "." und "..", reißt die Kette ab?)"""
+    out: list[Entry] = []
+    pos = 0
+    while pos + 8 <= len(raw):
+        ino, length, letters, kind = struct.unpack_from("<IHBB", raw, pos)
+        if length < 8 or pos + length > len(raw):
+            return out, True  # verfälscht: Was dahinter steht, ist nicht mehr zu finden
+        if ino and letters:
+            out.append((ino, kind, raw[pos + 8 : pos + 8 + letters]))
+        pos += length
+    return out, False
 
 
 class Ext(FileSystem):
     kind = "ext"
+    _then: int | None = None  # für diesen Stand des Journals wird gerade eine Zuordnung gelesen
 
     @staticmethod
     def _super(reader: Reader, start: int, size: int, copies: bool = True) -> bytes | None:
@@ -82,6 +101,7 @@ class Ext(FileSystem):
         self.cluster = 1024 << bs
         self.inodes_per_group = struct.unpack_from("<I", s, 40)[0]
         compat, incompat, ro_compat = struct.unpack_from("<III", s, 92)
+        self.sums = bool(ro_compat & 0x410)  # Prüfsummen, dazu die Zahl der unbenutzten Dateieinträge
         self.bundled = bool(ro_compat & 0x200)  # bigalloc: Die Belegungskarte zählt dann Bündel statt Blöcke
         self.wide, self.meta_bg = bool(incompat & 0x80), bool(incompat & 0x10)
         self.blocks = low | (struct.unpack_from("<I", s, 336)[0] << 32 if self.wide else 0)
@@ -92,6 +112,77 @@ class Ext(FileSystem):
         self.kind = "ext4" if incompat & 0x240 else "ext3" if compat & 4 else "ext2"
         self.volume_size = min(size, self.blocks * self.cluster)
         self.groups = -(-(self.blocks - self.first_block) // self.per_group)
+        self.flex = 1 << min(s[372], 16) if incompat & 0x200 else 1  # so viele Gruppen gehören zusammen
+        # interne Dateien, auf die kein Ordner zeigt: Kontingente und die Liste verwaister Dateien
+        self.internal = {struct.unpack_from("<I", s, o)[0] for o in (576, 580, 620, 640)}
+        self._super_copy: bytes = s
+        self._journal: Journal | None = None
+        self._loading = False
+        self.can_undelete = bool(compat & 4 and struct.unpack_from("<I", s, 224)[0])
+        self.lost = Nameless(self)
+        # nicht sauber ausgehängt: Das Letzte steht nur im Journal
+        self._replay: dict[int, int] = self.journal().replay if self.can_undelete and incompat & 4 else {}
+
+    # -- Journal
+    def journal(self, tick: Tick = lambda: None) -> Journal:
+        if self._journal is None:
+            self._loading = True
+            try:
+                self._journal = Journal(self._journal_places(), self.cluster, self._raw, tick)
+            except (Unreadable, *BROKEN):
+                self._journal = Journal(np.zeros(0, np.int64), self.cluster, self._raw)
+            finally:
+                self._loading = False
+        return self._journal
+
+    def _journal_places(self) -> np.ndarray:
+        s = self._super_copy
+        number, copy = struct.unpack_from("<I", s, 224)[0], struct.unpack_from("<17I", s, 268)
+        try:
+            i = self.inode(number)
+            size, parts = self._size(i), self._map(i, self._size(i))
+        except (Unreadable, *BROKEN):
+            if s[253] != 1:  # die Zuordnung steht gewöhnlich noch einmal im Superblock
+                raise
+            size = copy[16] | copy[15] << 32
+            flags = EXTENTS if copy[0] & 0xFFFF == 0xF30A else 0
+            parts = self._map(bytes(32) + struct.pack("<II15I", flags, 0, *copy[:15]), size)
+        out = np.full(min(size // self.cluster, self.blocks), -1, np.int64)
+        for f, n, b in parts:
+            if b is not None:
+                out[f : f + n] = np.arange(b, b + n)[: max(0, len(out) - f)]
+        return out
+
+    def _raw(self, block: int, count: int) -> bytes | None:
+        """Blöcke, wie sie auf dem Laufwerk stehen"""
+        try:
+            return super().meta(block * self.cluster, count * self.cluster, tr("Journal"))
+        except Unreadable:
+            return None
+
+    def meta(self, offset: int, length: int, what: str) -> bytes:
+        """Verwaltungsdaten; unlesbare und nach einem Absturz veraltete Blöcke kommen aus dem Journal."""
+        blocks = range(offset // self.cluster, (offset + length - 1) // self.cluster + 1)
+        if not (replay := getattr(self, "_replay", None)) or not any(b in replay for b in blocks):
+            try:
+                return super().meta(offset, length, what)
+            except Unreadable:
+                if self._loading or not self.can_undelete:
+                    raise
+        out = []
+        for b in blocks:
+            a, e = max(offset, b * self.cluster), min(offset + length, (b + 1) * self.cluster)
+            spare = (replay or {}).get(b)
+            if spare is None:
+                try:
+                    out.append(super().meta(a, e - a, what))
+                    continue
+                except Unreadable:
+                    if not (copies := self.journal().copies.get(b)):
+                        raise
+                    spare = copies[0].place
+            out.append(super().meta(a + (spare - b) * self.cluster, e - a, what))
+        return b"".join(out)
 
     # -- Blockgruppen und Inodes
     def _descriptor(self, g: int) -> bytes:
@@ -129,11 +220,37 @@ class Ext(FileSystem):
         if not n:
             raise Unreadable(tr("ungültiger Dateieintrag"))
         g, i = divmod(n - 1, self.inodes_per_group)
+        return self.meta(self.table(g) * self.cluster + i * self.inode_size, self.inode_size, tr("Dateieintrag {}", n))
+
+    def table(self, g: int) -> int:
+        """Hier beginnen die Dateieinträge einer Blockgruppe."""
         d = self._descriptor(g)
-        table = struct.unpack_from("<I", d, 8)[0] | (
+        return struct.unpack_from("<I", d, 8)[0] | (
             struct.unpack_from("<I", d, 40)[0] << 32 if self.desc_size >= 64 else 0
         )
-        return self.meta(table * self.cluster + i * self.inode_size, self.inode_size, tr("Dateieintrag {}", n))
+
+    def inodes(self, g: int) -> Iterator[tuple[int, bytes]]:
+        """Alle lesbaren Dateieinträge einer Blockgruppe: (Nummer, Eintrag)"""
+        try:
+            d, table = self._descriptor(g), self.table(g)
+        except Unreadable:
+            return
+        count = self.inodes_per_group
+        if self.sums:  # dann ist bekannt, wie viele noch nie benutzt wurden
+            high = struct.unpack_from("<H", d, 50)[0] << 16 if self.desc_size >= 64 else 0
+            count = 0 if d[18] & 1 else count - min(count, struct.unpack_from("<H", d, 28)[0] | high)
+        for at, raw in self.pieces(table * self.cluster, count * self.inode_size, tr("Dateieinträge")):
+            k, rest = divmod(at - table * self.cluster, self.inode_size)
+            if raw and not rest:
+                for o in range(0, len(raw) - self.inode_size + 1, self.inode_size):
+                    yield g * self.inodes_per_group + k + o // self.inode_size + 1, raw[o : o + self.inode_size]
+
+    def map(self, i: bytes) -> list[Part]:
+        return self._map(i, self._size(i))
+
+    def copy(self, block: int) -> bytes | None:
+        """Kopie eines Blocks im Journal"""
+        return self._raw(block, 1)
 
     @staticmethod
     def _size(i: bytes) -> int:
@@ -182,7 +299,7 @@ class Ext(FileSystem):
                 low, high = struct.unpack_from("<IH", e, 4)
                 try:
                     self._extents(
-                        self.meta((low | high << 32) * self.cluster, self.cluster, tr("Datenzuordnung")),
+                        self._mapping(low | high << 32),
                         out,
                         depth + 1,
                         stop,
@@ -195,12 +312,22 @@ class Ext(FileSystem):
                 if n <= 32768:  # größere Werte: reserviert, aber nie beschrieben = Nullen
                     out.append((f, n, low | high << 32))
 
+    def _mapping(self, block: int) -> bytes:
+        """Block mit einem Teil der Zuordnung. Bei einer gelöschten Datei ist er geleert; dann zählt der Stand von damals."""
+        if self._then is not None:
+            old = self.journal().copies.get(block, ())
+            for c in sorted(old, key=lambda c: (c.number > self._then, abs(c.number - self._then))):
+                raw = self.meta(c.place * self.cluster, self.cluster, tr("Journal"))
+                if raw[:2] != b"\x0a\xf3" or any(raw[2:4]):
+                    return raw
+        return self.meta(block * self.cluster, self.cluster, tr("Datenzuordnung"))
+
     def _indirect(self, block: int, level: int, pos: int, need: int, out: list[Part]) -> int:
         per = self.cluster // 4
         if pos >= need or not block:
             return pos + per**level
         try:
-            table = self.meta(block * self.cluster, self.cluster, tr("Datenzuordnung"))
+            table = self._mapping(block)
         except Unreadable:  # nur die Blöcke, die hier stehen, bleiben unbekannt
             out.append((pos, min(per**level, need - pos), None))
             return pos + per**level
@@ -215,64 +342,88 @@ class Ext(FileSystem):
 
     # -- Ordner
     def root(self) -> Node:
-        return Node(2, "", True)
+        return Node(ROOT, "", True)
 
-    def _listdir(self, node: Node) -> Listing:
-        try:
-            i = self.inode(node.id)
-            if struct.unpack_from("<H", i)[0] & 0xF000 != 0x4000:
-                return Listing([], 1)
-            size = self._size(i)
-            if struct.unpack_from("<I", i, 32)[0] & INLINE:
-                blocks: list[bytes | None] = [i[44:100]]
-            else:
-                blocks = []
-                for _, count, b in self._map(i, size):
-                    if b is None:
-                        blocks.append(None)
-                        continue
-                    for k in range(count):
-                        try:
-                            blocks.append(self.meta((b + k) * self.cluster, self.cluster, tr("Ordner")))
-                        except Unreadable:
-                            blocks.append(None)
-        except Unreadable:
-            return Listing([], 1)
-        out: dict[bytes, Node] = {}
-        damaged = blocks.count(None)
-        for raw in blocks:
-            pos = 0
-            while raw and pos + 8 <= len(raw):
-                ino, length, letters, kind = struct.unpack_from("<IHBB", raw, pos)
-                if length < 8 or pos + length > len(raw):
-                    damaged += 1  # verfälscht: Was dahinter steht, ist nicht mehr zu finden
-                    break
-                name = readable(stored := raw[pos + 8 : pos + 8 + letters])
-                if ino and letters and name not in (".", ".."):
-                    out[stored] = Node(ino, name, kind == 2, key=kind)
-                pos += length
-        for n in out.values():
-            try:
-                i = self.inode(n.id)
-            except Unreadable:
+    def folder(self, i: bytes) -> tuple[list[Entry], int]:
+        """Alle Einträge eines Ordners. -> (Einträge, unlesbare Teile)"""
+        size, out, damaged = self._size(i), [], 0
+        if struct.unpack_from("<I", i, 32)[0] & INLINE:
+            found, broken = entries(i[44:100])
+            return found, int(broken)
+        for _, count, b in self._map(i, size):
+            if b is None:
                 damaged += 1
                 continue
-            mode = struct.unpack_from("<H", i)[0] & 0xF000
-            n.is_dir, n.mtime = mode == 0x4000, float(struct.unpack_from("<i", i, 16)[0])
-            n.size = self._size(i) if mode in (0x8000, 0xA000) else 0
-            if mode == 0xA000:
-                n.link = "Verknüpfung"
+            for k in range(count):
+                try:
+                    found, broken = entries(self.meta((b + k) * self.cluster, self.cluster, tr("Ordner")))
+                except Unreadable:
+                    damaged += 1
+                    continue
+                out += found
+                damaged += broken
+        return out, damaged
+
+    def _listdir(self, node: Node) -> Listing:
+        if node.id < 0:
+            return Listing(self.lost.files(-node.id))
+        try:
+            i = self.inode(node.id)
+            if struct.unpack_from("<H", i)[0] & 0xF000 != FOLDER:
+                return Listing([], 1)
+            found, damaged = self.folder(i)
+        except Unreadable:
+            return Listing([], 1)
+        self.lost.seen.update(ino for ino, _, _ in found)
+        out: dict[bytes, Node] = {}
+        for ino, kind, stored in found:
+            if (name := readable(stored)) not in (".", ".."):
+                out[stored] = Node(ino, name, kind == 2, key=kind)
+        for n in out.values():
+            try:
+                self.describe(n, self.inode(n.id))
+            except Unreadable:
+                damaged += 1
         if (
-            node.id == 2
-            and (found := out.get(b"lost+found"))
-            and found.id != 2
-            and not ((x := self.listdir(found)).nodes or x.damaged)
+            node.id == ROOT
+            and (gone := out.get(b"lost+found"))
+            and gone.id != ROOT
+            and not ((x := self.listdir(gone)).nodes or x.damaged)
         ):
             del out[b"lost+found"]  # fast immer leer; sonst liegen dort Dateien, die eine Reparatur gefunden hat
-        return Listing(sorted(out.values(), key=lambda n: (not n.is_dir, n.name.casefold())), damaged)
+        nodes = [*out.values(), *self.lost.folders(node.id)]
+        return Listing(sorted(nodes, key=lambda n: (not n.is_dir, n.name.casefold())), damaged)
+
+    def describe(self, n: Node, i: bytes) -> None:
+        """Art, Größe und Datum aus dem Dateieintrag übernehmen"""
+        mode = struct.unpack_from("<H", i)[0] & 0xF000
+        n.is_dir, n.mtime = mode == FOLDER, float(struct.unpack_from("<i", i, 16)[0])
+        n.size = self._size(i) if mode in (FILE, LINK) else 0
+        if mode == LINK:
+            n.link = "Verknüpfung"
+
+    def complete(self, node: Node, tick: Tick = lambda: None) -> Listing:
+        """Ordnerliste. Ist ein Teil davon unlesbar, folgen auch Dateien und Ordner, deren Namen dort standen."""
+        listing = self.listdir(node)
+        if listing.damaged and node.id > 0 and self.lost.search(node.id, tick):
+            listing = self.listdir(node)
+        return listing
+
+    def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
+        yield from Deleted(self, tick).files()
 
     def _layout(self, node: Node) -> Layout:
-        i = self.inode(node.id)
+        if node.deleted and isinstance(
+            node.key, tuple
+        ):  # (Block der Kopie im Journal, Stelle darin, Nummer des Stands)
+            place, at, self._then = node.key
+            try:
+                return self._layout_of(self.meta(place * self.cluster + at, self.inode_size, tr("Journal")))
+            finally:
+                self._then = None
+        return self._layout_of(self.inode(node.id))
+
+    def _layout_of(self, i: bytes) -> Layout:
         mode, size = struct.unpack_from("<H", i)[0] & 0xF000, self._size(i)
         if mode == 0xA000 and size < 60:
             return Layout(size, inline=i[40 : 40 + size], note=tr("Verknüpfung (Inhalt ist das Ziel)"))
@@ -324,3 +475,7 @@ class Ext(FileSystem):
         return [
             (self.start + (self.first_block + a) * self.cluster, n * self.cluster) for a, n in areas(self._busy(doubt))
         ]
+
+
+# erst hier: Beide brauchen Ext
+from .extlost import Deleted, Nameless  # noqa: E402

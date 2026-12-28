@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import BinaryIO
 
+from ..core.source import BLOCK
 from ..language import percent, tr
 from ..repair import verify
 from . import documents
@@ -34,18 +35,21 @@ TEXTS = (
 )
 
 
-def trouble(file: BinaryIO, size: int, name: str) -> str:
-    """Was dagegen spricht, dass der Inhalt noch heil ist, sonst "". Im Zweifel gilt eine Datei als heil."""
+def examine(file: BinaryIO, size: int, name: str) -> tuple[str, bool]:
+    """-> (was gegen einen heilen Inhalt spricht, sonst ""; ist belegt, dass alles dazugehört?). Im Zweifel gilt eine
+    Datei als heil.
+    """
     if _empty(file):
         return tr(
             "Der Inhalt besteht nur noch aus Nullen: Er wurde überschrieben, oder das Laufwerk hat ihn nach dem Löschen selbst verworfen"
-        )
+        ), False
     file.seek(0)
     head, ext = file.read(1 << 16), name.rpartition(".")[2].casefold()
     kinds = [k for k in KINDS if head.startswith(k.magic, k.offset)]
     if not kinds:
-        wrong = size > 64 and (ext in STRICT or (ext in BINARY and not _is_text(head)))
-        return tr("Der Anfang passt nicht zur Dateiart, der Inhalt ist wahrscheinlich überschrieben") if wrong else ""
+        if size > 64 and (ext in STRICT or (ext in BINARY and not _is_text(head))):
+            return tr("Der Anfang passt nicht zur Dateiart, der Inhalt ist wahrscheinlich überschrieben"), False
+        return "", False
     text = kinds[0].measure in TEXTS  # deren Ende ist oft nicht eindeutig
     shapes = [s for k in kinds if (s := measure(k.measure, file, size))]
     sound = any(s.sure and s.size <= size for s in shapes)
@@ -54,14 +58,15 @@ def trouble(file: BinaryIO, size: int, name: str) -> str:
         v = verify.verify(file.read(), name)
         # kleine Mängel im Aufbau haben auch viele heile PDFs und Textdateien
         if v.good is False and (v.strong or not (sound and kinds[0].measure in (documents.pdf, documents.markup))):
-            return v.text
+            return v.text, False
         if v.good:
-            return ""
+            return "", True
     if any(s.sure and s.size > size for s in shapes) and not sound:
-        return tr("Dateiende fehlt")
+        return tr("Dateiende fehlt"), False
     if shapes and not text and all(s.size and s.size < 0.95 * size and (s.open_end or not s.sure) for s in shapes):
-        return tr("Der Aufbau reißt nach {} ab", percent(max(s.size for s in shapes) / size))
-    return ""
+        return tr("Der Aufbau reißt nach {} ab", percent(max(s.size for s in shapes) / size)), False
+    # bei Funden folgt noch der Rest des letzten Stücks
+    return "", any(s.sure and s.checked is None and s.size <= size <= s.size + BLOCK for s in shapes)
 
 
 def _is_text(head: bytes) -> bool:

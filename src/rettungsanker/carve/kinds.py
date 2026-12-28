@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import BinaryIO
 
 import numpy as np
 
@@ -11,7 +12,7 @@ from . import archives as a
 from . import documents as d
 from . import media as m
 from . import pictures as p
-from .view import Shape, View
+from .view import Shape, View, measure
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,3 +165,15 @@ def choose(wanted: set[str] | None) -> list[Kind]:
         return [k for k in KINDS if k.ext not in QUIET or k.also]
     wanted = {SAME.get(w, w) for w in wanted}
     return [k for k in KINDS if k.ext in wanted or wanted & set(k.also.split())]
+
+
+def guess(file: BinaryIO, size: int) -> str:
+    """Endung nach dem Anfang einer Datei, leer: unbekannt"""
+    file.seek(0)
+    head = file.read(min(size, 1 << 16))
+    for k in KINDS:
+        if head.startswith(k.magic, k.offset):
+            shape = measure(k.measure, file, size)
+            if shape or len(k.magic) > 3:
+                return shape.ext if shape and shape.ext else k.ext
+    return "txt" if head and not d.BINARY.search(head) else ""

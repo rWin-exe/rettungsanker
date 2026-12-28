@@ -171,7 +171,7 @@ class ExFat(FileSystem):
         chain, whole, note = self._clusters(node, need)
         if whole and len(chain) < need or not chain:
             raise Unreadable(tr("Die Clusterkette der Datei ist unvollständig"))
-        out, pos = Layout(size, note=note), 0
+        out, pos = Layout(size, note=note, guess=bool(note)), 0
         for a, n in runs(chain):
             length = min(n * self.cluster, size - pos)
             real = max(0, min(length, valid - pos))  # hinter der gültigen Länge stehen Nullen

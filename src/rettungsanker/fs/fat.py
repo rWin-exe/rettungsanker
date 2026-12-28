@@ -296,7 +296,7 @@ class Fat(FileSystem):
             (chain, whole), note = self._chain(first, need), ""
         if whole and len(chain) < need or not chain:
             raise Unreadable(tr("Die Clusterkette der Datei ist unvollständig"))
-        out, pos = Layout(node.size, note=note), 0
+        out, pos = Layout(node.size, note=note, guess=bool(note)), 0
         for a, n in runs(chain):
             size = min(n * self.cluster, node.size - pos)
             out.extents.append(Extent(pos, self.start + self._at(a), size))

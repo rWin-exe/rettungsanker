@@ -242,6 +242,8 @@ class Finisher:
                     )
                 else:
                     self.db.execute("INSERT OR IGNORE INTO geprueft VALUES (?)", (ident,))
+                    if not isinstance(r, str) and r.proven:
+                        self.db.execute("DELETE FROM zweifel WHERE id = ?", (ident,))
                 self.db.commit()
         finally:
             shop.stop()

@@ -142,7 +142,9 @@ class _Folders(FileSystem):
         parts = self._runs.get(node.id, [])
         if whole or sum(n for _, n in parts) * self.cluster < node.size:
             return super()._layout(node)
-        out, pos = Layout(node.size, note=tr("Lage aus einem früheren Dateisystem geschätzt")), 0
+        out, pos = Layout(node.size), 0
+        if node.size > self.cluster:  # nur der Anfang ist bekannt
+            out.note, out.guess = tr("Lage aus einem früheren Dateisystem geschätzt"), True
         for a, n in parts:
             size = min(n * self.cluster, node.size - pos)
             out.extents.append(Extent(pos, self.start + (a - 2) * self.cluster, size))

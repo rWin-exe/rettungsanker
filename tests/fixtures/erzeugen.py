@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -333,20 +334,61 @@ SCHNELL = {  # so formatiert man ein gefülltes Laufwerk versehentlich neu
 }
 
 
-def neu_formatiert(tmp: Path, kind: str) -> Path:
-    """Das Abbild schnell neu formatieren und nur festhalten, was sich dabei ändert: Lage und Inhalt je 4 KB"""
-    img, before = tmp / f"{kind}_neu.img", hilfe.image(kind)
-    img.write_bytes(before)
-    run(*SCHNELL[kind], str(img))
-    after, out = img.read_bytes(), HERE / f"{kind}_neu.diff.xz"
+def festhalten(kind: str, name: str, after: bytes) -> None:
+    """Nur speichern, was sich gegenüber dem Abbild kind ändert: Lage und Inhalt je 4 KB"""
+    before = hilfe.image(kind)
     changes = [a for a in range(0, len(before), 4096) if before[a : a + 4096] != after[a : a + 4096]]
     parts = b"".join(struct.pack("<Q", a) + after[a : a + 4096].ljust(4096, b"\0") for a in changes)
-    out.write_bytes(lzma.compress(parts, preset=6))
-    return out
+    (HERE / f"{kind}_{name}.diff.xz").write_bytes(lzma.compress(parts, preset=6))
+
+
+def neu_formatiert(tmp: Path, kind: str) -> None:
+    img = tmp / f"{kind}_neu.img"
+    img.write_bytes(hilfe.image(kind))
+    run(*SCHNELL[kind], str(img))
+    festhalten(kind, "neu", img.read_bytes())
+
+
+def ext_im_betrieb(tmp: Path) -> None:
+    """Löschen und Abstürzen muss der echte Kernel; das Einhängen braucht als Einziges hier Root-Rechte."""
+    img, mnt = tmp / "betrieb.img", tmp / "betrieb"
+    mnt.mkdir()
+    img.write_bytes(hilfe.image("ext4"))
+    device = run("losetup", "-f", "--show", str(img)).strip()
+    try:
+        run("blockdev", "--setrw", device)
+        run("mount", "-t", "ext4", device, str(mnt))
+        for p in sorted(mnt.rglob("*")):  # jede Änderung schreibt Ordner und Einträge noch einmal ins Journal
+            if p.is_file():
+                os.utime(p, (1_600_000_001, 1_600_000_001))
+        for folder in (mnt / "Dokumente", mnt / "Viele", mnt):
+            (folder / "kurz da").write_bytes(b"x")
+            os.sync()
+            (folder / "kurz da").unlink()
+        os.sync()
+        time.sleep(1)
+        for name in ("groß.bin", "stueck_a.bin", "Dokumente/Türkü & Lieder.txt"):
+            (mnt / name).unlink()
+        shutil.rmtree(mnt / "Dokumente" / "Unterordner")
+        for i in range(0, 150, 3):
+            (mnt / "Viele" / f"Datei_{i:04d}.txt").unlink()
+        run("umount", str(mnt))
+        festhalten("ext4", "geloescht", img.read_bytes())
+        img.write_bytes(hilfe.image("ext4"))
+        run("mount", "-t", "ext4", device, str(mnt))
+        (mnt / "Neuer Ordner").mkdir()
+        with open(mnt / "Neuer Ordner" / "eben erst.txt", "wb") as f:
+            f.write(b"kurz vor dem Absturz\n" * 300)
+            f.flush()
+            os.fsync(f.fileno())  # steht damit im Journal, aber noch nicht an seinem Platz
+        festhalten("ext4", "absturz", img.read_bytes())
+    finally:
+        subprocess.run(["umount", str(mnt)], capture_output=True)
+        run("losetup", "-d", device)
 
 
 def main() -> None:
-    """Ohne Angabe entsteht alles, mit "neu" nur die neu formatierten Fassungen der vorhandenen Abbilder."""
+    """Ohne Angabe entsteht alles, mit "neu" nur, was aus den vorhandenen Abbildern wird: formatiert, gelöscht, abgestürzt"""
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
         images = (
@@ -358,6 +400,10 @@ def main() -> None:
             (HERE / f"{img.name}.xz").write_bytes(lzma.compress(img.read_bytes(), preset=6))
         for kind in SCHNELL:
             neu_formatiert(tmp, kind)
+        if os.geteuid() == 0:
+            ext_im_betrieb(tmp)
+        else:
+            print("ext4_geloescht und ext4_absturz bleiben, wie sie sind: Das Einhängen braucht Root-Rechte.")
     for out in sorted(HERE.glob("*.xz")):
         print(f"{out.name}: {out.stat().st_size / 1000:.0f} KB")
     shutil.rmtree(HERE / "__pycache__", ignore_errors=True)

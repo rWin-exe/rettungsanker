@@ -30,9 +30,9 @@ def image(name: str) -> bytes:
     return lzma.decompress((FIXTURES / f"{name}.img.xz").read_bytes())
 
 
-def reformatted(name: str) -> bytes:
-    """Dasselbe, nachdem es schnell neu formatiert wurde"""
-    out, changes = bytearray(image(name)), lzma.decompress((FIXTURES / f"{name}_neu.diff.xz").read_bytes())
+def later(name: str, what: str = "neu") -> bytes:
+    """Dasselbe Laufwerk später: neu (schnell formatiert), geloescht oder absturz"""
+    out, changes = bytearray(image(name)), lzma.decompress((FIXTURES / f"{name}_{what}.diff.xz").read_bytes())
     for i in range(0, len(changes), 4104):
         at = int.from_bytes(changes[i : i + 8], "little")
         out[at : at + 4096] = changes[i + 8 : i + 4104]

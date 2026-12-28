@@ -98,16 +98,17 @@ class Checked:
     """Ergebnis einer Inhaltsprüfung"""
 
     trouble: str  # was gegen einen heilen Inhalt spricht, sonst leer
+    proven: bool  # Aufbau oder Prüfsummen zeigen, dass alles dazugehört
 
 
 def check(name: str, source: str, memory: int) -> Checked | str:
     """Läuft in einem Hilfsprozess. name: Name, nach dem sich die Dateiart richtet; source: Inhalt"""
-    from ..carve.check import trouble
+    from ..carve.check import examine
 
     _limit(memory)
     try:
         with open(source, "rb") as f:
-            return Checked(trouble(f, os.fstat(f.fileno()).st_size, name))
+            return Checked(*examine(f, os.fstat(f.fileno()).st_size, name))
     except (OSError, MemoryError) as e:
         return str(e)
 

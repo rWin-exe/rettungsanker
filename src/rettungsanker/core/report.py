@@ -18,11 +18,12 @@ from ..language import files, percent, size, tr
 from .rescue import DONE, FAILED, PARTIAL
 from .session import COMPLETE, DAMAGED, REPAIRED, Session
 
-ORDER = ("vollständig", "ergänzt", "repariert", "beschädigt", "nicht gefunden", FAILED, ONLINE, "offen")
+ORDER = ("vollständig", "ergänzt", "repariert", "ungewiss", "beschädigt", "nicht gefunden", FAILED, ONLINE, "offen")
 MEANING = {
     "vollständig": "Byte für Byte wie auf dem alten Laufwerk",
     "ergänzt": "Lücken aus einer identischen Kopie gefüllt",
     "repariert": "benutzbar, aber ein Teil ist berechnet oder fehlt sichtbar",
+    "ungewiss": "vollständig gelesen, aber nicht belegt, dass alles dazugehört: bitte ansehen",
     "beschädigt": "Teile fehlen oder sind überschrieben, eine Reparatur gab es nicht",
     "nicht gefunden": "Der Dateieintrag war unlesbar",
     FAILED: "Der Grund steht bei der Datei",
@@ -57,8 +58,8 @@ def meaning(session: Session, state: str) -> str:
 
 def lines(session: Session) -> list[Line]:
     out = []
-    for path, state, n, missing, note, raw, fixed, rating in session.db.execute(
-        "SELECT pfad, zustand, groesse, fehlt, hinweis, ausgabe, repariert, bewertung FROM dateien ORDER BY pfad"
+    for path, state, n, missing, note, raw, fixed, rating, doubt in session.db.execute(
+        "SELECT pfad, zustand, groesse, fehlt, hinweis, ausgabe, repariert, bewertung, id IN (SELECT id FROM zweifel) FROM dateien ORDER BY pfad"
     ):
         try:
             r = json.loads(rating) if rating else {}
@@ -69,7 +70,7 @@ def lines(session: Session) -> list[Line]:
         notes = [note] if note else []
         file = raw or ""
         if state == DONE:
-            kind = "vollständig"
+            kind = "ungewiss" if doubt else "vollständig"
         elif state == PARTIAL:
             notes += r.get("hinweise", [])
             if fixed and r.get("gut") is not False:
@@ -119,7 +120,7 @@ def overview(session: Session) -> Overview:
     states = summary(items)
     return Overview(
         [(s, n, total, meaning(session, s)) for s, n, total in states],
-        sum(n for s, n, _ in states if s in ("vollständig", "ergänzt", "repariert")),
+        sum(n for s, n, _ in states if s in ("vollständig", "ergänzt", "repariert", "ungewiss")),
         sum(n for s, n, _ in states if s != ONLINE),
         unrepaired(session),
         [x.path for x in items if x.missing and x.state in ("beschädigt", "repariert") or x.state == "nicht gefunden"],
@@ -167,7 +168,7 @@ main{max-width:1000px;margin:0 auto;padding:32px 20px 64px}h1{font-size:1.7rem;m
 table{width:100%;border-collapse:collapse;background:var(--karte);border:1px solid var(--linie);border-radius:8px;overflow:hidden}
 td,th{padding:8px 12px;text-align:left;border-top:1px solid var(--linie);vertical-align:top}th{font-size:.85rem;color:var(--leise);border-top:0}
 .zahl{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.pfad{overflow-wrap:anywhere}
-.vollständig,.ergänzt{color:var(--gut)}.repariert{color:var(--blau)}.offen,.nur{color:var(--leise)}.beschädigt{color:var(--warn)}.nicht{color:var(--rot)}
+.vollständig,.ergänzt{color:var(--gut)}.repariert{color:var(--blau)}.offen,.nur{color:var(--leise)}.beschädigt,.ungewiss{color:var(--warn)}.nicht{color:var(--rot)}
 input,select,button{font:inherit;padding:7px 10px;border:1px solid var(--linie);border-radius:6px;background:var(--karte);color:var(--text)}
 .filter{display:flex;gap:10px;flex-wrap:wrap;margin:28px 0 12px}.filter input{flex:1;min-width:220px}a{color:inherit}#m:not([hidden]){display:block;margin:14px auto;cursor:pointer}
 """

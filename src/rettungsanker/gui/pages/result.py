@@ -20,6 +20,7 @@ LOOK = {  # je Zustand: Symbol und Farbe
     "vollständig": ("object-select-symbolic", "success"),
     "ergänzt": ("object-select-symbolic", "success"),
     "repariert": ("object-select-symbolic", "accent"),
+    "ungewiss": ("dialog-question-symbolic", "warning"),
     "beschädigt": ("dialog-warning-symbolic", "warning"),
     "nicht gefunden": ("dialog-error-symbolic", "error"),
     "nicht rettbar": ("dialog-error-symbolic", "error"),

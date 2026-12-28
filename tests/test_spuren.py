@@ -1,11 +1,13 @@
 """Gelöschte Partitionen und frühere Dateisysteme: Was von ihnen übrig ist, führt zu den Dateien zurück."""
 
 import contextlib
+import random
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import hilfe
 
@@ -13,12 +15,13 @@ sys.path.insert(0, str(hilfe.FIXTURES))
 import gpt
 from erzeugen import inhalt, zerstueckelt
 
-from rettungsanker.core import practice
+from rettungsanker.core import practice, report
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery
+from rettungsanker.core.rescue import DONE, FileRescue
 from rettungsanker.core.session import Session
-from rettungsanker.core.source import ImageSource
-from rettungsanker.errors import RettungError
+from rettungsanker.core.source import FaultySource, ImageSource
+from rettungsanker.errors import Cancelled, RettungError
 from rettungsanker.fs import open_fs
 from rettungsanker.fs.base import load_file
 from rettungsanker.fs.partition import find_volumes
@@ -49,6 +52,7 @@ def tree(fs):
 class Spuren(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.readers = 0
 
     def start(self, data, name="x.img"):
         (self.tmp / name).write_bytes(data)
@@ -60,19 +64,22 @@ class Spuren(unittest.TestCase):
             reader.fetch(a, n)
         return load_file(reader, layout)[0]
 
-    def reader(self, data):
-        (self.tmp / "l.img").write_bytes(data)
-        source = ImageSource(self.tmp / "l.img")
-        s = self.enterContext(contextlib.closing(Session(self.tmp / "s", create=True)))
+    def reader(self, data, bad=()):
+        """bad: diese 4-KB-Stücke sind unlesbar"""
+        self.readers += 1
+        image = self.tmp / f"{self.readers}.img"
+        image.write_bytes(data)
+        source = FaultySource(ImageSource(image), set(bad), recover=0.0)
+        s = self.enterContext(contextlib.closing(Session(self.tmp / f"Leser {self.readers}", create=True)))
         return self.enterContext(contextlib.closing(Reader(source, s.folder, s.db, source.size)))
 
     def former(self, r):
         return [x for x in r.partitions() if x.volume.former]
 
     # -- frühere Dateisysteme
-    def check_reformatted(self, kind, least, most_wrong=0):
-        """Nach dem schnellen Formatieren: Alles, was genannt wird, hat den richtigen Inhalt oder fällt auf."""
-        r = self.start(hilfe.reformatted(kind))
+    def check_reformatted(self, kind, least):
+        """Nach dem schnellen Formatieren: Was als vollständig gilt, hat den richtigen Inhalt."""
+        r = self.start(hilfe.later(kind))
         self.addCleanup(r.close)
         self.assertEqual([x.volume.past for x in r.partitions()], [""])
         r.search_files(kinds={"png"})
@@ -85,13 +92,12 @@ class Spuren(unittest.TestCase):
         nodes = tree(fs)
         r.rescue_files([(p, n) for p, n in nodes.items() if Path(p).name in names], None, lambda p: None)
         r.finish()
-        good = wrong = 0
-        for path, state, out in r.session.db.execute("SELECT pfad, zustand, ausgabe FROM dateien"):
-            same = Path(out).read_bytes() == names[Path(path).name]
+        good = 0
+        for x in report.lines(r.session):
+            same = Path(x.file).read_bytes() == names[Path(x.path).name]
             good += same
-            wrong += not same and state == "fertig"
+            self.assertTrue(same or x.state != "vollständig", x)
         self.assertGreaterEqual(good, least, f"{len(want)} waren es")
-        self.assertLessEqual(wrong, most_wrong)
         # beim zweiten Mal kommt nichts doppelt dazu
         r.search_files(kinds={"png"})
         self.assertEqual(len(self.former(r)), 1)
@@ -105,6 +111,7 @@ class Spuren(unittest.TestCase):
             self.assertEqual(set(tree(r.fs)), paths)
 
     def test_fat32_neu_formatiert(self):
+        """Die Zuordnungstabelle ist geleert: Bei zerstückelten Dateien bleibt die Lage eine Schätzung, und das steht dabei."""
         self.check_reformatted("fat32", 140)
 
     def test_exfat_neu_formatiert(self):
@@ -188,6 +195,109 @@ class Spuren(unittest.TestCase):
             r.session.set("partition", [0, 5, 0])
             with self.assertRaises(RettungError):
                 r.reopen_volume()
+
+    # -- ext
+    GONE = {"groß.bin", "stueck_a.bin", "Dokumente/Türkü & Lieder.txt"}
+    GONE |= {f"Viele/Datei_{i:04d}.txt" for i in range(0, 150, 3)}
+    # dessen Ordner war nie im Journal, bevor er verschwand: Der Name ist verloren, der Inhalt nicht
+    NAMELESS = "(unbekannter Ordner)/Datei 18.txt"
+
+    def test_ext4_geloeschte_dateien(self):
+        """Der Kernel leert beim Löschen Eintrag und Namen; im Journal steht beides noch."""
+        r = self.enterContext(contextlib.closing(self.start(hilfe.later("ext4", "geloescht"))))
+        r.pick(r.partitions())
+        found = dict(r.deleted_files())
+        gone = self.GONE | {self.NAMELESS}
+        self.assertEqual(set(found) - {"kurz da", "Dokumente/kurz da", "Viele/kurz da"}, gone)
+        items = [(p, n) for p, n in found.items() if p in gone]
+        with mock.patch.object(FileRescue, "_round", side_effect=Cancelled), self.assertRaises(Cancelled):
+            r.rescue_files(items)
+        folder = r.session.folder
+        copy = shutil.copytree(folder, self.tmp / "Kopie", ignore=shutil.ignore_patterns(".sperre"))
+        with Recovery.resume(copy) as again:  # auch nach einer Pause führt der Weg über das Journal
+            again.rescue_files([])
+            again.finish()
+            want = wanted() | {self.NAMELESS: b"ganz unten"}
+            rows = again.session.db.execute("SELECT pfad, ausgabe, zustand FROM dateien").fetchall()
+            self.assertEqual({p for p, _, _ in rows}, gone)
+            for path, out, state in rows:
+                self.assertEqual((Path(out).read_bytes(), state), (want[path], DONE), path)
+
+    def test_ext4_nach_einem_absturz(self):
+        """Nicht sauber ausgehängt: Was zuletzt geschrieben wurde, steht nur im Journal."""
+        r = self.reader(hilfe.later("ext4", "absturz"))
+        fs = open_fs(r, 0, r.size)
+        node = tree(fs)["Neuer Ordner/eben erst.txt"]
+        self.assertEqual(self.content(r, fs, node), b"kurz vor dem Absturz\n" * 300)
+
+    def places(self, data, path):
+        """4-KB-Stücke mit der Ordnerliste"""
+        r = self.reader(data)
+        fs = open_fs(r, 0, r.size)
+        node = fs.root()
+        for name in filter(None, path.split("/")):
+            node = next(n for n in fs.listdir(node).nodes if n.name == name)
+        return {(b + k) * fs.cluster // 4096 for _, n, b in fs.map(fs.inode(node.id)) for k in range(n)}
+
+    def test_ext4_unlesbarer_ordner_steht_im_journal(self):
+        data = hilfe.later("ext4", "geloescht")
+        r = self.reader(data, self.places(data, "Viele"))
+        fs = open_fs(r, 0, r.size)
+        listing = fs.complete(next(n for n in fs.listdir(fs.root()).nodes if n.name == "Viele"))
+        self.assertEqual((len(listing.nodes), listing.damaged), (100, 0))
+
+    def test_ext2_dateien_ohne_namen(self):
+        """Ohne Journal sind die Namen verloren, die Dateien aber nicht."""
+        data = hilfe.image("ext2")
+        r = self.reader(data, self.places(data, "Dokumente"))
+        fs = open_fs(r, 0, r.size)
+        folder = next(n for n in fs.listdir(fs.root()).nodes if n.name == "Dokumente")
+        listing = fs.complete(folder)
+        self.assertGreater(listing.damaged, 0)
+        below = {n.name: n for n in listing.nodes}
+        found = {n.id: n for n in fs.complete(below["Name unlesbar"]).nodes}
+        whole = self.reader(data)
+        good = tree(open_fs(whole, 0, whole.size))
+        self.assertEqual(
+            set(found), {n.id for p, n in good.items() if p.startswith("Dokumente/") and p.count("/") == 1}
+        )
+        self.assertEqual(found[good["Dokumente/Türkü & Lieder.txt"].id].name[-4:], ".txt", "die Art verrät der Inhalt")
+        deep = next(n for name, n in below.items() if name.startswith("Ordner "))
+        self.assertEqual([n.name for n in fs.complete(deep).nodes], ["tief"])
+
+    def test_ext2_unlesbarer_hauptordner(self):
+        data = hilfe.image("ext2")
+        r = self.reader(data, self.places(data, ""))
+        fs = open_fs(r, 0, r.size)
+        found, stack = set(), [fs.root()]
+        while stack:
+            nodes = fs.complete(stack.pop()).nodes
+            stack += [n for n in nodes if n.is_dir]
+            found |= {n.id for n in nodes if not n.is_dir}
+        whole = self.reader(data)
+        good = {n.id for n in tree(open_fs(whole, 0, whole.size)).values() if not n.link}
+        self.assertEqual(good - found, set())
+
+    def test_ext4_unsinn_im_journal(self):
+        """Ein beschädigtes Journal darf nichts verschlimmern."""
+        data = bytearray(hilfe.later("ext4", "geloescht"))
+        r = self.reader(bytes(data))
+        fs = open_fs(r, 0, r.size)
+        places = [int(p) for p in fs.journal().places]
+        names = set(tree(fs))
+        rng = random.Random(3)
+        for spoil in (
+            lambda p: rng.randbytes(4096),
+            lambda p: data[p * 4096 : p * 4096 + 12] + rng.randbytes(4084),  # Köpfe bleiben glaubwürdig
+            lambda p: b"\xff" * 4096,
+        ):
+            other = bytearray(data)
+            for p in places:
+                other[p * 4096 : (p + 1) * 4096] = spoil(p)
+            r = self.reader(bytes(other))
+            fs = open_fs(r, 0, r.size)
+            self.assertEqual(set(tree(fs)), names)
+            list(fs.deleted())
 
 
 if __name__ == "__main__":

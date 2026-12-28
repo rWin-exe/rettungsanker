@@ -270,7 +270,7 @@ class Pruefen(unittest.TestCase):
     }
 
     def trouble(self, data, name):
-        return check.trouble(io.BytesIO(data), len(data), name)
+        return check.examine(io.BytesIO(data), len(data), name)[0]
 
     def test_heiles_faellt_nicht_auf(self):
         for name, data in hilfe.samples().items():
