@@ -193,6 +193,7 @@ class Flow:
             recent.remember(r.session.folder)
             then()
 
+        self.close_recovery()  # auch eine, die gerade erst geöffnet wird: Es gibt immer nur eine
         self.show(WaitPage(self, title, text, self._cancel_opening))
         self.worker.submit(work, opened, self._not_opened, discard=Recovery.close)
 
@@ -269,7 +270,7 @@ class Flow:
         self.worker.forget()
         if r:
             r.stop()
-            self.worker.submit(r.close, priority=NOW)
+            self.worker.clean_up(r.close)
 
     def shutdown(self, then: Callable[[], object]) -> None:
         """Anhalten, Stand sichern und dann then aufrufen, spätestens nach 20 Sekunden: Ein totes Laufwerk soll das

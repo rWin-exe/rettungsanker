@@ -324,10 +324,12 @@ class Reader:
 
     def insist(self, offset: int, length: int) -> None:
         """Verwaltungsdaten holen. Unlesbares wird gleich ein zweites Mal versucht, danach einmal je Wiederholungsrunde."""
-        self.fetch(offset, length)
         if self.source is None or length <= 0:
             return
         first, count = offset // BLOCK, -(-(offset + length) // BLOCK) - offset // BLOCK
+        if self.map.is_ok(first, count):  # der häufigste Fall: Dieselbe Stelle beschreibt viele Dateien
+            return
+        self.fetch(offset, length)
         if self._spent is None:
             for a, n in list(self.map.runs(first, count, lambda s: s == FIRST_BAD)):
                 self._again(a, n)

@@ -190,12 +190,22 @@ class DrivePage(Page):
             r.add_suffix(tag(tr("dieses System")))
         elif d.mounted:
             r.add_suffix(tag(tr("in Benutzung"), "warning"))
-            add_door(r, tr("Aus_hängen"), lambda: self._unmount(d))
+            door = add_door(r, tr("Aus_hängen"), lambda: self._unmount(d, door))
         else:
             add_door(r, tr("_Auswählen"), lambda: self._take(d))
         return r
 
-    def _unmount(self, d: devices.Drive) -> None:
+    def _unmount(self, d: devices.Drive, door: Gtk.Button) -> None:
+        def start() -> None:
+            door.set_label(tr("wird ausgehängt …"))  # kranke Laufwerke brauchen dafür auch einmal zwei Minuten
+            door.set_sensitive(False)
+            self.flow.scout.submit(lambda: devices.unmount(d), lambda _: self.refresh(), failed)
+
+        def failed(text: str) -> None:
+            door.set_label(tr("Aus_hängen"))
+            door.set_sensitive(True)
+            self.flow.tell(tr("Aushängen nicht möglich"), text)
+
         self.flow.ask(
             tr("Laufwerk aushängen?"),
             tr(
@@ -204,11 +214,7 @@ class DrivePage(Page):
                 ", ".join(d.mounted),
             ),
             tr("Aus_hängen"),
-            lambda: self.flow.scout.submit(
-                lambda: devices.unmount(d),
-                lambda _: self.refresh(),
-                lambda text: self.flow.tell(tr("Aushängen nicht möglich"), text),
-            ),
+            start,
         )
 
     # -- Weiter zum Ziel
@@ -291,6 +297,8 @@ class TargetPage(Page):
             return ""
 
         def checked(problem: str) -> None:
+            if self.flow.page is not self:  # inzwischen doch ein anderes Ziel gewählt oder zurückgegangen
+                return
             if problem:
                 self.flow.tell(tr("Dieses Ziel eignet sich nicht"), problem)
             else:

@@ -388,6 +388,17 @@ class Ablauf(Fenster):
         with Recovery.resume(next(self.tmp.glob("Rettung *"))):  # wäre sie noch geöffnet, ginge das nicht
             pass
 
+    def test_zweimal_oeffnen_schliesst_die_erste(self):
+        """Sonst bliebe ihr Ordner gesperrt, bis das Programm endet."""
+        for name in ("a", "b"):
+            practice.build(self.tmp / f"{name}.img")
+            self.flow.open(Origin(str(self.tmp / f"{name}.img")), self.tmp)
+        self.on(choose.DiagnosisPage)
+        self.assertEqual(self.flow.context, "b.img")
+        for folder in self.tmp.glob("Rettung a*"):
+            with Recovery.resume(folder):
+                pass
+
     def test_fehler_beim_oeffnen_fuehrt_zurueck_zum_ziel(self):
         self.flow.drives()
         self.flow.target(Origin(str(self.tmp / "gibt es nicht.img")))
@@ -650,9 +661,18 @@ class Seiten(Fenster):
             devices.Place(self.tmp, "Voll", "geht nicht", False),
         ]
         buttons = lambda r: [b.get_label() for b in self.widgets(Gtk.Button, r)]
+        go, tries = threading.Event(), []
+
+        def unmount(d):
+            go.wait(10)
+            tries.append(d)
+            if len(tries) == 1:
+                raise RettungError("Ein Programm benutzt das Laufwerk noch.")
+            found[0] = drive("/dev/sdb", bus="usb")
+
         with (
             mock.patch.object(devices, "drives", lambda: list(found)),
-            mock.patch.object(devices, "unmount", lambda d: found.__setitem__(0, drive("/dev/sdb", bus="usb"))),
+            mock.patch.object(devices, "unmount", unmount),
             mock.patch.object(devices, "places", lambda d: places),
         ):
             self.flow.drives()
@@ -666,9 +686,16 @@ class Seiten(Fenster):
                 ],
             )
             self.assertEqual([buttons(r) for r in page.rows], [["Aus_hängen"], ["_Auswählen"], []])
-            self.widgets(Gtk.Button, page.rows[0])[0].emit("clicked")
+            (door,) = self.widgets(Gtk.Button, page.rows[0])
+            door.emit("clicked")
+            self.assertEqual((door.get_label(), door.get_sensitive()), ("wird ausgehängt …", False))
+            go.set()
+            self.until(lambda: self.messages)
+            self.assertEqual(self.messages.pop()[0], "Aushängen nicht möglich")
+            self.assertEqual((door.get_label(), door.get_sensitive()), ("Aus_hängen", True))
+            door.emit("clicked")
             self.until(lambda: buttons(page.rows[0]) == ["_Auswählen"])
-            self.assertEqual(self.questions, ["Laufwerk aushängen?"])
+            self.assertEqual(self.questions, ["Laufwerk aushängen?"] * 2)
             found.clear()
             page.refresh()
             self.until(lambda: page.rows[0].get_title() == "Kein Laufwerk gefunden")
@@ -869,6 +896,19 @@ class Bausteine(Fenster):
         w.forget()
         self.spin()
         self.assertEqual(log, [])
+        go.clear()
+        running.clear()
+        w.submit(first)  # beschäftigt den Arbeiter, während sich dahinter etwas anstaut
+        running.wait(10)
+        w.clean_up(lambda: log.append("aufgeräumt"))
+        w.submit(lambda: log.append("verworfen"))
+        w.forget()
+        go.set()
+        self.until(lambda: log)
+        w.submit(lambda: "Ende", log.append)
+        self.until(lambda: "Ende" in log)
+        self.assertEqual(log, ["aufgeräumt", "Ende"], "Aufräumen lässt sich nicht verwerfen")
+        log.clear()
         with mock.patch("traceback.print_exc"):
             w.submit(lambda: 1 / 0, log.append, log.append)
             self.until(lambda: log)

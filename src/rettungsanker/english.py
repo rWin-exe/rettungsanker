@@ -322,6 +322,7 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Laufwerk aushängen?": "Unmount the drive?",
     "{} ist gerade geöffnet ({}). Zum Retten muss es ausgehängt sein, damit das System nicht darauf schreibt. An den Daten ändert sich dadurch nichts.":
         "{} is currently open ({}). It must be unmounted for the recovery so that the system does not write to it. This does not change any data.",
+    "wird ausgehängt …": "unmounting…",
     "Aushängen nicht möglich": "Cannot unmount",
     "Oder ein vorhandenes Abbild": "Or an existing image",
     "Abbilddatei öffnen …": "Open image file…",

@@ -113,13 +113,14 @@ def row(icon: str, title: str, text: str = "", *suffixes: Gtk.Widget) -> Adw.Act
     return r
 
 
-def add_door(r: Adw.ActionRow, text: str, action: Callable[[], object], *, whole: bool = True) -> None:
+def add_door(r: Adw.ActionRow, text: str, action: Callable[[], object], *, whole: bool = True) -> Gtk.Button:
     """Knopf am Ende einer Zeile; whole: Ein Klick irgendwo auf die Zeile wirkt genauso."""
     b = button(text, action)
     name_for_reader(b, f"{text.replace('_', '')}: {r.get_title()}")  # sonst hieße jeder Knopf der Liste gleich
     r.add_suffix(b)
     if whole:
         r.set_activatable_widget(b)
+    return b
 
 
 def choice(icon: str, title: str, text: str, action: Callable[[], object], *, best: bool = False) -> Adw.ActionRow:

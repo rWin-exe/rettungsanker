@@ -51,13 +51,20 @@ class Worker:
         """
         self._queue.put((priority, next(self._order), self._generation, work, done, failed, discard))
 
+    def clean_up(self, work: Callable[[], object]) -> None:
+        """Bei nächster Gelegenheit aufräumen; das verwirft auch forget() nicht. Sonst bliebe etwa eine Rettung geöffnet
+        und ihr Ordner gesperrt, wenn jemand schnell weiterklickt.
+        """
+        nothing = lambda _: None
+        self._queue.put((NOW, next(self._order), None, work, nothing, nothing, None))
+
     def forget(self) -> None:
         self._generation += 1
 
     def _run(self) -> None:
         while True:
             _, _, generation, work, done, failed, discard = self._queue.get()
-            if generation != self._generation:
+            if generation not in (None, self._generation):
                 continue
             try:
                 result = work()
@@ -99,6 +106,6 @@ class Worker:
             if generation == self._generation:
                 call(value)
             elif discard:
-                self.submit(lambda: discard(value), priority=NOW)
+                self.clean_up(lambda: discard(value))
 
         in_window(deliver)

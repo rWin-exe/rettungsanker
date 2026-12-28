@@ -137,6 +137,9 @@ class BlockMap:
         return list(self.runs(first, count, lambda a: a == UNTRIED))
 
     def is_ok(self, first: int, count: int) -> bool:
+        chunk, at = divmod(first, CHUNK)
+        if chunk in self._full and at + count <= CHUNK:
+            return True
         return bool((self.view(first, count) == OK).all())
 
     def summary(self, cells: int) -> np.ndarray:
