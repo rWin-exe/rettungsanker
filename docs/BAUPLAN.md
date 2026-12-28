@@ -1,6 +1,6 @@
 # Bauplan und Stand
 
-Stand: 27.12.2026, Version 1.6.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
+Stand: 28.12.2026, Version 1.6.1. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Aufbau
 
