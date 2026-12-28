@@ -13,7 +13,9 @@ from .view import Shape, View
 # TIFF-Felder: Größe eines Werts je Datentyp
 SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4}
 OFFSETS = {0x111: 0x117, 0x144: 0x145, 0x201: 0x202}  # Feld mit Stellen -> Feld mit den Längen dazu
-RAW = {32767, 32769, 32770, 32803, 34713, 34892, 65000, 65535}  # Verfahren und Farbmuster von Rohdaten
+# daran sind Rohdaten zu erkennen: 12 und 14 Bit je Wert, eigene Packverfahren, Farbmuster des Sensors
+METHODS = {32767, 32769, 32770, 34713, 34892, 65000, 65535}
+RAW = {0x102: {12, 14}, 0x103: METHODS, 0x106: {32803, 34892}}
 DEEPER = {0x14A, 0x8769, 0x8825, 0xA005, 0x190}  # Felder, die auf weitere Verzeichnisse zeigen
 
 
@@ -63,7 +65,7 @@ def tiff(v: View, base: int = 0, limit: int = 0) -> tuple[int, dict[int, bytes],
             data = entries[12 * i + 8 : 12 * i + 8 + size] if size <= 4 else v(base + where, min(size, 1 << 20))
             if tag in (0x10F, 0x132, 0x9003, 0xC612):
                 fields.setdefault(tag, data)
-            if tag in (0x103, 0x106) and kind == 3 and struct.unpack_from(order + "H", data)[0] in RAW:
+            if kind == 3 and struct.unpack_from(order + "H", data)[0] in RAW.get(tag, ()):
                 fields[-2] = b"\x01"
             if (tag in OFFSETS or tag in OFFSETS.values() or tag in DEEPER) and kind in (3, 4, 13):
                 width = "H" if kind == 3 else "I"
@@ -236,6 +238,8 @@ def picture_tiff(v: View) -> Shape | None:
     ext, maker = "tif", fields.get(0x10F, b"").upper()
     if v(8, 3) == b"CR\x02":
         ext = "cr2"
+    elif v(8, 4) == b"IIII":
+        ext = "iiq"
     elif 0xC612 in fields:
         ext = "dng"
     elif v(0, 4) in (b"IIRO", b"IIRS", b"MMOR"):
@@ -300,8 +304,10 @@ def djvu(v: View) -> Shape | None:
 
 def emf(v: View) -> Shape | None:
     size, records = v.numbers("<II", 48)
-    good = v(40, 4) == b" EMF" and 100 < size < 1 << 28 and records
-    return Shape(size) if good and v(size - 20, 4) == b"\x0e\0\0\0" else None  # Schlusseintrag
+    if v(40, 4) != b" EMF" or not 100 < size < 1 << 28 or not records:
+        return None
+    # der Schlusseintrag ist 20 Bytes lang oder nennt seine Länge ganz hinten
+    return Shape(size) if b"\x0e\0\0\0" in (v(size - 20, 4), v(size - v.number("<I", size - 4), 4)) else None
 
 
 def jp2(v: View) -> Shape | None:

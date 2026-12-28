@@ -66,6 +66,18 @@ class Einrichtung(unittest.TestCase):
             with self.subTest(manager):
                 self.assertEqual(self.missing(manager), command)
 
+    def test_zusatzquelle_unter_red_hat(self):
+        """Pillow gibt es dort nur in EPEL. Erst danach kann der zweite Befehl gelingen."""
+        rpm = "case $1 in -E) echo %s ;; -q) exit %d ;; esac"
+        first = "sudo dnf install https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm"
+        for script, want in (
+            (rpm % ("10", 1), [first, COMMANDS["dnf"]]),
+            (rpm % ("10", 0), [COMMANDS["dnf"]]),
+            (rpm % ("%rhel", 1), [COMMANDS["dnf"]]),  # Fedora
+        ):
+            with self.subTest(script):
+                self.assertEqual([x.strip() for x in self.run_on("dnf", rpm=script).stdout.splitlines()[1:]], want)
+
     def test_compiler_ohne_zubehoer(self):
         """Unter Solus bringt gcc weder Header-Dateien noch Linker mit, das genügt nicht. Ein vollständiger Compiler
         wird dagegen nicht mehr verlangt.

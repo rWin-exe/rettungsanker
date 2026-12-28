@@ -46,22 +46,19 @@ def pdf(v: View) -> Shape | None:
     if linear := re.search(rb"/Linearized [\d.]+.{0,200}?/L (\d+)", v(0, 1024), re.S):
         whole = int(linear[1])  # für das Netz vorbereitete nennen ihre Länge vorn
         if 1000 < whole < 1 << 32 and b"%%EOF" in v(whole - 32, 32):
-            last = whole
-    while last < 0 or not whole:
+            last = o = whole
+    torn = whole and last < 0
+    # spätere Änderungen werden hinten angehängt
+    while last < 0 or re.match(rb"(\d+ \d+ obj|xref|startxref|%[^\0])", v(last, 4096).lstrip(b"\r\n \0")):
         if (e := v.find(b"%%EOF", o, o + (64 << 20))) < 0:
             break
         o = e + 5
-        if whole and re.search(rb"startxref\s+0\s*$", v(max(0, e - 32), min(e, 32))):
-            continue  # das ist erst das Ende der ersten Seite
-        last = o
-        tail = v(last, 4096).lstrip(b"\r\n \0")  # spätere Änderungen werden hinten angehängt
-        if not re.match(rb"(\d+ \d+ obj|xref|startxref|%[^\0])", tail):
-            break
+        if last >= 0 or not whole or not re.search(rb"startxref\s+0\s*$", v(max(0, e - 32), min(e, 32))):
+            last = o  # sonst ist das erst das Ende der ersten Seite
     if last < 0:
         return Shape(0, False)
-    if last == o:
-        after = v(last, 2)
-        last += 2 if after == b"\r\n" else 1 if after[:1] in (b"\r", b"\n") else 0
+    if last != whole:
+        last += _newline(v, last)
     title, when = "", None
     info = v(max(0, last - (1 << 16)), 1 << 16) + v(0, 1 << 16)
     if hit := re.search(rb"/Title\s*(\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f\s]+>)", info, re.S):
@@ -75,23 +72,37 @@ def pdf(v: View) -> Shape | None:
     places = re.findall(rb"startxref\s+(\d+)", v(max(0, last - 2048), 2048))
     at = int(places[-1]) if places else 0
     there = v(at, 24) if places else b""
-    good = last == whole if whole else not places or re.match(rb"\s*(xref|\d+ \d+ obj)", there)
-    if not whole and there.lstrip().startswith(b"xref") and BINARY.search(v(at, last - at)):  # sonst nur Text
-        good = False
-    return Shape(last, bool(good), title=title, time=when)
+    good = last == whole or not places or re.match(rb"\s*(xref|\d+ \d+ obj)", there)
+    # zwischen einem Verzeichnis aus Text und dem Ende steht nur Text, von Zeichenketten in Klammern abgesehen
+    text = re.sub(rb"(?s)\((?:[^()\\]|\\.)*\)", b"", v(at, last - at)) if there.lstrip().startswith(b"xref") else b""
+    mixed = last != whole and BINARY.search(text)
+    return Shape(last, bool(good and not mixed and not torn), title=title, time=when)
 
 
-# -- alte Office-Dateien
+# -- alte Office-Dateien und neue mit Kennwort: ein kleines Dateisystem mit eigener Zuordnungstabelle
 STREAMS = (
-    ("WordDocument", "doc"),
-    ("Workbook", "xls"),
-    ("Book", "xls"),
-    ("PowerPoint Document", "ppt"),
+    ("worddocument", "doc"),
+    ("workbook", "xls"),
+    ("book", "xls"),
+    ("powerpoint document", "ppt"),
+    ("pp40", "ppt"),
     ("__properties_version1.0", "msg"),
-    ("VisioDocument", "vsd"),
-    ("Quill", "pub"),
-    ("Catalog", "db"),
+    ("visiodocument", "vsd"),
+    ("quill", "pub"),
+    ("\3internal", "pub"),
+    ("props9", "mpp"),
+    ("props12", "mpp"),
+    ("props14", "mpp"),
+    ("matost", "wps"),  # Microsoft Works
+    ("spelling", "wps"),
+    ("starwriterdocument", "sdw"),  # StarOffice 5
+    ("starcalcdocument", "sdc"),
+    ("stardrawdocument3", "sdd"),
+    ("\5hwpsummaryinformation", "hwp"),
+    ("encryptedpackage", "docx"),  # ob Text, Tabelle oder Folien, weiß erst, wer das Kennwort hat
+    ("catalog", "db"),
 )
+FREE, END = 0xFFFFFFFF, 0xFFFFFFFE
 
 
 def ole(v: View) -> Shape | None:
@@ -106,44 +117,65 @@ def ole(v: View) -> Shape | None:
         part = struct.unpack(f"<{sector // 4}I", v((more + 1) * sector, sector))
         tables += [t for t in part[:-1] if t < 0xFFFFFFFC]
         more, count = part[-1], count - 1
-    chain, end = [], 0
-    for k, t in enumerate(tables[:fats]):
-        table = np.frombuffer(v((t + 1) * sector, sector), "<u4")
-        chain.append(table)
-        used = np.flatnonzero(table != 0xFFFFFFFF)
-        if len(used):
-            end = k * sector // 4 + int(used[-1]) + 1
-    if not end or len(chain) < fats:
+    chain = [np.frombuffer(v((t + 1) * sector, sector), "<u4") for t in tables[:fats]]
+    nexts, entries = np.concatenate(chain) if chain else np.empty(0, "<u4"), []
+    if len(nexts) < fats * sector // 4:
         return lost
-    nexts, names = np.concatenate(chain), []
     seen: set[int] = set()
-    while folder < len(nexts) and folder not in seen and len(seen) < 64:
+    while folder < len(nexts) and folder not in seen and len(seen) < 4096:
         seen.add(folder)
         raw = v((folder + 1) * sector, sector)
-        for o in range(0, len(raw), 128):
-            n = struct.unpack_from("<H", raw, o + 64)[0]
-            names.append(raw[o : o + max(0, min(n, 64) - 2)].decode("utf-16le", "replace"))
+        entries += [raw[o : o + 128] for o in range(0, len(raw) - 127, 128)]
         folder = int(nexts[folder])
-    if not names or names[0] != "Root Entry":
+    if not entries or entries[0][66] != 5:  # so beginnt das Verzeichnis, wie die Wurzel auch heißt
         return lost
-    ext = next((e for s, e in STREAMS if s in names), "ole")
-    return Shape((end + 1) * sector, ext=ext, checked=(max(*seen, *tables[:fats]) + 1) * sector)
+    used = nexts != FREE
+    if nexts[-1] == END:  # manche Programme füllen die Tabelle bis hinten mit Endezeichen, auf die nichts verweist
+        begins = [*struct.unpack_from("<4xI8xI", h, 44), *(struct.unpack_from("<I", e, 116)[0] for e in entries)]
+        known = np.zeros(len(nexts), bool)
+        known[nexts[nexts < len(nexts)]] = True
+        known[[b for b in begins if b < len(nexts)]] = True
+        used &= (nexts != END) | known
+    end = (int(np.flatnonzero(used)[-1]) + 2) * sector if used.any() else 0
+    if end - sector < v.end < end:
+        end = v.end  # und manche schreiben den letzten Abschnitt nur so weit, wie er belegt ist
+    # nur was auf oberster Ebene liegt, sagt etwas über die Datei. Weiter unten stehen eingebettete.
+    names, todo = {}, [struct.unpack_from("<I", entries[0], 76)[0]]
+    while todo:
+        if (k := todo.pop()) < len(entries) and k not in names:
+            n = struct.unpack_from("<H", entries[k], 64)[0]
+            names[k] = entries[k][: max(0, min(n, 64) - 2)].decode("utf-16le", "replace").lower()
+            todo += struct.unpack_from("<II", entries[k], 68)
+    ext = next((e for s, e in STREAMS if s in names.values()), "ole")
+    title = "EncryptedPackage" if ext == "docx" else ""
+    return Shape(end, ext=ext, title=title, checked=(max(*seen, *tables[:fats]) + 1) * sector) if end else lost
 
 
 # -- Texte mit fester Form
+RTF = re.compile(rb"\\[{}\\]|\\bin(\d+) ?|[{}]")
+
+
 def rtf(v: View) -> Shape | None:
-    depth, o = 0, 0
+    depth, o, step = 0, 0, 1 << 18
     while o < TEXT:
-        d = v(o, 1 << 18)
-        for m in re.finditer(rb"\\[{}\\]|\\bin(\d+) ?|[{}]", d):
+        d, at = v(o, step), 0
+        stop = len(d) - 16 if len(d) == step else len(d)  # was am Rand beginnt, kommt mit dem nächsten Stück
+        while (m := RTF.search(d, at)) and m.start() < stop:
+            at = m.end() + int(m[1] or 0)  # so viele Bytes dahinter sind kein Text
             if m[0] in (b"{", b"}"):
                 depth += 1 if m[0] == b"{" else -1
                 if not depth:
-                    return Shape(o + m.end())
-        o += len(d)
-        if len(d) < 1 << 18:
+                    return Shape(o + at + _newline(v, o + at))
+        o += max(at, stop)
+        if len(d) < step:
             break
     return None
+
+
+def _newline(v: View, at: int) -> int:
+    """So lang ist der Zeilenwechsel, mit dem viele Texte enden."""
+    after = v(at, 2)
+    return 2 if after == b"\r\n" else 1 if after[:1] in (b"\r", b"\n") else 0
 
 
 ROOTS = {"kml": "kml", "gpx": "gpx", "svg": "svg", "plist": "plist", "FictionBook": "fb2", "html": "html", "tcx": "tcx"}
@@ -155,7 +187,8 @@ def markup(v: View) -> Shape | None:
     root = next((m for m in re.finditer(rb"<([A-Za-z_][\w:.-]*)", head)), None)
     if root is None:
         return None
-    name, end = root[1], _text_end(v)
+    # der Rahmen <html> darf auch fehlen
+    name, end = b"html" if re.match(rb"(?i)[\xef\xbb\xbf]*<!doctype html", head) else root[1], _text_end(v)
     text = v(max(0, end - (1 << 20)), min(end, 1 << 20)) if end > 1 << 20 else v(0, end)
     close = [m.end() for m in re.finditer(rb"(?i)</" + re.escape(name) + rb"\s*>", text)]
     short = name.decode("ascii", "replace").rpartition(":")[2]
@@ -261,15 +294,16 @@ def outlook(v: View) -> Shape | None:
 
 
 def access(v: View) -> Shape | None:
-    """Access: Jede Seite beginnt mit ihrer Art."""
-    new = v(4, 15) != b"Standard Jet DB" or v(20, 1) != b"\0"
-    page, o = 4096 if new else 2048, 0
-    while o < 1 << 32:
-        o += page
+    """Access: Jede Seite beginnt mit ihrer Art. Dazwischen dürfen einige leer sein."""
+    ext = "accdb" if v(4, 15) == b"Standard ACE DB" else "mdb"
+    page, o, end = 2048 if ext == "mdb" and v(20, 1) == b"\0" else 4096, 0, 0
+    while o - end < 1 << 20 and end < 1 << 32:
         h = v(o, 2)
-        if len(h) < 2 or h[0] > 5 or h[1] > 1 or (h[0] and h[1] != 1):
+        o += page
+        if len(h) < 2 or (h != b"\0\0" and (h[0] > 9 or h[1] != 1)):
             break
-    return Shape(o, False, "accdb" if v(4, 15) == b"Standard ACE DB" else "mdb") if o > 8 * page else None
+        end = o if h[1] else end
+    return Shape(end if end > 8 * page else 0, False, ext)  # mit Kennwort ist nur die erste Seite lesbar
 
 
 def berkeley(v: View) -> Shape | None:
@@ -287,7 +321,8 @@ def indesign(v: View) -> Shape | None:
     end = pages * 4096
     while v(end, 16) == bytes.fromhex("de39397951884b6c8e63eef8aee0dd38"):
         end += 64 + v.number("<I", end + 24)
-    return Shape(end, checked=4096)
+    rest = -end % 4096
+    return Shape(end if any(v(end, rest)) else end + rest, checked=4096)
 
 
 def keepass(v: View) -> Shape | None:

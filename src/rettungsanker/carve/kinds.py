@@ -71,13 +71,14 @@ KINDS: tuple[Kind, ...] = (
     Kind("caf", b"caff\0\1", m.caf),
     # Dokumente
     Kind("pdf", b"%PDF-", d.pdf),
-    Kind("doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", d.ole, "xls ppt msg vsd pub ole db"),
+    Kind("doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", d.ole, " ".join({*(e for _, e in d.STREAMS), "ole"})),
     Kind("rtf", b"{\\rtf", d.rtf),
     Kind("html", b"<!DOCTYPE html", d.markup),
     Kind("html", b"<!doctype html", d.markup),
     Kind("html", b"<!DOCTYPE HTML", d.markup),
     Kind("html", b"<html", d.markup),
     Kind("html", b"<HTML", d.markup),
+    Kind("html", b"\xef\xbb\xbf<", d.markup, "xml svg kml gpx fb2 plist tcx"),
     Kind("xml", b"<?xml", d.markup, "svg kml gpx fb2 plist tcx"),
     Kind("svg", b"<svg", d.markup),
     Kind("vcf", b"BEGIN:VCARD", d.vcard),
@@ -86,7 +87,11 @@ KINDS: tuple[Kind, ...] = (
     Kind("mbox", b"From ", d.mail),
     *(
         Kind("eml", x, d.mail)
-        for x in (b"Return-Path: ", b"Received: ", b"Delivered-To: ", b"X-Mozilla-Status", b"MIME-Version: ", b"From: ")
+        for x in (
+            *(b"Return-Path: ", b"Received: ", b"Delivered-To: ", b"MIME-Version: ", b"Mime-Version: ", b"From: "),
+            *(b"To: ", b"Subject: ", b"Date: ", b"Message-I", b"Envelope-", b"DKIM-Signature: ", b"ARC-", b"X-"),
+            *(b"Authentication-Results: ", b"Content-Type: ", b"Received-SPF: "),
+        )
     ),
     Kind("ps", b"%!PS", d.postscript, "eps"),
     Kind("eps", b"\xc5\xd0\xd3\xc6", d.postscript),

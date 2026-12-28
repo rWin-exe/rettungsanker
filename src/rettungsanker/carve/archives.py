@@ -17,48 +17,69 @@ LIMIT = 64 << 30
 STEP = 1 << 18
 MOST = 4 << 30  # mehr wird nicht probeweise entpackt
 
-OFFICE = (
-    (b"word/", "docx"),
-    (b"xl/", "xlsx"),
-    (b"ppt/", "pptx"),
-    (b"visio/", "vsdx"),
+OFFICE = (  # Namen und Stücke aus dem Inhalt, die eine Art verraten; vor jedem Namen steht ein Zeilenwechsel
+    (b"\nword/", "docx"),
+    (b"\nxl/workbook.bin", "xlsb"),
+    (b"\nxl/", "xlsx"),
+    (b"\nppt/", "pptx"),
+    (b"\nvisio/", "vsdx"),
     (b"opendocument.text", "odt"),
     (b"opendocument.spreadsheet", "ods"),
     (b"opendocument.presentation", "odp"),
     (b"opendocument.graphics", "odg"),
+    (b"opendocument.drawing", "odg"),
     (b"opendocument.formula", "odf"),
+    (b"opendocument.base", "odb"),
+    (b"sun.xml.writer", "sxw"),  # OpenOffice 1
+    (b"sun.xml.calc", "sxc"),
+    (b"sun.xml.impress", "sxi"),
+    (b"sun.xml.draw", "sxd"),
     (b"epub+zip", "epub"),
-    (b"Index/Slide", "key"),
-    (b"Index/Tables/", "numbers"),
-    (b"Index/Document.iwa", "pages"),
-    (b"AndroidManifest", "apk"),
-    (b"META-INF/MANIFEST", "jar"),
-    (b"FixedDocSeq", "xps"),
-    (b"3D/3dmodel", "3mf"),
-    (b"doc.kml", "kmz"),
-    (b"designmap.xml", "idml"),
-    (b"Document.xml", "fcstd"),
+    (b"\nIndex/Slide", "key"),
+    (b"\nindex.apxl", "key"),
+    (b"<sl:document", "pages"),
+    (b"\x08\x90\x4e", "pages"),
+    (b"<ls:document", "numbers"),
+    (b"\nIndex/Tables/", "numbers"),
+    (b"\nIndex/Document.iwa", "pages"),
+    (b"\nAndroidManifest", "apk"),
+    (b"\nMETA-INF/MANIFEST", "jar"),
+    (b"\nFixedDoc", "xps"),
+    (b"\ncontent/riffData.cdr", "cdr"),  # CorelDRAW ab X4
+    (b"\ncontent/root.dat", "cdr"),
+    (b"\n3D/3dmodel", "3mf"),
+    (b"\ndoc.kml", "kmz"),
+    (b"\ndesignmap.xml", "idml"),
+    (b"\nDocument.xml", "fcstd"),
 )
+# in diesen Teilen steht vorn, zu welchem Programm sie gehören
+TELLING = (b"mimetype", b"META-INF/manifest.xml", b"index.xml", b"Index/Document.iwa")
+ABOUT = (b"docProps/core.xml", b"meta.xml")  # und hier Titel und Zeit
 MACROS = {"docx": "docm", "xlsx": "xlsm", "pptx": "pptm"}
 
 
 def zip_(v: View) -> Shape | None:
-    o, files, names, entry = 0, 0, b"", b""
+    o, files, names, entry = 0, 0, b"\n", b""
     while o < LIMIT:  # Einträge nacheinander, dann das Verzeichnis
         h = v(o, 46)
         if h[:4] == b"PK\x03\x04":
             flags, _, clock, day, _, packed, _, a, b = struct.unpack("<HHHHIIIHH", h[6:30])
             name = v(o + 30, a)
             if len(names) < 1 << 16:
-                names += name + b"\n"
-            if name in (b"mimetype", b"docProps/core.xml", b"meta.xml") and packed < 1 << 16:
-                body = v(o + 30 + a + b, packed)
-                names += body + b"\n" if name == b"mimetype" else b""
-                entry = entry or (_unpacked(body, h) if name != b"mimetype" else b"")
+                names += name.replace(b"\\", b"/") + b"\n"
+            if name in TELLING or name in ABOUT:
+                # beim Schreiben am Stück steht die Länge erst dahinter
+                body = _unpacked(v(o + 30 + a + b, min(packed or (flags & 8) << 13, 1 << 16)), h)
+                if name.startswith(b"META"):  # zählt nur, wenn die Kennung ganz vorn fehlt, und davon das Erste
+                    first = None if b"\nmimetype\n" in names else re.search(rb"(opendocument|sun\.xml)\.\w+", body)
+                    body = first[0] if first else b""
+                names += body[:256] + b"\n" if name in TELLING else b""
+                entry = entry or (body if name in ABOUT else b"")
             if packed == 0xFFFFFFFF and b >= 20:  # über 4 GB steht die Länge im Zusatzfeld
                 extra = v(o + 30 + a, b)
                 if (i := extra.find(b"\1\0")) >= 0:
                     packed = struct.unpack_from("<Q", extra, i + 12)[0]
+                    packed = 0 if packed >> 63 else packed  # auch dort noch offen
             o, files = o + 30 + a + b + packed, files + 1
             if flags & 8 and not packed:
                 e = v.find(b"PK\x07\x08", o, o + (512 << 20))
@@ -83,7 +104,7 @@ def zip_(v: View) -> Shape | None:
 
 
 def _kind(names: bytes) -> str:
-    ext = next((e for mark, e in OFFICE if mark in names), "zip")
+    ext = next((e for mark, e in OFFICE if mark in names), "kmz" if re.match(rb"\n[^\n/]+\.kml\n", names) else "zip")
     return MACROS.get(ext, ext) if b"vbaProject.bin" in names else ext
 
 
@@ -155,6 +176,8 @@ def rar(v: View) -> Shape | None:
         _, kind, flags, size = v.numbers("<HBHH", o)
         if not 0x72 <= kind <= 0x7B or size < 7:
             return Shape(o, False) if o > 60 else None
+        if kind == 0x73 and flags & 0x80:  # auch die Angaben sind verschlüsselt
+            return Shape(0, False)
         more = v.number("<I", o + 7) if flags & 0x8000 or kind == 0x74 else 0
         if kind == 0x74 and flags & 0x100:
             more |= v.number("<I", o + 32) << 32
@@ -195,7 +218,9 @@ def gzip(v: View) -> Shape | None:
 
 
 def _inner(first: bytes, ext: str) -> str:
-    return f"tar.{ext}" if first[257:262] == b"ustar" else "svgz" if b"<svg" in first else ext
+    if first[257:262] == b"ustar":
+        return f"tar.{ext}"
+    return "svgz" if b"<svg" in first else "blend" if first.startswith(b"BLENDER") else ext
 
 
 def bzip2(v: View) -> Shape | None:
@@ -353,14 +378,17 @@ def iso(v: View) -> Shape | None:
 
 
 def blend(v: View) -> Shape | None:
-    wide, order = v(7, 1) == b"-", "<" if v(8, 1) == b"v" else ">"
-    if v(7, 1) not in (b"-", b"_"):
+    """Blender: Abschnitte mit Kennung und Länge. Der Kopf nennt die Bauart, seit Blender 5 auch seine eigene Länge."""
+    if re.match(rb"17-01v\d{4}", v(7, 10)):
+        o, head, length = 17, 32, ("<Q", 16)
+    elif (kind := v(7, 1)) in (b"-", b"_"):
+        o, head, length = 12, 24 if kind == b"-" else 20, ("<I" if v(8, 1) == b"v" else ">I", 4)
+    else:
         return None
-    o = 12
     while re.fullmatch(rb"[A-Z0-9]{2,4}\0*", kind := v(o, 4)):
         if kind == b"ENDB":
-            return Shape(o + (24 if wide else 20))
-        o += (24 if wide else 20) + v.number(order + "I", o + 4)
+            return Shape(o + head)
+        o += head + v.number(length[0], o + length[1])
     return None
 
 

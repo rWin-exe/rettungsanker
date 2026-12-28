@@ -51,7 +51,10 @@ def _dictionary(d: bytes, a: int, limit: int) -> int:
             depth, i = depth - 1, i + 2
             if depth <= 0:
                 return i
-        elif d[i : i + 1] == b"(":
+        elif two[:1] == b"<":  # Zeichenkette in Hex-Schreibweise, dahinter dürfen gleich die Klammern folgen: <3F>>>
+            if (i := d.find(b">", i, limit) + 1) == 0:
+                return -1
+        elif two[:1] == b"(":
             level = 1
             i += 1
             while i < limit and level:
@@ -138,6 +141,14 @@ def _column(v: np.ndarray, above: np.ndarray, below: np.ndarray | None, row: int
     return int(evidence.argmin())
 
 
+def _closed(text: bytes) -> bytes:
+    """Seiteninhalt vor einer Lücke ohne Zeichenkette oder Feld, denen das Ende fehlt"""
+    for begin, finish in (b"<>", b"()", b"[]"):
+        if (at := text.rfind(begin, max(0, len(text) - 4000))) > text.rfind(finish):
+            text = text[:at]
+    return text
+
+
 class Document:
     def __init__(self, d: bytes, gaps: list[Gap]):
         self.d, self.gaps = d, gaps
@@ -175,11 +186,12 @@ class Document:
         head, i = d[a:end], end
         while d[i : i + 1] in (b" ", b"\r", b"\n", b"\t"):
             i += 1
-        if d[i : i + 6] != b"stream":
+        length = _value(head, b"Length") or b""
+        # beginnt genau hier die Lücke, verrät nur noch die Längenangabe, dass Daten folgen
+        if d[i : i + 6] != b"stream" and not (length and overlaps(self.gaps, i, i + 6)):
             return Obj(number, a, end, head)
         i += 6
         i += 2 if d[i : i + 2] == b"\r\n" else 1
-        length = _value(head, b"Length") or b""
         if (
             (r := REF.fullmatch(length))
             and (m := re.search(rb"(?<!\d)" + r.group(1) + rb"\s+" + r.group(2) + rb"\s+obj\s*(\d+)", d))
@@ -214,6 +226,12 @@ class Document:
             return int(float(v)) if v else default
         except ValueError:
             return default
+
+    def scrambled(self) -> bool:
+        """Ist alles verschlüsselt? Dann beginnt kein gepackter Datenstrom so, wie er müsste."""
+        packed = [o for o in self.objects.values() if o.whole and o.body and re.search(rb"/Filter\s*\[?\s*/Fl", o.head)]
+        starts = [int.from_bytes(self.d[o.body[0] : o.body[0] + 2], "big") for o in packed if o.body]
+        return bool(starts) and not any(x >> 8 & 15 == 8 and x % 31 == 0 for x in starts)
 
     def expand(self) -> None:
         """Objektströme auflösen: Danach ist jedes Objekt einzeln vorhanden und Lücken betreffen nur noch die eigenen."""
@@ -318,7 +336,7 @@ class Document:
                     if line >= 0
                     else max((m.end() for m in ENDING.finditer(t, max(0, len(t) - 3000))), default=0)
                 )
-                out = t[:done] if len(holes) else t
+                out = _closed(t[:done]) if len(holes) else t
                 continue
             m = OPERATOR.search(t[:8000])
             t = t[m.end() :] if m else t[t.find(b"\n") + 1 :]
@@ -525,9 +543,12 @@ class Document:
             used.add(n)
             todo += [int(m.group(1)) for m in REF.finditer(self.objects[n].head)]
         for n in used:  # Verweise auf verlorene Teile des Seiteninhalts entfernen
-            if m := re.search(rb"/Contents\s*\[([^\]]*)\]", self.objects[n].head):
-                kept = b" ".join(r.group() for r in REF.finditer(m.group(1)) if int(r.group(1)) in self.objects)
-                self.objects[n].head = self.objects[n].head[: m.start(1)] + kept + self.objects[n].head[m.end(1) :]
+            m = re.search(rb"/Contents\s*(?:(\d+)\s+\d+\s+R|\[)", self.objects[n].head)
+            o = self.objects.get(int(m[1])) if m and m[1] else self.objects[n]  # die Liste darf auch für sich stehen
+            if m and o and (m := re.search(rb"/Contents\s*\[([^\]]*)\]|^\[([^\]]*)\]$", o.head)):
+                a, b = m.span(m.lastindex or 0)
+                kept = b" ".join(r.group() for r in REF.finditer(o.head[a:b]) if int(r.group(1)) in self.objects)
+                o.head = o.head[:a] + kept + o.head[b:]
         out, spots = bytearray(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"), {}
         for n in sorted(used):
             o = self.objects[n]
@@ -554,17 +575,20 @@ class Document:
 
 
 def repair(data: bytes, gaps: list[Gap], name: str) -> Result:
-    if re.search(rb"/Encrypt\s+\d+\s+\d+\s+R", data):
+    # der Verweis darauf steht am Ende der Datei und kann fehlen; dann verrät es das Verzeichnis mit den Schlüsseln selbst
+    if re.search(rb"/Encrypt\s*(?:\d+\s+\d+\s+R|<<)|/Filter\s*/Standard\b", data):
         raise NotRepairable(tr("Verschlüsselte PDF-Dateien lassen sich nicht reparieren."))
     doc = Document(data, gaps)
     if not doc.objects:
         raise NotRepairable(tr("In der PDF-Datei ist kein Objekt mehr lesbar."))
+    if doc.scrambled():
+        raise NotRepairable(tr("Verschlüsselte PDF-Dateien lassen sich nicht reparieren."))
     doc.expand()
     fixed, gone = doc.repair_streams()
     root = doc.page_tree()
     out = doc.write(root)
     notes = [tr("{} beschädigte Bestandteile repariert", fixed) + (tr(", {} verloren", gone) if gone else "")]
-    if doc.lost:
-        notes.append(tr("{} Objekte fehlen", len(set(doc.lost) - set(doc.objects))))
+    if missing := len(set(doc.lost) - set(doc.objects)):
+        notes.append(tr("{} Objekte fehlen", missing))
     notes += [f"{n} (×{doc.notes.count(n)})" if doc.notes.count(n) > 1 else n for n in dict.fromkeys(doc.notes)][:8]
     return Result(out, "PDF", notes, total(gaps) / len(data))

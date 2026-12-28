@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from rettungsanker.repair import NotRepairable, handler_for, markup, repair, verify
+from rettungsanker.repair import pdf as repair_pdf
 
 
 def desktop(mode="RGB", size=(900, 560), seed=1):
@@ -371,6 +372,60 @@ class Dokumente(unittest.TestCase):
                 p = Path(t, "a.pdf")
                 p.write_bytes(r.data)
                 self.assertEqual(subprocess.run(["qpdf", "--check", p], capture_output=True).returncode, 0)
+
+    def test_pdf_mit_anhang(self):
+        """Endet ein Verzeichnis mit einer Hex-Zeichenkette, folgen drei spitze Klammern. Der Anhang ging so verloren."""
+        d = pdf([b"".join(b"%d %d m\n" % (i, i * 7 % 800) for i in range(9000)), b"BT (Hallo) Tj ET\n"])
+        attached = b"Inhalt des Anhangs"
+        head = b"<</Type/EmbeddedFile/Length %d/Params<</Size 18/CheckSum<3F19EC>>>>>" % len(attached)
+        d = d.replace(b"/Type/Catalog/", b"/Type/Catalog/AF[90 0 R]/ID<3F19EC>/")
+        d = d.replace(b"xref\n0 ", b"90 0 obj\n" + head + b"stream\n" + attached + b"\nendstream\nendobj\nxref\n0 ", 1)
+        x, gaps = hilfe.punch(d, [2])
+        r = repair("anhang.pdf", x, gaps)
+        self.assertEqual(r.data.count(b"CheckSum<3F19EC>>>"), 1)
+        self.assertEqual(r.data.count(b"stream\n" + attached), 1)
+        self.assertNotEqual(verify.verify(r.data, "anhang.pdf").good, False)
+
+    def test_pdf_verschluesselt(self):
+        """Lag der Hinweis darauf in der Lücke, entstand eine Datei aus lauter unleserlichen Seiten."""
+        d = pdf([hilfe.text(3000, k).encode() for k in range(3)])
+        key = bytes(random.Random(5).randbytes(40000))
+        out, at = bytearray(d), 0
+        while (at := d.find(b"stream\n", at) + 7) > 6:
+            end = d.index(b"\nendstream", at)
+            out[at:end] = bytes(a ^ b for a, b in zip(d[at:end], key))
+            at = end + 12
+        self.assertGreater(len(out), 20000)
+        with self.assertRaisesRegex(NotRepairable, "Verschlüsselte"):
+            repair("geheim.pdf", *hilfe.punch(bytes(out), [2]))
+        for mark in (b"/Encrypt 9 0 R", b"/Encrypt<</V 1>>", b"/Filter/Standard/V 5"):
+            with self.assertRaisesRegex(NotRepairable, "Verschlüsselte"):
+                repair("geheim.pdf", *hilfe.punch(d + mark, [2]))
+
+    def test_pdf_seiteninhalt_an_der_luecke(self):
+        """Vor der Lücke darf keine Zeichenkette offen bleiben, und beginnt sie genau vor den Daten, zählen diese mit."""
+        self.assertEqual(
+            repair_pdf._closed(b"1 0 0 1 9 9 Tm\n[(a <b)3(c)] TJ\n[<00"), b"1 0 0 1 9 9 Tm\n[(a <b)3(c)] TJ\n"
+        )
+        self.assertEqual(repair_pdf._closed(b"(offen \n mit Umbruch"), b"")
+        d = pdf([b"".join(b"%d %d m\n" % (k * i % 700, i % 800) for i in range(9000)) for k in (3, 7)])
+        at = d.index(b"stream\n", d.index(b"6 0 obj"))
+        d = d[: at - 200] + b" " * (-(at) % 4096) + d[at - 200 :]  # so liegt das Wort „stream“ am Anfang eines Stücks
+        at = d.index(b"stream\n", d.index(b"6 0 obj"))
+        self.assertEqual(at % 4096, 0)
+        r = repair("a.pdf", *hilfe.punch(d, [at // 4096]))
+        self.assertEqual(r.data.count(b"\nstream\n"), 2)
+
+    def test_pdf_verlorene_teile_einer_seite(self):
+        """Die Liste der Seitenteile steht in der Seite oder für sich. Was verloren ist, nennt sie danach nicht mehr."""
+        for where in (b"/Contents[5 0 R 77 0 R 5 0 R]", b"/Contents 78 0 R"):
+            d = pdf([b"BT (Hallo) Tj ET\n", b"".join(b"%d %d m\n" % (i, i * 7 % 800) for i in range(9000))])
+            d = d.replace(b"/Contents 5 0 R", where).replace(
+                b"xref\n0 ", b"78 0 obj\n[77 0 R 5 0 R]\nendobj\nxref\n0 ", 1
+            )
+            r = repair("a.pdf", *hilfe.punch(d, [2]))
+            self.assertNotIn(b"77 0 R", r.data)
+            self.assertIn(b"[5 0 R" if b"78" not in where else b"\n[5 0 R]\n", r.data)
 
     def test_pdf_bild_und_seitenbaum(self):
         im = np.asarray(desktop(size=(500, 700)))

@@ -9,6 +9,7 @@ import lzma
 import os
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -48,6 +49,7 @@ try:
     MISSING = ""
 except RettungError as e:
     MISSING = str(e)
+OLD = getattr(sys.modules.get("gi"), "version_info", ()) < (3, 48)
 
 
 class Many:
@@ -912,6 +914,7 @@ class Bausteine(Fenster):
         data, stride = d.download_bytes()
         return np.frombuffer(data.get_data(), np.uint8).reshape(height, stride // 4, 4)[:, :width, :3].astype(int)
 
+    @unittest.skipIf(OLD, "PyGObject reicht Gezeichnetes erst ab 3.48 an Python weiter")
     def test_laufwerkskarte(self):
         view = widgets.DriveMap()
         window = Gtk.Window(child=view, default_width=300)

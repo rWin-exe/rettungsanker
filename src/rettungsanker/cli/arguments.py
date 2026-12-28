@@ -7,8 +7,11 @@ eingestellten.
 from __future__ import annotations
 
 import argparse
+import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import NoReturn
 
 from .. import APP_NAME, __version__, language
 from ..language import every, tr
@@ -25,11 +28,48 @@ BRIEF = """Beispiele:
 QUELLE ist ein Laufwerk (/dev/…), eine Abbilddatei oder ein vorhandener Rettungsordner. Quellen werden nie beschrieben."""
 
 
+class _Help(argparse.HelpFormatter):
+    def add_usage(self, usage, actions, groups, prefix=None):
+        super().add_usage(usage, actions, groups, tr("Aufruf: ") if prefix is None else prefix)
+
+
+class _Overview(_Help, argparse.RawDescriptionHelpFormatter):
+    """Lässt die Zeilen der Beispiele, wie sie sind"""
+
+
+class _Parser(argparse.ArgumentParser):
+    """argparse selbst kann nur Englisch."""
+
+    def __init__(self, *, add_help: bool = True, **more):
+        super().__init__(**{"formatter_class": _Help, **more, "add_help": False})
+        self._positionals.title, self._optionals.title = tr("Angaben"), tr("Optionen")
+        if add_help:
+            self.add_argument("-h", "--help", action="help", help=tr("diese Hilfe anzeigen"))
+
+    def error(self, message: str) -> NoReturn:
+        for pattern, text in (
+            (r"the following arguments are required: (.*)", "es fehlt: {}"),
+            (r"unrecognized arguments: (.*)", "unbekannte Angabe: {}"),
+            (r"argument (.*?): expected .*", "{} braucht noch eine Angabe dahinter"),
+            (
+                r"argument [A-Z]+: invalid choice: (\S+?),? .*",
+                "{} gibt es nicht. Alle Befehle zeigt: rettungsanker --help",
+            ),
+            (r"argument (.*?): invalid choice: (.*) \(choose from (.*)\)", "{}: {} gibt es nicht, möglich ist {}"),
+            (r"argument (.*?): (.*)", "{}: {}"),
+        ):
+            if m := re.fullmatch(pattern, message, re.DOTALL):
+                message = tr(text, *m.groups())
+                break
+        self.print_usage(sys.stderr)
+        self.exit(2, f"{self.prog}: {message}\n")
+
+
 def language_first(argv: list[str]) -> list[str]:
     """--sprache darf überall stehen und gilt schon für die Hilfe, muss also vor allem anderen ausgewertet werden. ->
     die übrigen Angaben. Was sonst für alle Befehle gilt, darf ebenfalls hinter ihnen stehen.
     """
-    p = argparse.ArgumentParser(prog="rettungsanker", add_help=False, allow_abbrev=False)
+    p = _Parser(prog="rettungsanker", add_help=False, allow_abbrev=False)
     p.add_argument(*every("--sprache"), dest="sprache", choices=list(language.NAMES))
     p.add_argument(*every("--ohne-meldungen"), dest="quiet", action="store_true")
     a, rest = p.parse_known_args(argv)
@@ -102,15 +142,16 @@ def _source(p: argparse.ArgumentParser, partition: str) -> None:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    p = _Parser(
         prog="rettungsanker",
         description=tr(
             "{} {}: Dateien von defekten Laufwerken retten und beschädigte Dateien reparieren.", APP_NAME, __version__
         ),
         epilog=tr(BRIEF),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=_Overview,
     )
-    p.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}")
+    text = tr("Version des Programms anzeigen")
+    p.add_argument("--version", action="version", version=f"{APP_NAME} {__version__}", help=text)
     _option(
         p,
         "--sprache",

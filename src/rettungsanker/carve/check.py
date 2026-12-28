@@ -23,6 +23,12 @@ STRICT = frozenset(
 )
 # diese auch, wenn sie nicht einfach Text enthalten
 BINARY = frozenset("doc xls ppt rtf eps ps mts m2ts ts mpg mpeg vob eml mbox".split())
+# Manche begannen früher anders: Excel 2 bis 4, Word 1 und 2, Word für DOS, PowerPoint 2 und 3, WordPerfect, dazu ein in
+# Teile zerlegtes ZIP
+OLD = (
+    *(b"\x09\0\4\0", b"\x09\2\6\0", b"\x09\4\6\0", b"\x9b\xa5", b"\xdb\xa5", b"\xdc\xa5", b"\x31\xbe\0\0"),
+    *(b"\xed\xde\xad\x0b", b"\xffWPC", b"PK\7\x08", b"PK00"),
+)
 
 TEXTS = (
     documents.markup,
@@ -46,8 +52,10 @@ def examine(file: BinaryIO, size: int, name: str) -> tuple[str, bool]:
     file.seek(0)
     head, ext = file.read(1 << 16), name.rpartition(".")[2].casefold()
     kinds = [k for k in KINDS if head.startswith(k.magic, k.offset)]
+    if not kinds and ext == "pdf" and b"%PDF-" in head[:1024]:  # davor darf etwas anderes stehen
+        kinds = [k for k in KINDS if k.ext == "pdf"]
     if not kinds:
-        if size > 64 and (ext in STRICT or (ext in BINARY and not _is_text(head))):
+        if size > 64 and not head.startswith(OLD) and (ext in STRICT or (ext in BINARY and not _is_text(head))):
             return tr("Der Anfang passt nicht zur Dateiart, der Inhalt ist wahrscheinlich überschrieben"), False
         return "", False
     text = kinds[0].measure in TEXTS  # deren Ende ist oft nicht eindeutig

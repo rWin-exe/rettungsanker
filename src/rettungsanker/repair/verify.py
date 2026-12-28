@@ -42,23 +42,26 @@ def _png(d: bytes) -> Verdict:
 
 
 def _zip(d: bytes) -> Verdict:
+    broken = zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, OSError, struct.error, ValueError
+    unknown = False
     try:
         with zipfile.ZipFile(io.BytesIO(d)) as z:
-            bad = z.testzip()
-            return Verdict(
-                bad is None, True, tr("alle Prüfsummen stimmen") if bad is None else tr("beschädigt: {}", bad)
-            )
-    except (
-        zipfile.BadZipFile,
-        zlib.error,
-        EOFError,
-        NotImplementedError,
-        RuntimeError,
-        OSError,
-        struct.error,
-        ValueError,
-    ) as e:
+            for x in z.infolist():
+                try:
+                    with z.open(x) as f:
+                        while f.read(1 << 20):
+                            pass
+                except (NotImplementedError, RuntimeError):  # Verfahren unbekannt oder Kennwort nötig
+                    unknown = True
+                except broken:
+                    return Verdict(False, True, tr("beschädigt: {}", x.filename))
+    except (*broken, NotImplementedError) as e:
         return Verdict(False, True, tr("Archiv beschädigt ({})", e))
+    if unknown:
+        return Verdict(
+            None, text=tr("nicht prüfbar, das Archiv ist verschlüsselt oder mit einem seltenen Verfahren gepackt")
+        )
+    return Verdict(True, True, tr("alle Prüfsummen stimmen"))
 
 
 def _gzip(d: bytes) -> Verdict:
@@ -215,6 +218,9 @@ def _picture(d: bytes) -> Verdict:
         return Verdict(False, False, tr("Bilddaten unvollständig"))
 
 
+PICTURES = (b"heic", b"heix", b"heim", b"heis", b"mif1", b"avif")
+
+
 def _boxes(d: bytes) -> Verdict:
     o, seen = 0, set()
     while o + 8 <= len(d):
@@ -224,7 +230,8 @@ def _boxes(d: bytes) -> Verdict:
             return Verdict(False, False, tr("Aufbau beschädigt"))
         seen.add(kind)
         o += n
-    good = o == len(d) and b"moov" in seen
+    # Fotos im Format HEIC und AVIF haben dort, wo Filme ihr Verzeichnis haben, ein anderes
+    good = o == len(d) and (b"meta" if d[8:12] in PICTURES else b"moov") in seen
     return Verdict(good, False, tr("Aufbau in Ordnung") if good else tr("Aufbau beschädigt"))
 
 
@@ -283,7 +290,9 @@ def _verify(data: bytes, name: str) -> Verdict:
         return _jpeg(data)
     if data[:6] == b"7z\xbc\xaf\x27\x1c" or data[:7] in (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01"):
         return _archive(data)
-    if data[:5] == b"%PDF-":
+    if data[:5] == b"%PDF-" or (
+        name.casefold().endswith(".pdf") and b"%PDF-" in data[:1024]
+    ):  # davor darf etwas stehen
         return _pdf(data)
     if data[:16] == b"SQLite format 3\0":
         return _sqlite(data)

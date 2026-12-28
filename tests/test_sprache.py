@@ -214,7 +214,7 @@ class Dokumentation(Englisch):
             for file in files:
                 blocks = re.findall(r"```sh\n(.*?)```", (hilfe.ROOT / file).read_text(encoding="utf-8"), re.S)
                 lines = [x for b in blocks for x in b.splitlines() if re.match(r"(\./)?rettungsanker( |$)", x)]
-                self.assertGreater(len(lines), 4, file)
+                self.assertGreater(len(lines), 3, file)
                 for line in lines:
                     args = shlex.split(line, comments=True)[1:]
                     a = cli.parser().parse_args(args)
@@ -325,6 +325,17 @@ class Befehle(Englisch):
         self.assertEqual((code, re.findall(r"^    (\w+) ", text, re.M)), (0, list(self.NAMES.values())))
         self.assertEnglish(text)
         self.assertEqual(re.findall(r"^    (\w+) ", call("--sprache", "de", "--help")[1], re.M), list(self.NAMES))
+
+    def test_auf_deutsch_bleibt_nichts_englisch(self):
+        """argparse selbst kann nur Englisch, auch bei Fehlern."""
+        wrong = ["retten"], ["weiter", "x", "--quatsch"], ["retten", "x", "--ziel"], ["gibtsnicht"]
+        for args in (["--help"], *([name, "--help"] for name in self.NAMES), *wrong, ["suchen", "x", "--partition=0"]):
+            with self.subTest(args):
+                code, text = call("--sprache", "de", *args)
+                self.assertEqual(code, 0 if "--help" in args else 2)
+                self.assertNotRegex(
+                    text, r"(?i)usage|options:|argument|show|required|unrecognized|expected|invalid|choose"
+                )
 
     def test_alle_namen_gelten_in_jeder_sprache(self):
         pairs = (

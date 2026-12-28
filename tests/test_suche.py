@@ -17,7 +17,7 @@ import hilfe
 import numpy as np
 from test_reparatur import desktop, encode, pdf, photo, psd
 
-from rettungsanker.carve import Search, check
+from rettungsanker.carve import Search, archives, check, documents, kinds, media, view
 from rettungsanker.core import report
 from rettungsanker.core.finish import Finisher
 from rettungsanker.core.gaps import complement
@@ -25,6 +25,7 @@ from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery
 from rettungsanker.core.session import Session
 from rettungsanker.core.source import ImageSource
+from rettungsanker.repair import verify
 
 
 def samples(tmp):
@@ -253,6 +254,184 @@ class Proben(unittest.TestCase):
         self.assertEqual({f.ext for f in got.values()}, {"docx", "png"})
 
 
+def compound(names, inside=(), *, root="Root Entry", free=0xFFFFFFFF):
+    """Kleinstes Office-Dokument der alten Art. inside: was in einem eingebetteten Dokument liegt"""
+    none = 0xFFFFFFFF
+    entries = [(root, 5, none, 1), *((n, 2, k + 2, none) for k, n in enumerate(names))]
+    entries.append(("Eingebettet", 1, none, len(entries) + 1 if inside else none))
+    entries += [(n, 2, len(entries) + k + 1 if k + 1 < len(inside) else none, none) for k, n in enumerate(inside)]
+    folder = b"".join(
+        n.encode("utf-16le").ljust(64, b"\0")
+        + struct.pack("<HBBIII36xIQ", 2 * len(n) + 2, kind, 1, none, right, child, 0, 0)
+        for n, kind, right, child in entries
+    )
+    folder += bytes(-len(folder) % 512)
+    count = len(folder) // 512
+    chain = [0xFFFFFFFD, *range(2, count + 1), 0xFFFFFFFE]
+    head = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + struct.pack(
+        "<16xHHHHH6xIII4xIIIII", 62, 3, 0xFFFE, 9, 6, 0, 1, 1, 4096, 0xFFFFFFFE, 0, 0xFFFFFFFE, 0
+    )
+    return (
+        (head + struct.pack("<I", 0)).ljust(512, b"\xff")
+        + struct.pack("<128I", *chain, *[free] * (128 - len(chain)))
+        + folder
+    )
+
+
+class Aufbau(unittest.TestCase):
+    """Eigenheiten echter Dateien, nachgestellt: Sie kommen aus den Testsammlungen von Apache Tika und LibreOffice."""
+
+    def measure(self, data, want, size=None, *, sure=True):
+        """Eine Datei, hinter der etwas anderes liegt, muss in der richtigen Länge und Art erkannt werden."""
+        for rest in (bytes(9000), random.Random(len(data)).randbytes(9000)):
+            row = np.frombuffer((data + rest)[:512], np.uint8).reshape(1, 512)
+            shapes = [
+                (k, view.measure(k.measure, io.BytesIO(data + rest), len(data + rest))) for _, k in self.index.hits(row)
+            ]
+            kind, shape = max(((k, s) for k, s in shapes if s), key=lambda x: x[1].sure, default=(None, None))
+            self.assertIsNotNone(shape, want)
+            self.assertEqual(
+                (shape.ext or kind.ext, shape.size, shape.sure), (want, len(data) if size is None else size, sure)
+            )
+        return shape
+
+    @classmethod
+    def setUpClass(cls):
+        cls.index = kinds.Index(list(kinds.KINDS))
+
+    def test_pdf_mit_spaeteren_aenderungen(self):
+        """Fürs Netz optimiert und danach noch einmal gespeichert: Die Länge vorn meint nur die erste Fassung."""
+        first = b"%PDF-1.4\n1 0 obj\n<</Linearized 1/L 005000/N 1>>\nendobj\nstartxref\n0\n%%EOF\n"
+        first = first.ljust(4970, b" ") + b"\nstartxref\n116\n%%EOF\n".rjust(30)
+        self.measure(first, "pdf")
+        body = first + b"8 0 obj\n<<>>\nendobj\n"
+        ends = b"trailer\n<</ID[(\x01\x02)(a\\)\x03)]>>\nstartxref\n%d\n%%%%EOF\n" % len(body)
+        self.measure(body + b"xref\n0 1\n0000000000 65535 f \n" + ends, "pdf")
+        torn = first[:2000] + b"\0" * 512 + first[2000:]  # dazwischen liegt etwas Fremdes
+        self.assertFalse(view.measure(documents.pdf, io.BytesIO(torn), len(torn)).sure)
+
+    def test_alte_office_dateien(self):
+        for names, inside, want in (
+            (["Workbook"], ["WordDocument"], "xls"),  # eingebettete zählen nicht
+            (["WORKBOOK"], [], "xls"),
+            (["CompObj", "WordDocument"], ["Workbook"], "doc"),
+            (["PP40"], [], "ppt"),
+            (["Props12"], [], "mpp"),
+            (["StarWriterDocument"], [], "sdw"),
+            (["EncryptedPackage", "EncryptionInfo"], [], "docx"),
+            (["Irgendwas"], ["WordDocument"], "ole"),
+        ):
+            with self.subTest(names):
+                self.measure(compound(names, inside), want)
+        for more in ({"root": "R"}, {"root": "ROOT ENTRY"}, {"free": 0xFFFFFFFE}):  # so schreiben es manche Programme
+            with self.subTest(more):
+                self.measure(compound(["Workbook"], **more), "xls")
+        short = compound(["Workbook"])[:-100]  # und manche füllen das Ende nicht auf
+        shape = view.measure(documents.ole, io.BytesIO(short), len(short))
+        self.assertEqual((shape.size, shape.sure), (len(short), True))
+
+    def test_dokument_mit_kennwort_wird_gerettet(self):
+        """Ob Text, Tabelle oder Folien, weiß niemand; aber fehlen darf es nicht."""
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        data = compound(["EncryptedPackage", "EncryptionInfo"])
+        (tmp / "x.img").write_bytes(bytes(8192) + data + bytes(20000))
+        with Recovery.start(str(tmp / "x.img"), tmp) as r:
+            r.search_files()
+            r.finish()
+            (file,) = (r.session.folder / "1_Vollständig").rglob("*.docx")
+            self.assertEqual(file.read_bytes(), data)
+            self.assertTrue(file.name.startswith("EncryptedPackage"))
+
+    def test_zip_verraet_seine_art(self):
+        class Pipe(io.BytesIO):
+            """Beim Schreiben am Stück steht jede Länge erst hinter dem Inhalt"""
+
+            def seekable(self):
+                return False
+
+        def pack(files, target):
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+                for name, text in files.items():
+                    with z.open(name, "w", force_zip64=isinstance(target, Pipe)) as f:
+                        f.write(text or b"x" * 300)
+            return target.getvalue()
+
+        odt = b"application/vnd.oasis.opendocument.text"
+        manifest = b'<manifest:manifest><manifest:file-entry manifest:full-path="/" manifest:media-type="%s"/>'
+        for files, want in (
+            ({"mimetype": odt}, "odt"),
+            ({"content.xml": b"", "mimetype": odt}, "odt"),
+            ({"META-INF/manifest.xml": manifest % odt, "content.xml": b""}, "odt"),
+            ({"mimetype": odt.replace(b"text", b"presentation"), "META-INF/manifest.xml": manifest % odt}, "odp"),
+            ({"mimetype": b"application/vnd.sun.xml.calc"}, "sxc"),
+            ({"[Content_Types].xml": b"", "xl/workbook.bin": b""}, "xlsb"),
+            ({"[content_types].xml": b"", "xl\\workbook.xml": b""}, "xlsx"),
+            ({"content/riffData.cdr": b""}, "cdr"),
+            ({"QuickLook/Thumbnail.jpg": b"", "index.xml": b'<?xml version="1.0"?>\n<sl:document xmlns'}, "pages"),
+            (
+                {"Index/Tables/DataList.iwa": b"", "Index/Document.iwa": b"\0\x10\0\0\x12\x44\x08\1\x12\5\x08\x90\x4e"},
+                "pages",
+            ),
+            (
+                {"Index/Tables/DataList.iwa": b"", "Index/Document.iwa": b"\0\x10\0\0\x12\x44\x08\1\x12\4\x08\1"},
+                "numbers",
+            ),
+            ({"tour.kml": b"", "bild.png": b""}, "kmz"),
+            ({"a.txt": b"", "karten/tour.kml": b""}, "zip"),
+            ({"keyword/a.txt": b"", "MyDocument.xml": b""}, "zip"),
+        ):
+            for target in (io.BytesIO(), Pipe()):
+                with self.subTest(want, files=list(files), pipe=isinstance(target, Pipe)):
+                    self.measure(pack(files, target), want)
+
+    def test_texte(self):
+        mail = b"Subject: Hallo\r\nFrom: a@example.com\r\nTo: b@example.com\r\nDate: Mon, 4 May 2020 10:00:00 +0200\r\n\r\n"
+        for start in (b"", b"X-Mailer: Test\r\n", b"DKIM-Signature: v=1\r\n", b"Mime-Version: 1.0\r\n"):
+            data = start + mail + hilfe.text(400).encode()
+            shape = view.measure(documents.mail, io.BytesIO(data + bytes(99)), len(data) + 99)
+            self.assertEqual((shape.ext, shape.size, shape.title), ("eml", len(data), "Hallo"))
+            self.assertIn(
+                "eml", [k.ext for _, k in self.index.hits(np.frombuffer(data[:512], np.uint8).reshape(1, -1))]
+            )
+        self.measure(
+            b"\xef\xbb\xbf<!DOCTYPE html>\n<head><title>Ohne Rahmen</title></head>\n<p>Text</p>\n</html>\n", "html"
+        )
+        self.measure(b"\xef\xbb\xbf<?xml version='1.0'?>\n<gpx><trk/></gpx>\n", "gpx")
+        self.measure(b"{\\rtf1 a\\}{\\pict\\bin4 }}}}" + b"b" * 300 + b"}}\r\n", "rtf")  # vier Bytes sind kein Text
+        edge = b"{\\rtf1 " + b"x" * ((1 << 18) - 8) + b"\\}" + b"y" * 99 + b"}"  # genau an der Grenze zweier Stücke
+        self.assertEqual(edge[(1 << 18) - 1 :][:2], b"\\}")
+        self.measure(edge, "rtf")
+
+    def test_ton(self):
+        amr = b"#!AMR\n" + (b"\x3c" + bytes(range(1, 32))) * 40  # dahinter sind auch Nullen gültige Rahmen
+        for rest in (bytes(9000), b"\xff" * 9000):
+            self.assertEqual(view.measure(media.amr, io.BytesIO(amr + rest), len(amr + rest)).size, len(amr))
+        song = hilfe.samples()["ton.mp3"].removesuffix(b"")
+        song = song[:-128] if song[-128:-125] == b"TAG" else song
+        words = b"LYRICSBEGININD0000200CRC00008C21D9A03000037LYRICS200"
+        self.measure(song + words + b"TAG".ljust(128, b" "), "mp3")
+
+    def test_datenbanken_und_anderes(self):
+        head = b"\0\1\0\0Standard ACE DB\0\2\0\0\0".ljust(4096, b"\7")
+        pages = b"".join(bytes([k, 1]).ljust(4096, b"\5") for k in (1, 2, 8, 9, 4, 1, 1, 3, 1, 1))
+        self.measure(head + pages, "accdb", sure=False)
+        locked = head + random.Random(1).randbytes(40960)  # mit Kennwort: Hauptsache, es wird überhaupt gefunden
+        self.assertEqual(view.measure(documents.access, io.BytesIO(locked), len(locked)), view.Shape(0, False, "accdb"))
+        rar = b"Rar!\x1a\7\0" + bytes.fromhex("ce997380000d00000000000000") + random.Random(2).randbytes(5000)
+        self.assertEqual(view.measure(archives.rar, io.BytesIO(rar), len(rar)), view.Shape(0, False))
+        parts = b"".join(struct.pack("<4sIQqq", k, 0, 0, n, 1) + bytes(n) for k, n in ((b"REND", 72), (b"DATA", 900)))
+        self.measure(b"BLENDER17-01v0500" + parts + b"ENDB".ljust(32, b"\0"), "blend")
+        for last in (
+            struct.pack("<IIIII", 14, 20, 0, 16, 20),
+            struct.pack("<IIII", 14, 60, 10, 16) + bytes(40) + struct.pack("<I", 60),
+        ):
+            size = 1088 + len(last)
+            self.measure(
+                (struct.pack("<II32x4sIII", 1, 88, b" EMF", 0x10000, size, 3) + bytes(1032)).ljust(1088, b"\0") + last,
+                "emf",
+            )
+
+
 class Pruefen(unittest.TestCase):
     """Lesbar heißt nicht heil: Was die Suche findet, kann längst überschrieben sein."""
 
@@ -284,6 +463,36 @@ class Pruefen(unittest.TestCase):
                 self.assertIn("Nullen", self.trouble(bytes(len(data)), name))
                 if name not in self.UNCLEAR and len(data) > 4096 and not name.endswith((".pem", ".asc")):
                     self.assertTrue(self.trouble(rng.randbytes(4096) + data[4096:], name))
+
+    def test_seltene_formen_sind_nicht_kaputt(self):
+        """Fotos vom iPhone und Archive mit Kennwort galten als beschädigt."""
+        box = lambda kind, data: struct.pack(">I4s", 8 + len(data), kind) + data
+        heic = box(b"ftyp", b"heic\0\0\0\0mif1heic") + box(b"meta", bytes(300)) + box(b"mdat", b"x" * 5000)
+        self.assertEqual(self.trouble(heic, "IMG_1034.HEIC"), "")
+        self.assertTrue(self.trouble(heic[:-900], "IMG_1034.HEIC"))
+        f = io.BytesIO()
+        with zipfile.ZipFile(f, "w") as z:
+            z.writestr("a.txt", hilfe.text(200))
+            z.writestr("b.txt", hilfe.text(300))
+        plain = f.getvalue()
+        locked, rare, middle = bytearray(plain), bytearray(plain), plain.index(b"PK\1\2")
+        locked[6] |= 1
+        locked[middle + 8] |= 1
+        rare[8:10] = rare[middle + 10 : middle + 12] = b"\x63\0"
+        for data in (bytes(locked), bytes(rare)):
+            self.assertIsNone(verify.verify(data).good)
+            self.assertEqual(self.trouble(data, "geheim.zip"), "")
+            broken = bytearray(data)
+            broken[middle - 50] ^= 1  # die zweite Datei darin lässt sich prüfen
+            self.assertIn("b.txt", self.trouble(bytes(broken), "geheim.zip"))
+        good = pdf([b"BT (Hallo) Tj ET\n" * 900])
+        self.assertEqual(self.trouble(b"\xef\xbb\xbf" + good, "a.pdf"), "")
+        for start, name in (
+            (b"\x09\4\6\0", "alt.xls"),
+            (b"\xdb\xa5\x2d\0", "alt.doc"),
+            (b"\xed\xde\xad\x0b", "alt.ppt"),
+        ):
+            self.assertEqual(self.trouble(start + random.Random(3).randbytes(4000), name), "")
 
     def test_kaputter_fund_gilt_nicht_als_vollstaendig(self):
         """Ein Foto, dessen Mitte ein anderes Programm überschrieben hat, gehört zu den beschädigten."""

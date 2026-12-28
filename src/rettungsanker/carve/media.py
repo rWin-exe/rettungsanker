@@ -22,8 +22,10 @@ BRANDS = (
     (b"crx ", "cr3"),
     (b"heic", "heic"),
     (b"heix", "heic"),
+    (b"hevc", "heic"),
     (b"mif1", "heic"),
     (b"avif", "avif"),
+    (b"avis", "avif"),
     (b"3g", "3gp"),
 )
 
@@ -53,7 +55,7 @@ def boxes(v: View) -> Shape | None:
         o, last = o + n, o
     brand = v(8, 4) if v(4, 4) == b"ftyp" else b"qt  "
     ext = next((e for b, e in BRANDS if brand.startswith(b)), "mp4")
-    whole = b"meta" in seen if ext in ("heic", "avif") else b"moov" in seen
+    whole = bool(seen & {b"meta", b"moov"}) if ext in ("heic", "avif") else b"moov" in seen
     if whole and b"mdat" in seen:
         return Shape(o, ext=ext, time=when, checked=last)
     return Shape(o, False, ext, time=when, checked=last) if b"mdat" in seen and (whole or b"ftyp" in seen) else None
@@ -281,6 +283,8 @@ def _tagged(v: View, o: int) -> int:
     """Hinter dem Ton folgen oft noch Angaben zum Titel."""
     if v(o, 8) == b"APETAGEX":
         o += v.number("<I", o + 12) + 32
+    if v(o, 11) == b"LYRICSBEGIN" and (text := re.search(rb"LYRICS(200|END)", v(o, 1 << 16))):
+        o += text.end()
     return o + 128 if v(o, 3) == b"TAG" else o
 
 
@@ -480,7 +484,7 @@ def amr(v: View) -> Shape | None:
     o, frames, last = 9 if wide else 6, 0, 0
     while h := v(o, 1):
         kind = h[0] >> 3 & 15
-        if h[0] & 0x83 or kind >= len(sizes) and kind != 15:
+        if h[0] & 0x83 or not h[0] or kind >= len(sizes) and kind != 15:  # Nullen sind kein Ton
             break
         o, frames, last = o + (sizes[kind] if kind < len(sizes) else 1), frames + 1, o
     return Shape(o, open_end=True, checked=last) if frames > 20 else None
