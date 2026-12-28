@@ -1,6 +1,6 @@
 # Bauplan und Stand
 
-Stand: 27.12.2026, Version 1.6.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
+Stand: 28.12.2026, Version 1.6.1. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Aufbau
 
@@ -14,7 +14,7 @@ Stand: 27.12.2026, Version 1.6.0. Alle geplanten Teile sind fertig und getestet.
 | `core/freebsd` | Laufwerke und Einhängepunkte unter FreeBSD, aufbereitet wie die Ausgabe von `lsblk` |
 | `fs/` | Partitionen, NTFS, FAT, exFAT, ext2/3/4 |
 | `carve/` | Dateien ohne Verzeichnis finden |
-| `repair/` | Reparatur je Dateiart (auch SQLite), Prüfung (`verify`) |
+| `repair/` | Reparatur je Dateiart, Prüfung (`verify`) |
 | `native/rettung.c` | Rechenkern: Deflate mit Lücken, JPEG, PNG-Bildmodell, PackBits, Mustersuche |
 | `gui/`, `cli.py` | Oberfläche und Befehlszeile, beide nur auf `Recovery` aufgesetzt |
 | `language.py`, `english.py` | Sprache aller sichtbaren Texte: Auswahl, `tr()` und die englische Fassung als Tabelle |
@@ -31,7 +31,8 @@ Stand: 27.12.2026, Version 1.6.0. Alle geplanten Teile sind fertig und getestet.
 - Auf Englisch: die ganze Übung, alle Seiten des Fensters und alle Befehle, ohne dass ein deutsches Wort übrig bleibt. Dazu der Wechsel der Sprache mitten in einer Rettung
   und Sitzungen der Version 1.1.0, die auf Englisch weitergehen.
 - Zufallstests mit einigen Tausend verfälschten Dateien und Dateisystemen; der Rechenkern dabei unter AddressSanitizer.
-- Feinlesen mit einer Quelle, die gezielt einzelne 512-Byte-Sektoren scheitern lässt: bytegenaue Lücken, nur fehlende Sektoren werden erneut gelesen, Fortsetzen aus der Sitzung, Verschwinden des Laufwerks mitten im Feinlesen, 4-Kn-Laufwerke ohne 512-Byte-Zugriffe.
+- Feinlesen mit einer Quelle, die gezielt einzelne 512-Byte-Sektoren scheitern lässt: bytegenaue Lücken, nur fehlende Sektoren werden erneut gelesen, Fortsetzen aus der Sitzung, Verschwinden des Laufwerks mitten im Feinlesen, 4096-Byte-Sektoren (gemeldet und verschwiegen), Fehlerzonen.
+- Abbilder und Mapfiles von GNU ddrescue 1.27, auch nach dem Anhalten und über mehrere Aufrufe hinweg.
 - Gespeicherte Verzeichnisdaten einer echten, kranken SSD: 13.434 Einträge genau wie in der ersten Rettung, 79 zusätzliche.
 - Dieselbe SSD direkt, rein lesend: Partitionen über die GPT-Sicherungskopie gefunden, 11 von 12 Stichproben identisch, die zwölfte traf auf eine unlesbare Stelle.
 - Generalprobe mit allen 279 beschädigten Dateien der ersten Rettung: gut 5 Minuten, kein Absturz. 46 Dateien aus Kopien ergänzt,
@@ -58,6 +59,7 @@ Stand: 27.12.2026, Version 1.6.0. Alle geplanten Teile sind fertig und getestet.
 - Sichtbare Texte stehen auf Deutsch im Programm und gehen durch `tr()`, die Übersetzung gehört in `english.py`. `tests/test_sprache.py` meldet, was fehlt oder überflüssig ist.
 - Was das Programm wiedererkennen muss (Zustände, Verfahren, Herkunft), bleibt in der Sitzung immer deutsch. Übersetzt wird erst beim Anzeigen, und nie darf eine Entscheidung am Wortlaut einer Meldung hängen. Nur Hinweise zu einzelnen Dateien stehen so in der Sitzung, wie sie entstanden sind.
 - Ein Rettungsordner behält die Sprache, in der er angelegt wurde: `Session.tr()` übersetzt die Namen darin. Diese Namen und die der Befehle dürfen sich nie ändern, sonst passen vorhandene Sitzungen und Skripte nicht mehr.
+- Was ein fremdes Format liest, wird an Dateien geprüft, die das echte Werkzeug erzeugt hat. Der LVM-Befehl aus 1.6.0 bestand alle Tests und erkannte doch kein echtes Volume, denn auch die Testdatei war nachgebaut.
 - Wiederholtes Lesen lohnt nur gezielt: Ausbeute 9 %, dann 4 %, danach fast null; wichtige Stücke kamen erst in Runde 7.
 
 ## Erkenntnisse aus dem Rechenkern
@@ -77,15 +79,15 @@ danach ein, was das Programm selbst leistet und wo andere Werkzeuge oder ein Lab
 |---|---|---|
 | Gelöschte Dateien, formatierte Partition, zerstörte Ordner | Gelöschtes mit Namen und Ordner bei NTFS, FAT und exFAT; Suche ohne Verzeichnis in 13 Dateiarten, auch in gelöschten oder unlesbaren Partitionen; Hinweis, wenn der Platz neu vergeben ist | Bei ext2/3/4 keine Wiederherstellung über Journal oder Inode-Tabelle, nur Suche. Die Suche findet nur zusammenhängend gespeicherte Dateien |
 | Beschädigte Partitionstabelle oder Startsektoren | GPT primär und Sicherungskopie (512 und 4096 Byte je Sektor), MBR mit erweiterten Partitionen, Suche nach Dateisystemen im freien Raum, NTFS-Sicherungskopie am Partitionsende; Sicherungskopien der Superblöcke bei ext, FAT, exFAT und NTFS | Dynamische Datenträger (LDM), Windows-Speicherplätze und 4-Kn-MBR werden nicht ausgewertet |
-| Oberflächenfehler, schwebende und unlesbare Sektoren | Anpassende Lesegröße, großzügiges Überspringen von Fehlerzonen, Rückwärtslauf, Einzelstückprüfung, Wiederholungsrunden mit Ausbeutegrenze; in den Wiederholungen werden gescheiterte 4-KB-Stücke zusätzlich Sektor für Sektor (512 Byte) gelesen, sodass nur die wirklich unlesbaren Sektoren Lücke bleiben. Dateien, die nur im Füllrest eines sonst heilen Stücks liegen, gelten dadurch als vollständig. Pause und Fortsetzen je Sektor; Wiedereinlesen wichtiger Dateien; Warten auf Rückkehr des Laufwerks; Ziellaufwerk wird auf neue SMART-Fehler überwacht | 512 Byte ist die kleinste Einheit; bei 4-Kn-Laufwerken (4096 Byte je Sektor) bleibt es beim 4-KB-Stück. Mit `--wiederholungen 0` entfällt das Feinlesen. Beim Export eines ganzen Abbilds zählen teilgelesene Stücke weiterhin als Lücke im 4-KB-Raster; ihre heilen Sektoren stehen in den geretteten Dateien |
+| Oberflächenfehler, schwebende und unlesbare Sektoren | Anpassende Lesegröße, großzügiges Überspringen von Fehlerzonen, Rückwärtslauf, Einzelstückprüfung, Wiederholungsrunden mit Ausbeutegrenze; in den Wiederholungen werden gescheiterte 4-KB-Stücke zusätzlich Sektor für Sektor (512 Byte) gelesen, sodass nur die wirklich unlesbaren Sektoren Lücke bleiben. Dateien, die nur im Füllrest eines sonst heilen Stücks liegen, gelten dadurch als vollständig. Pause und Fortsetzen je Sektor; Wiedereinlesen wichtiger Dateien; Warten auf Rückkehr des Laufwerks; Ziellaufwerk wird auf neue SMART-Fehler überwacht | Feinlesen hilft nur bei echten 512-Byte-Sektoren. Es unterbleibt, wenn das Laufwerk größere meldet, mitten in Fehlerzonen und wenn nach acht Versuchen mehr Stücke ganz tot als teilweise lesbar sind, denn viele USB-Adapter verschweigen die Sektorgröße. Mit `--wiederholungen 0` entfällt es ganz. Beim Export eines ganzen Abbilds zählen teilgelesene Stücke weiterhin als Lücke im 4-KB-Raster; ihre heilen Sektoren stehen in den geretteten Dateien |
 | Bestehendes ddrescue-Abbild | `--karte MAPFILE` übernimmt die Zustände: Nur Bereiche mit `+` gelten als gelesen; Lücken werden nie als Nullen gewertet, auch nicht beim Fortsetzen. `abbild --datei` schreibt ein ddrescue-kompatibles Mapfile. Liegt neben einem Abbild ein Mapfile, warnt das Programm | Mapfile und Abbild werden auf 4-KB-Stücke gerundet. Ein `?` im Mapfile gilt bei einem Abbild als Lücke. Für ein physisches Laufwerk wird weiterhin direkt gelesen |
 | Laufwerk fällt aus oder trennt sich | Öffnen nur lesend mit `O_EXCL` und Schreibschutz, Neuerkennen über die dauerhafte Gerätekennung, Schutz wird nach der Rückkehr erneuert, Warten bis 15 Minuten, Prüfung anhand des Inhalts statt nur der Seriennummer | Trennt sich das Laufwerk dauerhaft oder blockiert es, hilft nur ein Labor oder ein spezialisierter Imager |
 | Mechanik, Elektronik, Firmware (Klackern, Schleifen, Kopf, Platine, Service Area, HPA/DCO, ATA-Passwort) | Die Diagnose rät bei Klackern und Schleifen ausdrücklich zum Abschalten und zum Labor; keine unnötigen Lesezugriffe | Diese Schäden kann kein reines Software-Werkzeug beheben. Dafür gibt es Head-Map-Imager und Datenrettungslabore mit Firmware- und Bauteiltausch |
-| Zustandsdaten des Laufwerks | SMART-Attribute 5, 10, 184, 187, 188, 196, 197, 198, 199; NVMe-Medienfehler, kritische Warnung, Abnutzung; Temperatur ab 55 °C auffällig, ab 65 °C schlecht; Leseprobe und klare Empfehlung | Viele USB-Adapter liefern keine Werte. SMART erkennt keine Logikschäden und ersetzt kein Abbild |
+| Zustandsdaten des Laufwerks | SMART-Attribute 5, 10, 184, 187, 188, 196, 197, 198, 199; NVMe-Medienfehler, kritische Warnung, Abnutzung; Hinweis bei hoher Temperatur (Festplatten ab 55 °C, SSDs ab 70 °C); Leseprobe und klare Empfehlung | Viele USB-Adapter liefern keine Werte. SMART erkennt keine Logikschäden und ersetzt kein Abbild |
 | Verschlüsselte Partitionen (LUKS, BitLocker) | Werden erkannt und erklärt; das ganze Laufwerk lässt sich sichern | Kein Entsperren im Programm. Workaround: `abbild --datei` sichern, das Abbild außerhalb schreibgeschützt mit `cryptsetup` oder `dislocker` entsperren und die entsperrte Fassung als weitere Abbilddatei sichern |
-| LVM, RAID, Speicherplätze | LVM: Aus einem Abbild eines Physical Volumes werden lineare und gestreifte Logical Volumes mit `lvm` aufgelistet und als Abbilddatei ausgelesen (nur lesend, nie überschreibend). RAID und Speicherplätze werden erkannt | Mehrere Physical Volumes, gespiegelte, dünn besetzte und zwischengespeicherte LVM-Volumes sowie RAID werden nicht zusammengesetzt. Workaround: Mitglieder einzeln sichern, außerhalb schreibgeschützt zusammensetzen und das Ergebnis als Abbilddatei öffnen |
+| LVM, RAID, Speicherplätze | Werden in der Laufwerksliste und als fremde Dateisysteme erkannt | Werden nicht selbst zusammengesetzt. Workaround: Mitglieder einzeln sichern, außerhalb schreibgeschützt zusammensetzen und das Ergebnis als Abbilddatei öffnen |
 | Dateisysteme | NTFS, FAT12/16/32, exFAT, ext2/3/4; fremde werden benannt (Btrfs, XFS, APFS, HFS+, ReFS, LVM, UFS, ZFS, BitLocker, LUKS) | Btrfs, XFS, APFS, HFS+, ReFS, UFS und ZFS werden nicht gelesen; dort hilft nur die Suche nach Dateianfängen |
-| Beschädigte Dateien | Reparatur für JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A, Text und SQLite; Kopien und alte Sicherungen werden nur mit Beweis übernommen | HEIC/HEIF, zeilenversetzte PNGs, verschlüsselte PDFs und Archive fehlen; progressive JPEGs werden nur fehlertolerant neu gespeichert; Videos werden nur im Ton und Aufbau behandelt; SQLite-Tabellen ohne Zeilen-IDs werden nicht wiederhergestellt |
+| Beschädigte Dateien | Reparatur für JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A und Text; Kopien und alte Sicherungen werden nur mit Beweis übernommen | HEIC/HEIF, zeilenversetzte PNGs, verschlüsselte PDFs und Archive fehlen; progressive JPEGs werden nur fehlertolerant neu gespeichert; Videos werden nur im Ton und Aufbau behandelt; SQLite-Datenbanken werden nicht repariert, das Handbuch nennt den Weg über `sqlite3` |
 | Sicherungen und Kopien | Lücken werden nur aus identischen Kopien oder bei stimmender Prüfsumme gefüllt; frühere eigene Fassungen bleiben, bis eine gleich gute neue fertig ist | Kopien mit denselben Lücken beweisen nichts und werden nicht verwendet |
 
 **Der übliche Rettungsplan für eine kranke Festplatte:** Klackert oder schleift sie, sofort abschalten und ein Labor fragen. Sonst das Laufwerk
@@ -95,8 +97,9 @@ und die Ergebnisse auf ein zweites Laufwerk kopieren.
 
 ## Ideen für später
 
-- Btrfs, XFS, HFS+/APFS, UFS/ZFS; RAID schreibgeschützt zusammensetzen; LVM über mehrere Physical Volumes sowie gespiegelte und dünn besetzte Volumes; BitLocker und LUKS mit Schlüssel öffnen
+- Btrfs, XFS, HFS+/APFS, UFS/ZFS; LVM und RAID schreibgeschützt zusammensetzen; BitLocker und LUKS mit Schlüssel öffnen
 - Teilgelesene Stücke auch ins Abbild und sein Mapfile übernehmen (512-Byte-Raster)
+- SQLite-Datenbanken mit dem Programm `sqlite3` und `.recover` reparieren, so wie Archive mit 7z
 - HEIC/HEIF reparieren; progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
 - Schattenkopien (Volume Shadow Copies) auswerten
 - weitere Sprachen neben Deutsch und Englisch; dafür genügt eine Tabelle wie `english.py`

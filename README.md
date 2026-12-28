@@ -17,12 +17,12 @@
 
 ## Funktionen
 
-- **Retten:** Dateien und Ordner auswählen, die kleinsten zuerst. Jederzeit anhalten und an derselben Stelle weitermachen, auch wenn das Laufwerk zwischendurch ausfällt. Scheitert ein 4-KB-Stück, werden bei den Wiederholungen die 512-Byte-Sektoren einzeln gelesen – nur wirklich unlesbare Sektoren bleiben Lücke.
+- **Retten:** Dateien und Ordner auswählen, die kleinsten zuerst. Jederzeit anhalten und an derselben Stelle weitermachen, auch wenn das Laufwerk zwischendurch ausfällt. Hat das Laufwerk 512-Byte-Sektoren, werden sie in unlesbaren 4-KB-Stücken einzeln versucht.
 - **Abbild:** Ein noch gut lesbares Laufwerk ganz sichern. Leere Bereiche brauchen auf dem Ziel keinen Platz. ddrescue-Mapfiles werden geschrieben und gelesen.
 - **Diagnose:** Eigenangaben des Laufwerks und eine Leseprobe ergeben eine klare Empfehlung.
 - **Dateisysteme:** NTFS, FAT12/16/32, exFAT und ext2/3/4, auch mit beschädigten Verzeichnissen oder zerstörter Partitionstabelle.
 - **Gelöschtes:** Dateien samt Namen und Ordner bei NTFS, FAT und exFAT. Ganz ohne Verzeichnis findet die Suche 13 Dateiarten an ihrem Aufbau, auch in gelöschten Partitionen.
-- **Reparieren:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A, Text und SQLite.
+- **Reparieren:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A und Text.
 - **Kopien nutzen:** Lücken aus identischen Kopien oder einer alten Sicherung füllen.
 - **Ehrlicher Bericht:** Für jede Datei steht fest, ob sie original, ergänzt, repariert oder beschädigt ist.
 - **Deutsch und Englisch:** Die Sprache richtet sich nach dem System und lässt sich auf der Startseite umschalten.

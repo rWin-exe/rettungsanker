@@ -3,6 +3,7 @@ import gzip
 import io
 import json
 import random
+import sqlite3
 import tempfile
 import unittest
 import zipfile
@@ -12,7 +13,7 @@ import hilfe
 from test_reparatur import desktop, encode, photo, pixels
 
 from rettungsanker.core import merge, report
-from rettungsanker.core.finish import Finisher
+from rettungsanker.core.finish import Finisher, Outcome
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.rescue import FileRescue, Policy
 from rettungsanker.core.session import DAMAGED, REPAIRED, Session
@@ -106,6 +107,30 @@ class Nachbereitung(unittest.TestCase):
         new = s.db.execute("SELECT repariert FROM dateien WHERE pfad = 'text.txt'").fetchone()[0]
         self.assertNotEqual(new, str(edited))
         self.assertEqual(len(list(automatic.parent.glob("bild*.png"))), 1, "eigene unveränderte Fassungen werden ersetzt")
+
+    def test_sqlite_fassungen_aus_1_5_und_1_6_gelten_nicht_mehr(self):
+        """Sie konnten falsche Zeilen enthalten. Eine frühere Fassung ist sonst besser als keine, hier nicht."""
+        path = self.tmp / "chat.sqlite"
+        db = sqlite3.connect(path)
+        db.execute("CREATE TABLE m (chat INTEGER, nr INTEGER, text TEXT, PRIMARY KEY (chat, nr))")
+        db.executemany("INSERT INTO m VALUES (?, ?, ?)", [(7000 + i % 5, i, f"Nachricht {i}") for i in range(900)])
+        db.commit()
+        db.close()
+        s, _ = self.run_all({"chat.sqlite": path.read_bytes()}, [("chat.sqlite", 3)])
+        self.assertEqual([x.state for x in report.lines(s)], ["beschädigt"], "Datenbanken werden nicht mehr repariert")
+        for edited in (False, True):
+            old = s.folder / REPAIRED / "chat.sqlite"
+            old.parent.mkdir(exist_ok=True)
+            old.write_bytes(b"neu aufgebaut")
+            s.db.execute("UPDATE dateien SET repariert = ?, bewertung = ?", (str(old), Outcome("SQLite", ["Datenbank neu aufgebaut"], 0.0, True).text(old)))
+            self.assertEqual([x.state for x in report.lines(s)], ["repariert"])
+            if edited:
+                old.write_bytes(b"vom Anwender weiterbenutzt")
+            reader = Reader(None, s.folder, s.db, (self.tmp / "x.img").stat().st_size)
+            Finisher(s, reader).run()
+            reader.close()
+            line, = report.lines(s)
+            self.assertEqual((line.state, DAMAGED in line.file, old.exists()), ("beschädigt", True, edited))
 
     def test_aehnliche_dateien_werden_nicht_vermischt(self):
         """Gleiche Vorlage, anderer Inhalt genau in der Lücke: darf nicht als Kopie gelten."""

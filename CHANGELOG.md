@@ -1,5 +1,22 @@
 # Änderungen
 
+## 1.6.1 – 28. Dezember 2026
+
+**Bitte aktualisieren:** In den Versionen 1.3.0 bis 1.6.0 konnten reparierte SQLite-Datenbanken falsche Zeilen enthalten, und Rettungen mit Mapfile ließen sich nicht richtig fortsetzen. Andere gerettete Dateien sind davon nicht betroffen.
+
+### Entfernt
+
+- **SQLite-Reparatur** (aus 1.5.0): Bei Tabellen mit zusammengesetztem Schlüssel schrieb sie falsche Werte, und fehlende Zeilen nannte der Bericht oft nicht. Beschädigte Datenbanken gelten jetzt wieder als beschädigt. `nachbereiten` nimmt schon erzeugte Fassungen aus einer Rettung heraus; die Rohfassungen in `3_Beschädigt` waren nie betroffen. Wie sich daraus die Zeilen holen lassen, steht im [Handbuch](docs/HANDBUCH.md).
+- **LVM-Befehl** (aus 1.6.0): Er erkannte keine echten LVM-Volumes.
+
+### Behoben
+
+- Rettungen mit Mapfile lassen sich fortsetzen. Bisher galt schon beim zweiten Befehl alles als kaputt, was noch nicht gelesen war. Wer eine solche Rettung mit 1.3.0 bis 1.6.0 begonnen hat, beginnt sie bitte neu; das Programm weist darauf hin, und das Abbild ist unverändert.
+- Lässt sich eine Rettung nur ohne Laufwerk oder Abbild öffnen, nennt das Fenster jetzt immer den Grund.
+- Reicht ein Mapfile bis zum Ende einer Datei, gilt auch ihr letztes Stück als gelesen. `reparieren --karte` hielt es bisher fast immer für kaputt.
+- Seagate-Festplatten galten schon nach einer einzigen Zeitüberschreitung als schlecht. Wärme ist nur noch ein Hinweis und lässt kein gesundes Laufwerk mehr krank erscheinen.
+- Das Feinlesen in 512-Byte-Sektoren unterbleibt, wo es nichts bringt: bei Laufwerken mit 4096-Byte-Sektoren, auch wenn der USB-Adapter sie verschweigt, und mitten in Fehlerzonen. Dort kostete es bis zu acht weitere Fehlversuche je Stück.
+
 ## 1.6.0 – 27. Dezember 2026
 
 ### LVM-Volumes aus Abbildern auslesen

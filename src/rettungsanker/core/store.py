@@ -198,6 +198,9 @@ class PartialStore:
                 raise RettungError(tr("Die Teilblöcke der Sitzung sind beschädigt."))
             self._data[block] = (bytes(data), mask)
 
+    def __len__(self) -> int:
+        return len(self._data)
+
     def get(self, block: int) -> tuple[bytes, int] | None:
         return self._data.get(block)
 

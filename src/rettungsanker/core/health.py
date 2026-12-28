@@ -44,7 +44,7 @@ def judge(smart: dict) -> Health:
     for a in table:
         value = int((a.get("raw") or {}).get("value") or 0)
         if a["id"] in WATCHED:
-            value &= 0xFFFFFFFF
+            value &= 0xFFFF if a["id"] == 188 else 0xFFFFFFFF   # Seagate packt drei Zähler in Attribut 188, die Zeitüberschreitungen stehen unten
             h.counters[WATCHED[a["id"]]] = value
             if value and a["id"] == 199:
                 h.notes.append(tr("{} Übertragungsfehler – oft liegt das am Kabel oder Adapter.", value))
@@ -57,11 +57,10 @@ def judge(smart: dict) -> Health:
         if a["id"] in WEAR and 0 < int(a.get("value") or 100) <= 10:
             level(WARN)
             h.notes.append(tr("Die Speicherzellen sind stark abgenutzt (Restwert {} %).", a["value"]))
-    temperature = (smart.get("temperature") or {}).get("current")
-    if isinstance(temperature, (int, float)) and temperature >= 55:
-        level(BAD if temperature >= 65 else WARN)
-        h.notes.append(tr("Das Laufwerk wird mit {} °C recht warm.", int(temperature)))
     n = smart.get("nvme_smart_health_information_log") or {}
+    temperature = (smart.get("temperature") or {}).get("current")
+    if isinstance(temperature, (int, float)) and temperature >= (70 if n or smart.get("rotation_rate") == 0 else 55):   # SSDs vertragen mehr
+        h.notes.append(tr("Das Laufwerk wird mit {} °C recht warm.", int(temperature)))   # nur ein Hinweis: Über Schäden sagt das nichts
     if n:
         h.counters["Medienfehler"] = int(n.get("media_errors") or 0)
         if n.get("critical_warning"):

@@ -62,6 +62,26 @@ class Geraet(unittest.TestCase):
             self.assertIsNotNone(r.source)
         self.assertEqual(hashlib.sha256(self.image.read_bytes()).digest(), self.before, "das Laufwerk darf sich nie ändern")
 
+    def test_sektorgroesse(self):
+        """Welche Größe das System meldet: Danach richtet sich, ob einzelne 512-Byte-Sektoren gelesen werden."""
+        opener = lambda node: os.open(node, os.O_RDONLY)
+        source = DeviceSource(self.node, opener)
+        self.assertEqual(source.sector_size, 512)
+        source.close()
+        if LINUX:
+            node = run("losetup", "--find", "--show", "--sector-size", "4096", self.image)
+            self.addCleanup(run, "losetup", "-d", node)
+            self.assertEqual(Path(f"/sys/block/{Path(node).name}/queue/physical_block_size").read_text().strip(), "4096")
+        else:                                              # wie eine Festplatte, die sich mit 512 ansprechen lässt und 4096 meldet
+            subprocess.run(["kldload", "-n", "geom_nop"], capture_output=True, check=False)
+            if subprocess.run(["gnop", "create", "-p", "4096", self.node], capture_output=True, check=False).returncode:
+                self.skipTest("dieses System kann keine andere Sektorgröße nachstellen")
+            node = f"{self.node}.nop"
+            self.addCleanup(run, "gnop", "destroy", "-f", node)
+        source = DeviceSource(node, opener)
+        self.addCleanup(source.close)
+        self.assertEqual(source.sector_size, 4096)
+
     def test_hilfsprogramm(self):
         access = Access([sys.executable, "-I", str(HELPER)])
         self.addCleanup(access.close)

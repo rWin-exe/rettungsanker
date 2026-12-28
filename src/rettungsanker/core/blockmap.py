@@ -154,15 +154,15 @@ class BlockMap:
         return out
 
     # -- Speichern
-    def save(self, db: sqlite3.Connection) -> None:
+    def save(self, db: sqlite3.Connection, table: str = "karte") -> None:
         for c in sorted(self._dirty):
             blob = b"" if c in self._full else zlib.compress(self._chunks[c].tobytes(), 1)
-            db.execute("INSERT OR REPLACE INTO karte (id, daten) VALUES (?, ?)", (c, blob))
+            db.execute(f"INSERT OR REPLACE INTO {table} (id, daten) VALUES (?, ?)", (c, blob))
         self._dirty.clear()
 
-    def load(self, db: sqlite3.Connection) -> None:
+    def load(self, db: sqlite3.Connection, table: str = "karte") -> None:
         chunks = -(-self.blocks // CHUNK)
-        for c, blob in db.execute("SELECT id, daten FROM karte"):
+        for c, blob in db.execute(f"SELECT id, daten FROM {table}"):
             if isinstance(c, int) and 0 <= c < chunks:
                 if blob:
                     try:
@@ -211,11 +211,14 @@ class BlockMap:
             lines.append(f"0x{a:08X}  0x{b - a:08X}  {s}")
         return "\n".join(lines) + "\n"
 
-    def from_ddrescue(self, text: str, block: int) -> None:
-        """Mapfile einer bestehenden ddrescue-Rettung übernehmen. Ungültige Angaben ergeben RettungError."""
+    def from_ddrescue(self, text: str, block: int, size: int | None = None) -> None:
+        """Mapfile einer bestehenden ddrescue-Rettung übernehmen. Ungültige Angaben ergeben RettungError.
+
+        size: Länge der Datei. Ihr letztes Stück ist meist kürzer als block und gilt nur damit als ganz gelesen.
+        """
         if block <= 0:
             raise ValueError("block must be positive")
-        seen_position, limit = False, self.blocks * block
+        seen_position, limit = False, self.blocks * block if size is None else size
         for lineno, line in enumerate(text.splitlines(), 1):
             part = line.split("#", 1)[0].split()
             if not part:
@@ -238,7 +241,7 @@ class BlockMap:
             if n == 0 or a >= limit:                    # hinter dem Ende der Datei ist nichts zu retten
                 continue
             end = min(a + n, limit)
-            first, whole_end = -(-a // block), end // block
+            first, whole_end = -(-a // block), self.blocks if end == limit else end // block
             if status == "+":
                 if whole_end > first:
                     self.mark_ok(first, min(whole_end, self.blocks) - first)

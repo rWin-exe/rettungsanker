@@ -238,6 +238,8 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Ein Mapfile gehört immer zu genau einer Datei.": "A mapfile always belongs to exactly one file.",
     "ddrescue-Mapfile zu einer Abbilddatei; Bereiche ohne + gelten als Lücken": "ddrescue mapfile for an image file; areas without + count as gaps",
     "Ein Mapfile lässt sich nur beim Öffnen einer Abbilddatei angeben.": "A mapfile can only be given when opening an image file.",
+    "Diese Rettung mit Mapfile stammt aus Version 1.3.0 bis 1.6.0 und lässt sich nicht richtig fortsetzen. Bitte mit Abbild und Mapfile neu beginnen; beide sind unverändert.":
+        "This recovery with a mapfile was made by version 1.3.0 to 1.6.0 and cannot be continued correctly. Please start again with the image and the mapfile; both are unchanged.",
     "Zu diesem Abbild gibt es ein Mapfile ({}). Ohne --karte gelten seine Lücken als Nullen; mit --karte wird es berücksichtigt.":
         "There is a mapfile for this image ({}). Without --karte/--map its gaps count as zeros; with it the mapfile is used.",
     "{}: {} gibt es schon, nichts überschrieben.": "{}: {} already exists, nothing was overwritten.",
@@ -517,6 +519,8 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "teilweise ergänzt aus: {}": "partly filled in from: {}",
     "ergänzt aus: {}": "filled in from: {}",
     "Von dir geänderte Datei bleibt erhalten: {}": "File changed by you is kept: {}",
+    "{}: Die Reparatur aus Version 1.5.0 oder 1.6.0 konnte Zeilen verfälschen und gilt nicht mehr. Bitte die Rohfassung verwenden.":
+        "{}: The repair made by version 1.5.0 or 1.6.0 could falsify rows and no longer counts. Please use the raw version.",
     "Datei ist für die Reparatur zu groß.": "The file is too large to be repaired.",
     "Datei ist für die Prüfung zu groß.": "The file is too large to be checked.",
     "nicht geprüft": "not checked",
@@ -774,45 +778,6 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Ebenenliste zerstört: nur das Gesamtbild auf einer Ebene ist erhalten": "layer list destroyed: only the merged picture on a single layer is left",
     "Gesamtbild ergänzt": "merged picture filled in",
     "{} Bildzeilen berechnet": "{} picture rows calculated",
-
-    # ---- LVM
-    "lvm": "lvm",
-    "LVM-Volumes in einem Abbild anzeigen oder auslesen": "Show or extract LVM volumes from an image",
-    "Logical Volume auslesen, z. B. root oder vg/root": "extract logical volume, e.g. root or vg/root",
-    "LV als Abbilddatei hier ablegen": "write the LV here as an image file",
-    "Bitte das Laufwerk zuerst mit 'abbild --datei' als Abbilddatei sichern; LVM wird aus der Abbilddatei gelesen.":
-        "Please first save the drive as an image file; LVM volumes are read from that image file.",
-    "Für das Auslesen eines Logical Volumes fehlt --ziel DATEI.": "To extract a logical volume, --ziel/--target FILE is missing.",
-    "Für das Auslesen eines Logical Volumes fehlt --lv NAME.": "To extract a logical volume, --lv NAME is missing.",
-    "Das Logical Volume {} wurde nicht gefunden.": "Logical volume {} was not found.",
-    "Der Name {} kommt mehrfach vor; bitte VG/LV angeben.": "The name {} occurs more than once; please give VG/LV.",
-    "Lese {}/{} …": "Reading {}/{} …",
-    "Lese {}/{}: {} von {}": "Reading {}/{}: {} of {}",
-    "Gespeichert: {} ({})": "Saved: {} ({})",
-    "Das Logical Volume hat keine lesbaren Segmente.": "The logical volume has no readable segments.",
-    "Verfahren {} wird nicht unterstützt.": "Method {} is not supported.",
-    "Das Logical Volume liegt auf mehreren Physical Volumes.": "The logical volume spans several physical volumes.",
-    "In diesem Abbild wurde kein LVM-Physical-Volume gefunden.": "No LVM physical volume was found in this image.",
-    "Die LVM-Metadaten im Abbild sind unlesbar.": "The LVM metadata in the image cannot be read.",
-    "Das Logical Volume reicht über das Ende des Abbilds hinaus.": "The logical volume extends beyond the end of the image.",
-    "Lesefehler im Abbild bei Byte {}.": "Read error in the image at byte {}.",
-
-    # ---- Reparatur: SQLite
-    "SQLite": "SQLite",
-    "Der SQLite-Kopf ist unlesbar.": "The SQLite header cannot be read.",
-    "Die Seitengröße der Datenbank ist ungültig.": "The database page size is invalid.",
-    "Es ließ sich keine Tabelle wiederherstellen.": "No table could be recovered.",
-    "Die wiederhergestellte Datenbank ist nicht in Ordnung ({}).": "The recovered database is not intact ({}).",
-    "Die Datenbank ließ sich nicht neu aufbauen ({}).": "The database could not be rebuilt ({}).",
-    "Datenbank neu aufgebaut: {}, {}": "Database rebuilt: {}, {}",
-    "{} Tabelle": "{} table",
-    "{} Tabellen": "{} tables",
-    "{} Zeile": "{} row",
-    "{} Zeilen": "{} rows",
-    "{} Seite": "{} page",
-    "{} Seiten": "{} pages",
-    "{} nicht lesbar": "{} could not be read",
-    "Nicht wiederhergestellt: {}": "Not recovered: {}",
 
     # ---- Reparatur: Ton und Film
     "Dieses WAV-Format wird nicht unterstützt.": "This WAV format is not supported.",

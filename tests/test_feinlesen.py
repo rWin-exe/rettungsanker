@@ -1,9 +1,13 @@
 """Feinlesen: Scheitert ein 4-KB-Stück, werden die acht 512-Byte-Sektoren einzeln versucht."""
+import errno
+import os
 import random
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import hilfe  # noqa: F401 – richtet den Suchpfad ein
 
@@ -14,7 +18,7 @@ from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import match
 from rettungsanker.core.rescue import PARTIAL, FileRescue, Policy
 from rettungsanker.core.session import DAMAGED, Session
-from rettungsanker.core.source import BLOCK, ImageSource, Source
+from rettungsanker.core.source import BLOCK, DeviceSource, ImageSource, Source
 from rettungsanker.core.store import PartialStore
 from rettungsanker.errors import MediumError, RettungError, SourceGone, Unreadable
 from rettungsanker.fs import open_fs
@@ -154,6 +158,21 @@ class Feinlesen(unittest.TestCase):
         r2.checkpoint()
         self.assertEqual(db.execute("SELECT count(*) FROM fein").fetchone()[0], 1)
 
+    def test_die_physische_sektorgroesse_zaehlt(self):
+        """Fast jede Festplatte seit 2011 lässt sich mit 512 ansprechen, speichert aber in 4096."""
+        answers = {0x1268: 512, 0x127B: 4096, 0x40046480: 512, 0x4008648B: 4096}   # Linux: BLKSSZGET, BLKPBSZGET; FreeBSD: DIOCGSECTORSIZE, DIOCGSTRIPESIZE
+
+        def ioctl(fd, request, buffer):
+            if request not in answers:
+                raise OSError(errno.ENOTTY, "kein Gerät")
+            return answers[request].to_bytes(len(buffer), sys.byteorder)
+        for want in (4096, 512):
+            with mock.patch("rettungsanker.core.source.fcntl.ioctl", ioctl):
+                source = DeviceSource(str(self.image), lambda node: os.open(node, os.O_RDONLY))
+            source.close()
+            self.assertEqual(source.sector_size, want)
+            answers.clear()                                # antwortet das System nicht, gilt 512
+
     def test_4kn_laufwerk_versucht_keine_512_byte_zugriffe(self):
         source = SectorFaulty(ImageSource(self.image), {2 * 8 + 1}, sector_size=4096)
         self.addCleanup(source.close)
@@ -167,6 +186,54 @@ class Feinlesen(unittest.TestCase):
         r.fetch(0, len(self.data), retry=True)
         self.assertEqual(r.partial.between(0, r.map.blocks), [])
         self.assertTrue(all(length == BLOCK for _, length in source.reads), source.reads)
+
+    def groesseres_laufwerk(self, bad) -> tuple[SectorFaulty, Reader]:
+        """Wie reader(), aber mit 200 Stücken; der erste Durchgang ist schon gelesen und zählt nicht mit."""
+        self.data = random.Random(12).randbytes(200 * BLOCK)
+        self.image.write_bytes(self.data)
+        source, r = self.reader(bad)
+        r.fetch(0, len(self.data))
+        source.reads.clear()
+        return source, r
+
+    @staticmethod
+    def einzeln_versucht(source: SectorFaulty) -> list[int]:
+        """Stücke, in denen 512-Byte-Sektoren gelesen wurden"""
+        return sorted({offset // BLOCK for offset, length in source.reads if length < BLOCK})
+
+    def test_verschwiegene_4kb_sektoren_werden_am_ergebnis_erkannt(self):
+        """Viele USB-Adapter melden 512, obwohl die Platte 4096-Byte-Sektoren hat. Dann fällt immer das ganze Stück aus."""
+        dead = range(5, 200, 5)
+        source, r = self.groesseres_laufwerk({b * 8 + i for b in dead for i in range(8)})
+        r.fetch(0, len(self.data), retry=True)
+        self.assertEqual(self.einzeln_versucht(source), list(dead)[:8], "nach acht vergeblichen Stücken ist Schluss")
+        self.assertEqual([x for x in source.reads if x[1] == BLOCK], [(b * BLOCK, BLOCK) for b in dead], "die üblichen Wiederholungen bleiben")
+        self.assertEqual(r.gaps(0, len(self.data)), [(b * BLOCK, (b + 1) * BLOCK) for b in dead])
+
+    def test_einzelne_ganz_tote_stuecke_beenden_das_feinlesen_nicht(self):
+        """Solange mehr Stücke teilweise lesbar als ganz tot sind, hat das Laufwerk wirklich 512-Byte-Sektoren."""
+        partly, dead = range(4, 200, 8), range(8, 200, 16)
+        source, r = self.groesseres_laufwerk({b * 8 + b % 8 for b in partly} | {b * 8 + i for b in dead for i in range(8)})
+        self.assertGreater(len(dead), Reader.DEAD)
+        r.fetch(0, len(self.data), retry=True)
+        self.assertEqual(self.einzeln_versucht(source), sorted([*partly, *dead]))
+        self.assertEqual(r.partial.between(0, r.map.blocks), list(partly))
+
+    def test_mitten_in_einer_fehlerzone_wird_nicht_gefeilt(self):
+        """An den Rändern eines Kratzers ist oft noch etwas zu holen, dazwischen nicht. Dort kostete jedes Stück acht weitere Fehlversuche."""
+        zone = set(range(20 * 8 + 5, 60 * 8 + 3))
+        source, r = self.groesseres_laufwerk(zone)
+        r.fetch(0, len(self.data), retry=True)
+        self.assertEqual(self.einzeln_versucht(source), [20, 21, 60])
+        self.assertEqual(r.gaps(0, len(self.data)), [((20 * 8 + 5) * SECTOR, (60 * 8 + 3) * SECTOR)], "die Ränder sind trotzdem bytegenau")
+
+    def test_dichte_schaeden_werden_weiter_gefeilt(self):
+        """Hat jedes Stück einer Zone nur einen kaputten Sektor, lohnt sich jedes."""
+        bad = {b * 8 + b % 8 for b in range(20, 60)}
+        source, r = self.groesseres_laufwerk(bad)
+        r.fetch(0, len(self.data), retry=True)
+        self.assertEqual(self.einzeln_versucht(source), list(range(20, 60)))
+        self.assertEqual(r.gaps(0, len(self.data)), self.expected(bad)[1])
 
     def test_verschwindet_beim_feinlesen_und_kommt_zurueck(self):
         bad = {6 * 8 + 1}

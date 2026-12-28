@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -18,6 +19,7 @@ from rettungsanker.core import practice
 from rettungsanker.core.blockmap import BlockMap
 from rettungsanker.core.recovery import Recovery, match
 from rettungsanker.core.rescue import Policy
+from rettungsanker.errors import Cancelled
 from rettungsanker.fs import open_fs
 
 
@@ -97,8 +99,9 @@ class Befehle(unittest.TestCase):
         self.assertEqual((self.tmp / "a.png").read_bytes(), x, "die Ausgangsdatei bleibt unverändert")
         self.assertEqual(call("reparieren", self.tmp / "a.png")[0], 1, "nichts überschreiben")
         m = BlockMap(-(-len(d) // 4096))
-        m.mark_ok(0, m.blocks)
         m.mark_bad(5)
+        m.mark_ok(0, 5)
+        m.mark_ok(6, m.blocks - 6)
         (self.tmp / "a.mapfile").write_text(m.to_ddrescue(4096, len(d)))
         self.assertEqual(call("reparieren", self.tmp / "a.png", "--karte", self.tmp / "a.mapfile", "--nach", self.tmp / "neu")[0], 0)
         self.assertTrue((self.tmp / "neu" / "a.png").exists())
@@ -155,6 +158,85 @@ class Befehle(unittest.TestCase):
         code, text = call("dateien", self.tmp / "kopie.img", "--ziel", hinweis)
         self.assertEqual(code, 0, text)
         self.assertIn("Mapfile", text)
+
+    def unterbrochenes_abbild(self) -> tuple[Path, Path, dict[str, int]]:
+        """Abbild und Mapfile, wie GNU ddrescue 1.27 sie nach einem Abbruch hinterlässt. -> (Abbild, Mapfile, fehlende Bytes je Datei)"""
+        wav, copy = "Musik/Tonleiter.wav", "Sicherung/Urlaub 2 (Kopie).jpg"
+        hole, end = self.spots[wav][7] * 4096, self.spots[copy].start * 4096          # hier unlesbar, ab hier noch nicht gelesen
+        image, mapfile, size = self.tmp / "platte.img", self.tmp / "platte.mapfile", (self.shared / "gut.img").stat().st_size
+        with open(self.shared / "gut.img", "rb") as good, open(image, "wb") as f:
+            f.write(good.read(hole) + bytes(4096))
+            good.seek(hole + 4096)
+            f.write(good.read(end - hole - 4096))
+            f.truncate(size)
+        mapfile.write_text(f"""# Mapfile. Created by GNU ddrescue version 1.27
+# Command line: ddrescue /dev/sdc platte.img platte.mapfile
+# Start time:   2026-12-28 02:31:09
+# Current time: 2026-12-28 02:31:09
+# Copying non-tried blocks... Pass 1 (forwards)
+# current_pos  current_status  current_pass
+0x{end:08X}     ?               1
+#      pos        size  status
+0x00000000  0x{hole:08X}  +
+0x{hole:08X}  0x00001000  -
+0x{hole + 4096:08X}  0x{end - hole - 4096:08X}  +
+0x{end:08X}  0x{size - end:08X}  ?
+""")
+        return image, mapfile, {wav: 4096, copy: len(self.files[copy])}
+
+    def pruefe_rettung(self, folder: Path, lost: dict[str, int]) -> None:
+        with contextlib.closing(sqlite3.connect(folder / "sitzung.sqlite")) as db:
+            rows = {p: (z, n, o) for p, z, n, o in db.execute("SELECT pfad, zustand, fehlt, ausgabe FROM dateien")}
+        self.assertEqual({p: n for p, (_, n, _) in rows.items() if n}, lost)
+        self.assertEqual(set(rows), set(self.files))
+        for p, (state, _, out) in rows.items():
+            if p not in lost:
+                self.assertEqual((state, Path(out).read_bytes() == self.files[p]), ("vollständig", True), p)
+
+    def test_mapfile_gilt_auch_beim_naechsten_befehl(self):
+        """Der Ablauf aus dem Handbuch: erst 'dateien', dann 'retten' im Rettungsordner. Was noch niemand gelesen hat, ist nicht kaputt."""
+        image, mapfile, lost = self.unterbrochenes_abbild()
+        code, text = call("dateien", image, "--ziel", self.tmp, "--karte", mapfile)
+        self.assertEqual(code, 0, text)
+        folder, = self.tmp.glob("Rettung *")
+        mapfile.unlink()                                    # die Sitzung braucht das Mapfile danach nicht mehr
+        code, text = call("retten", folder, "--ohne-reparatur")
+        self.assertEqual(code, 0, text)
+        self.pruefe_rettung(folder, lost)
+
+    def test_mapfile_gilt_auch_nach_dem_anhalten(self):
+        image, mapfile, lost = self.unterbrochenes_abbild()
+        with Recovery.start(str(image), self.tmp, mapfile=mapfile) as r:
+            items, read = match(r.open_volume(r.volumes()[0]), ""), r.source.read
+            r.source.read = lambda offset, length: (r.stop(), read(offset, length))[1]
+            with self.assertRaises(Cancelled):
+                r.rescue_files(items, Policy(retries=0))
+            folder = r.session.folder
+        code, text = call("weiter", folder)
+        self.assertEqual(code, 0, text)
+        self.pruefe_rettung(folder, lost)
+
+    def test_mapfile_rettung_aus_1_3_bis_1_6_wird_nicht_falsch_fortgesetzt(self):
+        """Diese Versionen merkten sich nicht, was im Abbild heil ist. Dann lieber neu beginnen, als Heiles für kaputt zu halten."""
+        image, mapfile, _ = self.unterbrochenes_abbild()
+        call("dateien", image, "--ziel", self.tmp, "--karte", mapfile)
+        folder, = self.tmp.glob("Rettung *")
+        with contextlib.closing(sqlite3.connect(folder / "sitzung.sqlite")) as db:
+            db.execute("DROP TABLE IF EXISTS mapfile")
+            db.commit()
+        code, text = call("weiter", folder)
+        self.assertEqual(code, 1, text)
+        self.assertIn("neu beginnen", text)
+        self.assertEqual(call("nachbereiten", folder)[0], 0, "mit dem schon Geretteten lässt sich weiterarbeiten")
+
+    def test_mapfile_bis_zum_letzten_byte(self):
+        """Dateien enden selten auf einer 4-KB-Grenze. Sagt das Mapfile, dass alles da ist, fehlt auch am Ende nichts."""
+        d = encode(desktop(), "PNG")
+        self.assertNotEqual(len(d) % 4096, 0)
+        (self.tmp / "a.png").write_bytes(d)
+        (self.tmp / "a.mapfile").write_text(f"0x0 + 1\n0x0 0x{len(d):X} +\n")
+        code, text = call("reparieren", self.tmp / "a.png", "--karte", self.tmp / "a.mapfile")
+        self.assertEqual((code, "hat keine Lücken" in text), (1, True), text)
 
     def test_bericht_json_und_csv_mit_pruefsummen(self):
         out = self.tmp / "out"

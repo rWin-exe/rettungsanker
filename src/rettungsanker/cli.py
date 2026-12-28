@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import APP_NAME, __version__, language
-from .errors import Cancelled, RettungError, SafetyError, SourceGone
+from .errors import Cancelled, RettungError, SourceGone
 from .language import every, number, os_error, tr
 
 BRIEF = """Beispiele:
@@ -124,10 +124,6 @@ def _parser() -> argparse.ArgumentParser:
     option(q, "--nur-belegt", action="store_true", help=tr("nur die belegten Bereiche der Partition"))
     option(q, "--wiederholungen", type=int, default=1, metavar="N")
     option(q, "--datei", type=Path, metavar=tr("DATEI"), help=tr("gewöhnliche Abbilddatei samt ddrescue-Mapfile hier ablegen"))
-    q = add("lvm", tr("LVM-Volumes in einem Abbild anzeigen oder auslesen"))
-    q.add_argument("quelle", type=Path, metavar=tr("DATEI"))
-    option(q, "--lv", metavar="NAME", help=tr("Logical Volume auslesen, z. B. root oder vg/root"))
-    option(q, "--ziel", type=Path, metavar=tr("DATEI"), help=tr("LV als Abbilddatei hier ablegen"))
     q = add("suchen", tr("Dateien ohne Verzeichnis suchen (gelöscht, formatiert)"), source=True)
     option(q, "--typ", default="", metavar=tr("TYP"), help=tr("nur diese Endungen, z. B. jpg,png,pdf,zip"))
     option(q, "--ueberall", action="store_true", help=tr("auch dort suchen, wo vorhandene Dateien liegen"))
@@ -361,7 +357,7 @@ def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
         if a.karte:
             from .core.blockmap import BlockMap, load_mapfile
             m = BlockMap(-(-len(data) // 4096))
-            m.from_ddrescue(load_mapfile(a.karte), 4096)
+            m.from_ddrescue(load_mapfile(a.karte), 4096, len(data))
             holes = gp.normalize((x * 4096, min((x + n) * 4096, len(data))) for x, n in m.missing(0, m.blocks))
         else:
             holes = gp.find_zero_gaps(data)
@@ -382,43 +378,6 @@ def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
         v = verify.verify(r.data, path.name)
         screen.line(f"{path.name}: {'; '.join(r.notes)}\n  -> {target}" + (f" ({v.text})" if v.good is not None else ""))
     return 1 if failed else 0
-
-
-def _lvm(a: argparse.Namespace, screen: Screen) -> int:
-    from .core import lvm
-    from .core.report import size
-    from .core.source import ImageSource
-    if str(a.quelle).startswith("/dev/"):
-        raise RettungError(tr("Bitte das Laufwerk zuerst mit 'abbild --datei' als Abbilddatei sichern; LVM wird aus der Abbilddatei gelesen."))
-    source = ImageSource(a.quelle)
-    try:
-        if not a.lv and a.ziel:
-            raise RettungError(tr("Für das Auslesen eines Logical Volumes fehlt --lv NAME."))
-        volumes = lvm.volumes(source)
-        if not a.lv:
-            for volume in volumes:
-                problem = volume.problem()
-                screen.line(f"{volume.vg}/{volume.name}  {size(volume.size):>10s}" + (f"  {problem}" if problem else ""))
-            return 0
-        if not a.ziel:
-            raise RettungError(tr("Für das Auslesen eines Logical Volumes fehlt --ziel DATEI."))
-        matches = [v for v in volumes if v.name == a.lv or f"{v.vg}/{v.name}" == a.lv]
-        if not matches:
-            raise RettungError(tr("Das Logical Volume {} wurde nicht gefunden.", a.lv))
-        if len(matches) > 1:
-            raise RettungError(tr("Der Name {} kommt mehrfach vor; bitte VG/LV angeben.", a.lv))
-        volume = matches[0]
-        if a.ziel.resolve() == a.quelle.resolve():
-            raise SafetyError(tr("Ziel und Quelle sind dieselbe Datei."))
-        if a.ziel.exists():
-            raise SafetyError(tr("{} existiert bereits. Es wird nichts überschrieben.", a.ziel))
-        screen.status(tr("Lese {}/{} …", volume.vg, volume.name))
-        lvm.extract(source, volume, a.ziel, lambda done, total: screen.status(tr("Lese {}/{}: {} von {}", volume.vg, volume.name, size(done), size(total))))
-        screen.status("")
-        screen.line(tr("Gespeichert: {} ({})", a.ziel, size(volume.size)))
-        return 0
-    finally:
-        source.close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -453,8 +412,6 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if a.befehl == "reparieren":
             return _repair_files(a, screen)
-        if a.befehl == "lvm":
-            return _lvm(a, screen)
         if a.befehl == "pruefen":
             from .core.finish import LIMIT
             from .repair.verify import verify

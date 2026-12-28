@@ -38,9 +38,8 @@ Am Ende liegen im Rettungsordner:
 
 - **Gelöschte Dateien:** In der Dateiauswahl unter „Gelöschte Dateien …“, bei NTFS, FAT und exFAT mit Namen und Ordner, auch wenn der ganze Ordner gelöscht wurde. Der Bericht nennt, wenn ihr Platz schon neu vergeben und der Inhalt deshalb wahrscheinlich überschrieben ist.
 - **Verlorene Dateien suchen:** Durchsucht wird alles, was zu keiner vorhandenen Datei gehört, auch gelöschte und unlesbare Partitionen. Auf der Befehlszeile nimmt `--ueberall` die vorhandenen Dateien dazu, `--partition` beschränkt die Suche.
-- **Kaputte Stellen weiter versuchen:** Bei SSDs, die lange ohne Strom lagen, kommen manche Stellen erst nach mehreren Versuchen zurück. Scheitert ein 4-KB-Stück, werden dabei zusätzlich die acht 512-Byte-Sektoren einzeln gelesen; nur die wirklich unlesbaren Sektoren bleiben Lücke.
+- **Kaputte Stellen weiter versuchen:** Bei SSDs, die lange ohne Strom lagen, kommen manche Stellen erst nach mehreren Versuchen zurück. Hat das Laufwerk 512-Byte-Sektoren, werden sie in gescheiterten 4-KB-Stücken zusätzlich einzeln gelesen; nur die wirklich unlesbaren bleiben Lücke.
 - **Mit einer alten Sicherung vergleichen:** Findet Kopien derselben Dateien auch unter anderem Namen und füllt damit Lücken. Stellen, an denen die Kopie nur Nullen enthält, gelten nicht als Beleg: Sie könnten dort ebenfalls fehlen. Was einmal ergänzt ist, bleibt erhalten, auch wenn die Sicherung später nicht mehr angeschlossen ist.
-- **LVM-Volumes auslesen:** Liegt ein Abbild eines LVM-Physical-Volumes vor, zeigt `rettungsanker lvm abbild.img` die Logical Volumes. Mit `--lv NAME --ziel DATEI` wird eines als gewöhnliche Abbilddatei herausgeschrieben, die sich danach normal öffnen lässt. Unterstützt werden lineare und gestreifte Volumes auf demselben Physical Volume; gespiegelte, dünn besetzte, zwischengespeicherte und verteilte Volumes werden nur genannt.
 - **Vorhandenes ddrescue-Abbild weiterverwenden:** Ein Abbild von `ddrescue` lässt sich mit seinem Mapfile öffnen (`--karte /pfad/abbild.mapfile`). Nur Bereiche, die im Mapfile mit `+` abgeschlossen sind, gelten als gelesen; Lücken werden nie als Nullen gewertet, auch nicht beim späteren Fortsetzen. Liegt das Mapfile neben dem Abbild, weist das Programm darauf hin; in der Oberfläche fragt es, ob es das Mapfile verwenden soll, und über `Abbild mit Mapfile öffnen …` lässt es sich ausdrücklich auswählen. Umgekehrt legt `abbild --datei` neben der Abbilddatei ein Mapfile ab, das auch ddrescue lesen kann.
 - **Dateien einzeln reparieren:** auf der Startseite. Das Original bleibt unverändert, die reparierte Fassung liegt daneben.
 
@@ -60,7 +59,6 @@ Verlorenes kann niemand zurückholen. Das Programm rettet alles Lesbare hinter e
 | WAV | Aussetzer werden klanglich überbrückt. |
 | MP4, M4A | Zerstörter Dateianfang wird ersetzt, kaputte Tonstücke werden zu Stille. |
 | Text, Quellcode | Fehlende Stellen sind gekennzeichnet. |
-| SQLite | Die Datenbank wird aus den noch lesbaren Seiten neu aufgebaut. Unlesbare Zeilen fehlen; Indizes, Sichten und Auslöser entstehen aus dem gesicherten Schema neu. Tabellen ohne Zeilen-IDs werden nicht wiederhergestellt. |
 
 ## Befehlszeile
 
@@ -75,7 +73,6 @@ rettungsanker weiter   "…/Rettung …"
 rettungsanker nachlesen "…/Rettung …" --pfad "Users/ich/Documents/brief.docx" --minuten 60
 rettungsanker abbild   /dev/sdc --ziel /run/media/ich/Platte --datei /run/media/ich/Platte/laufwerk.img
 rettungsanker retten   /run/media/ich/Platte/laufwerk.img --ziel /run/media/ich/Ziel --karte /run/media/ich/Platte/laufwerk.mapfile
-rettungsanker lvm      /run/media/ich/Platte/platte.img --lv root --ziel /run/media/ich/Platte/root.img
 rettungsanker suchen   /dev/sdc --ziel /run/media/ich/Platte --typ jpg,png,pdf
 rettungsanker geloescht "…/Rettung …" --pfad "*.docx"
 rettungsanker nachbereiten "…/Rettung …" --kopien /run/media/ich/AlteSicherung
@@ -96,9 +93,10 @@ Befehle und Angaben haben in beiden Sprachen einen Namen, etwa `retten --ziel` u
 
 - **Elektronisch oder mechanisch tote Laufwerke** kann kein Programm lesen.
 - **Verschlüsselte Partitionen** (BitLocker, LUKS) werden erkannt, aber nicht entsperrt. Sichere das ganze Laufwerk als Abbild und entsperre das Abbild außerhalb schreibgeschützt mit `cryptsetup` oder `dislocker`.
-- **Teilschäden:** Gelesen wird in 4-KB-Stücken. Scheitert ein Stück, versucht das Programm bei den Wiederholungen zusätzlich die acht 512-Byte-Sektoren einzeln. Nur die wirklich unlesbaren Sektoren bleiben Lücke; kleine Dateien, die nur im selben Stück liegen, gelten deshalb nicht mehr fälschlich als beschädigt. Mit `--wiederholungen 0` entfällt das Feinlesen. Beim Export eines ganzen Abbilds zählen teilgelesene Stücke weiterhin als Lücke; ihre brauchbaren Sektoren stehen in den geretteten Dateien.
+- **Teilschäden:** Gelesen wird in 4-KB-Stücken. Scheitert ein Stück, versucht das Programm bei den Wiederholungen zusätzlich die acht 512-Byte-Sektoren einzeln. Nur die wirklich unlesbaren Sektoren bleiben Lücke; kleine Dateien, die nur im selben Stück liegen, gelten deshalb nicht mehr fälschlich als beschädigt. Das hilft vor allem bei älteren Laufwerken: Fast alle Festplatten seit 2011 speichern in 4096 Bytes, dort fällt immer das ganze Stück aus. Meldet das Laufwerk das oder zeigt es sich nach einigen Versuchen, unterbleibt das Feinlesen, denn jeder Fehlversuch belastet ein krankes Laufwerk. Mit `--wiederholungen 0` entfällt es ganz. Beim Export eines ganzen Abbilds zählen teilgelesene Stücke weiterhin als Lücke; ihre brauchbaren Sektoren stehen in den geretteten Dateien.
 - **Dateien, die es nur online gibt** (OneDrive, iCloud, Dropbox): Auf dem Laufwerk liegen dafür bloß Platzhalter. Der Bericht nennt sie „nur online“, ihren Inhalt bekommst du beim Anbieter. Was Windows heruntergeladen hatte, wird normal gerettet.
-- **Noch nicht unterstützt:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, RAID, Windows-Speicherplätze, von Windows gepackte Systemdateien (CompactOS), Schattenkopien, Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. LVM wird nur für lineare und gestreifte Volumes auf einem Physical Volume aus einem Abbild unterstützt, nicht für gespiegelte, dünn besetzte oder verteilte. HEIC-Dateien lassen sich nicht reparieren, progressive JPEGs nur einfach; SQLite-Tabellen ohne Zeilen-IDs werden nicht wiederhergestellt.
+- **Noch nicht unterstützt:** Btrfs, XFS, ZFS, UFS, APFS, HFS+, LVM, RAID, Windows-Speicherplätze, von Windows gepackte Systemdateien (CompactOS), Schattenkopien, Photoshop-PSB, zeilenversetzte PNGs, verschlüsselte PDFs. HEIC-Dateien lassen sich nicht reparieren, progressive JPEGs nur einfach.
+- **SQLite-Datenbanken** (etwa von Browsern, Messengern und Fotoverwaltungen) werden nicht repariert. Aus der Rohfassung in `3_Beschädigt` holt das Programm `sqlite3` von [sqlite.org](https://sqlite.org/download.html) meist alles Lesbare heraus: `sqlite3 kaputt.sqlite .recover | sqlite3 neu.sqlite`. Was sich keiner Tabelle zuordnen lässt, steht danach in `lost_and_found`. Manchen Paketen fehlt `.recover`, etwa dem von Ubuntu 24.04.
 - **Unter FreeBSD** gibt es keinen zusätzlichen Schreibschutz auf Geräteebene (bitte das Laufwerk während der Rettung nicht einhängen) und keine Warnung vor einem gemeinsamen USB-Dock.
 - **Die Suche ohne Verzeichnis** findet nur zusammenhängend gespeicherte Dateien, ohne Namen und Ordner.
 - **Gelöschte Dateien auf SSDs** sind meist schon nach Minuten endgültig weg (TRIM).

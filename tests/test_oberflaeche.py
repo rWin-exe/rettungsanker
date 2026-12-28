@@ -181,6 +181,20 @@ class Oberflaeche(unittest.TestCase):
         self.until(lambda: self.title == "Rettung abgeschlossen")
         self.assertEqual(self.messages, [])
 
+    def test_fortsetzen_nennt_den_grund_auch_ohne_gerettete_dateien(self):
+        """Fehlt die Quelle, scheitert jede Leseprobe. Ohne Erklärung stünde dort nur „Schwer beschädigt“."""
+        from rettungsanker.core import practice
+        from rettungsanker.core.recovery import Recovery
+        practice.build(self.tmp / "weg.img")
+        with Recovery.start(str(self.tmp / "weg.img"), self.tmp) as r:
+            r.open_volume(r.volumes()[0])
+            folder = r.session.folder
+        (self.tmp / "weg.img").unlink()
+        self.main._resume(folder)
+        self.until(lambda: self.title not in ("Was möchtest du tun?", "Rettung wird geöffnet", "Laufwerk wird untersucht"))
+        self.assertEqual([title for title, _ in self.messages], ["Ohne Laufwerk geöffnet"])
+        self.assertIn("weg.img", self.messages[0][1])
+
     def test_laufwerk_sichern(self):
         from rettungsanker.core import devices
         m = self.main
