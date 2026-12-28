@@ -98,19 +98,23 @@ def _mbr(reader: Reader, sector: int) -> list[Volume]:
 
 def find_volumes(reader: Reader, tick: Callable[[], None] = lambda: None) -> list[Volume]:
     """Partitionen in der Reihenfolge ihrer Verlässlichkeit bestimmen."""
-    from . import probe
+    from . import probe, recognised
     for sector in (512, 4096):
         for at, name in ((sector, "GPT"), (reader.size - sector, "GPT-Kopie")):
             found = _gpt(reader, at, sector, name)
             if found:
                 return sorted(found, key=lambda v: v.start)
-    whole = probe(reader, 0, reader.size)                  # Laufwerk ohne Partitionstabelle (USB-Sticks, Abbilder)
-    if whole:
-        return [Volume(0, reader.size, whole, "", "ganzes Laufwerk")]
-    found = _mbr(reader, 512)
-    if found and any(v.start + v.size <= reader.size * 1.01 for v in found):
-        return sorted(found, key=lambda v: v.start)
-    return search_volumes(reader, tick)
+    whole = lambda kind: [Volume(0, reader.size, kind, "", "ganzes Laufwerk")]
+    if kind := probe(reader, 0, reader.size, copies=False):   # Laufwerk ohne Partitionstabelle (USB-Sticks, Abbilder)
+        return whole(kind)
+    found = sorted(_mbr(reader, 512), key=lambda v: v.start)
+    if not any(v.start + v.size <= reader.size * 1.01 for v in found):
+        found = []
+    if any(recognised(reader, v.start, v.size) for v in found):
+        return found
+    if kind := probe(reader, 0, reader.size):              # erst jetzt über Kopien: Sie stammen sonst oft aus der Zeit vor dem Partitionieren
+        return whole(kind)
+    return found or search_volumes(reader, tick)
 
 
 def search_volumes(reader: Reader, tick: Callable[[], None] = lambda: None) -> list[Volume]:

@@ -91,6 +91,11 @@ class FileSystem:
         self.reader, self.start, self.volume_size = reader, start, size
         self._scanned = False
 
+    @classmethod
+    def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:
+        """Beginnt hier dieses Dateisystem? copies: auch seine Sicherungskopien gelten lassen"""
+        raise NotImplementedError
+
     def root(self) -> Node:
         raise NotImplementedError
 

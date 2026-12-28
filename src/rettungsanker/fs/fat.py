@@ -45,8 +45,19 @@ class Fat(FileSystem):
                 continue
             sector, per, reserved, fats = struct.unpack_from("<HBHB", b, 11)
             if sector in (512, 1024, 2048, 4096) and per and not per & (per - 1) and reserved and fats in (1, 2) and (b[21] >= 0xF0):
-                return b
+                if at == start or Fat._current(reader, start, b):
+                    return b
         return None
+
+    @staticmethod
+    def _current(reader: Reader, start: int, b: bytes) -> bool:
+        """Gehört die Kopie des Startsektors noch zum heutigen Inhalt? ext lässt sie beim Formatieren stehen, die Zuordnungstabelle dahinter
+        aber nicht. Sie beginnt immer mit der Kennung aus dem Startsektor."""
+        from . import try_meta
+        sector, _, reserved, fats = struct.unpack_from("<HBHB", b, 11)
+        size = (struct.unpack_from("<H", b, 22)[0] or struct.unpack_from("<I", b, 36)[0]) * sector
+        heads = [h for h in (try_meta(reader, start + reserved * sector + i * size, 2) for i in range(fats)) if h]
+        return not heads or any(h == bytes([b[21], 0xFF]) for h in heads)
 
     @classmethod
     def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:

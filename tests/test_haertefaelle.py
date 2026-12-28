@@ -121,6 +121,43 @@ class Partitionen(Haertefall):
         fs = open_fs(self.reader(bytes(5 * 4096) + body), v[0].start, v[0].size)
         self.assertIn("groß.bin", [n.name for n in fs.listdir(fs.root()).nodes])
 
+    def leftover(self, disk):
+        """Sicherungskopien früherer Dateisysteme (NTFS, ext) hinterlassen, wie sie nach dem Formatieren stehen bleiben"""
+        old = fixture("ntfs")[:512]
+        struct.pack_into("<Q", old, 40, len(disk) // 512 - 1)
+        disk[-512:] = old
+        copy = fixture("ext4")[1024:2048]
+        struct.pack_into("<H", copy, 90, 1)                          # Blockgruppe 1 liegt bei 1-KB-Blöcken nach 8 MB
+        disk[(8 << 20) + 1024:(8 << 20) + 2048] = copy
+        return disk
+
+    def test_neu_formatiert(self):
+        """Formatieren überschreibt nur den Anfang. Was vom früheren Dateisystem übrig ist, darf das heutige nicht verdecken."""
+        for name, kind in (("fat32", "FAT32"), ("exfat", "exFAT")):
+            for start in (None, bytes(512)):                         # auch mit zerstörtem Startsektor
+                disk = self.leftover(fixture(name))
+                disk[:512] = start or disk[:512]
+                r = self.reader(disk)
+                v = find_volumes(r)
+                self.assertEqual([(x.start, x.size, x.found_by) for x in v], [(0, len(disk), "ganzes Laufwerk")])
+                fs = open_fs(r, v[0].start, v[0].size)
+                self.assertEqual((fs.kind, len(match(fs, "Viele/*"))), (kind, 150))
+
+    def test_neu_partitioniert(self):
+        """Dasselbe bei einem Laufwerk, das früher ohne Partitionstabelle benutzt wurde"""
+        body = fixture("ntfs")
+        disk = bytearray(several(body) + bytes(1 << 20))
+        old = fixture("ntfs")[:512]
+        struct.pack_into("<Q", old, 40, len(disk) // 512 - 1)
+        disk[-512:] = old
+        self.assertEqual([(x.start, x.found_by) for x in find_volumes(self.reader(disk))], [(1 << 20, "MBR")])
+        body[:512] = several(b"")[:512]                              # Tabelle geschrieben, aber noch nichts formatiert: Das Alte ist noch zu retten
+        struct.pack_into("<4xB3xII", body, 446, 7, 2048, len(body) // 512 - 2048)
+        r = self.reader(body)
+        v = find_volumes(r)
+        self.assertEqual([(x.start, x.kind, x.found_by) for x in v], [(0, "NTFS", "ganzes Laufwerk")])
+        self.assertEqual(len(match(open_fs(r, 0, len(body)), "Viele/*")), 150)
+
     def test_ufs_und_zfs_werden_erklaert(self):
         for offset, magic, word in ((65536 + 1372, struct.pack("<I", 0x19540119), "UFS"), (0x1FFD8, struct.pack("<Q", 0x0210DA7AB10C7A11), "ZFS")):
             d = bytearray(1 << 20)

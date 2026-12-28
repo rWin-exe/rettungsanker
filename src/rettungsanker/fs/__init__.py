@@ -2,29 +2,40 @@
 from __future__ import annotations
 
 import struct
+from collections.abc import Iterator
 
 from ..core.reader import Reader
 from ..errors import RettungError, Unreadable
 from ..language import tr
 from .base import Extent, FileSystem, Layout, Listing, Node, load_file, read_file
 
-__all__ = ["Extent", "FileSystem", "Layout", "Listing", "Node", "load_file", "open_fs", "probe", "read_file"]
+__all__ = ["Extent", "FileSystem", "Layout", "Listing", "Node", "load_file", "open_fs", "probe", "read_file", "recognised"]
 
 
-def _classes() -> list[type[FileSystem]]:
+def _candidates(reader: Reader, start: int, size: int, *, copies: bool = True) -> Iterator[type[FileSystem]]:
+    """Dateisysteme, die hier beginnen könnten, das wahrscheinlichste zuerst.
+
+    Formatieren überschreibt nur den Anfang einer Partition. Die Sicherungskopien des früheren Dateisystems stehen oft noch da: bei NTFS
+    ganz am Ende, bei ext alle 128 MB. Kopien zählen deshalb erst, wenn kein einziger Startsektor mehr zu erkennen ist. Auch dann geht die
+    dem Anfang nächste vor, denn dort hätte jedes spätere Formatieren sie überschrieben. mke2fs löscht außerdem das Ende der Partition;
+    steht dort noch eine Kopie von NTFS, ist sie jünger als jede von ext.
+    """
     from .exfat import ExFat
     from .ext import Ext
     from .fat import Fat
     from .ntfs import Ntfs
-    return [Ntfs, ExFat, Ext, Fat]
+    found = False
+    for cls in (Ntfs, ExFat, Ext, Fat):
+        if cls.detect(reader, start, size, copies=False):
+            found = True
+            yield cls
+    if copies and not found:
+        yield from (cls for cls in (ExFat, Fat, Ntfs, Ext) if cls.detect(reader, start, size))
 
 
 def probe(reader: Reader, start: int, size: int, *, copies: bool = True) -> str | None:
     """Art des Dateisystems ab start bestimmen (mit copies auch über Sicherungskopien) oder None."""
-    for cls in _classes():
-        if cls.detect(reader, start, size, copies=copies):  # type: ignore[attr-defined]
-            return cls.kind
-    return None
+    return next((cls.kind for cls in _candidates(reader, start, size, copies=copies)), None)
 
 
 FOREIGN = (
@@ -35,23 +46,40 @@ FOREIGN = (
 )
 
 
-def foreign(reader: Reader, start: int) -> str:
-    """Verständliche Erklärung, wenn die Partition etwas enthält, das wir (noch) nicht lesen können"""
+def _foreign(reader: Reader, start: int) -> str | None:
+    """Name oder Erklärung eines Dateisystems, das wir (noch) nicht lesen können"""
     for offset, magic, text in FOREIGN:
         d = try_meta(reader, start + offset // 4096 * 4096, 4096)
         if d and d[offset % 4096:].startswith(magic):
-            return tr(text) if " " in text and text.endswith(".") else tr("Das Dateisystem {} wird noch nicht unterstützt. Dateien lassen sich hier nur ohne Ordner und Namen suchen.", text)
-    return tr("Hier wurde kein unterstütztes Dateisystem gefunden (NTFS, FAT, exFAT, ext2/3/4).")
+            return text
+    return None
+
+
+def recognised(reader: Reader, start: int, size: int) -> bool:
+    """Enthält die Partition irgendetwas Bekanntes, ob lesbar oder nicht?"""
+    return probe(reader, start, size) is not None or _foreign(reader, start) is not None
+
+
+def foreign(reader: Reader, start: int) -> str:
+    """Verständliche Erklärung, warum sich die Partition nicht öffnen lässt"""
+    text = _foreign(reader, start)
+    if text is None:
+        return tr("Hier wurde kein unterstütztes Dateisystem gefunden (NTFS, FAT, exFAT, ext2/3/4).")
+    return tr(text) if text.endswith(".") else tr("Das Dateisystem {} wird noch nicht unterstützt. Dateien lassen sich hier nur ohne Ordner und Namen suchen.", text)
 
 
 def open_fs(reader: Reader, start: int, size: int) -> FileSystem:
-    for cls in _classes():
-        if cls.detect(reader, start, size):                # type: ignore[attr-defined]
-            try:
-                return cls(reader, start, size)
-            except (Unreadable, struct.error, ValueError, IndexError, ArithmeticError) as e:
-                raise RettungError(tr("Der Anfang des Dateisystems ({}) ist so stark beschädigt, dass es sich nicht öffnen lässt.", cls.kind)) from e
-    raise RettungError(foreign(reader, start))
+    error: RettungError | None = None
+    for cls in _candidates(reader, start, size):
+        try:
+            return cls(reader, start, size)
+        except RettungError as e:
+            error = error or e
+        except (Unreadable, struct.error, ValueError, IndexError, ArithmeticError) as e:
+            if error is None:
+                error = RettungError(tr("Der Anfang des Dateisystems ({}) ist so stark beschädigt, dass es sich nicht öffnen lässt.", cls.kind))
+                error.__cause__ = e
+    raise error or RettungError(foreign(reader, start))
 
 
 def try_meta(reader: Reader, offset: int, length: int) -> bytes | None:
