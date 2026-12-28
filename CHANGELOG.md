@@ -16,7 +16,7 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 
 ### Gelöscht oder formatiert
 
-- **Frühere Dateisysteme:** Nach dem schnellen Formatieren steht das meiste noch auf dem Laufwerk. Die Suche sammelt diese Reste ein und zeigt das frühere NTFS, FAT, exFAT oder ext wieder mit Namen und Ordnern.
+- **Frühere Dateisysteme:** Nach dem schnellen Formatieren steht das meiste noch auf dem Laufwerk. Die Suche sammelt diese Reste ein und zeigt das frühere NTFS, FAT, exFAT oder ext wieder mit Namen und Ordnern. Nur bei ext, das wieder mit ext formatiert wurde, sind die Namen meist verloren.
 - **Gelöschte Partitionen** stehen gleich in der Auswahl, ohne Suche.
 - **Gelöschtes bei ext3 und ext4** holt das Programm mit Namen und Ordner aus dem Journal. Bisher ging das dort gar nicht. Nach einem Absturz gilt der neueste Stand aus dem Journal, und Dateien ohne lesbaren Ordner landen in „Name unlesbar“.
 - **Die Suche ohne Verzeichnis** ist neu geschrieben. Sie erkennt über 100 Dateiarten statt 13, dazu zerstückelte Dateien und die Blocklisten von ext2 und ext3. Aufnahmezeit und Titel werden zum Namen, geordnet nach Art und Jahr.
@@ -95,7 +95,7 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 
 - Viele Ideen stammen von [TestDisk und PhotoRec](https://www.cgsecurity.org/) und [GNU ddrescue](https://www.gnu.org/software/ddrescue/); der Quelltext ist eigener.
 - Oberfläche und Befehlszeile sind in überschaubare Teile zerlegt; gemeinsame Abläufe stehen nur noch im Kern.
-- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 348, dazu eine Prüfung jedes Pakets in seiner Distribution.
+- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 352, dazu eine Prüfung jedes Pakets in seiner Distribution.
 - Suche, Prüfung und Reparatur sind an rund 7.000 Dateien aus fremden Programmen erprobt.
 
 ## 1.6.1 – 28. Dezember 2026

@@ -140,6 +140,8 @@ class Ext(FileSystem):
         number, copy = struct.unpack_from("<I", s, 224)[0], struct.unpack_from("<17I", s, 268)
         try:
             i = self.inode(number)
+            if not any(i[:2]):
+                raise Unreadable(tr("Dateieintrag {} ist beschädigt", number))
             size, parts = self._size(i), self._map(i, self._size(i))
         except (Unreadable, *BROKEN):
             if s[253] != 1:  # die Zuordnung steht gewöhnlich noch einmal im Superblock
@@ -185,7 +187,10 @@ class Ext(FileSystem):
         return b"".join(out)
 
     # -- Blockgruppen und Inodes
-    def _descriptor(self, g: int) -> bytes:
+    def _descriptor(self, g: int) -> tuple[bytes, bool]:
+        """Beschreibung einer Blockgruppe. -> (Beschreibung, ist sie auf dem neuesten Stand?) Laufend nachgeführt wird nur
+        die erste; in den Kopien stehen Zähler und Merkmale noch so wie beim Formatieren.
+        """
         per = self.cluster // self.desc_size
         block, o = g // per, g % per * self.desc_size
         if self.meta_bg and block >= self.first_meta:
@@ -201,13 +206,15 @@ class Ext(FileSystem):
                 for x in (0, 1, 3, 5, 7, 9, 25, 27, 49)
                 if x < self.groups and self._has_super(x)
             ]
-        for at in spots:
+        for k, at in enumerate(spots):
             try:
                 d = self.meta(at * self.cluster + o, self.desc_size, tr("Gruppenbeschreibung"))
             except Unreadable:
                 continue
-            if any(d[:12]):
-                return d
+            high = struct.unpack_from("<III", d, 32) if self.desc_size >= 64 else (0, 0, 0)
+            places = [low | up << 32 for low, up in zip(struct.unpack_from("<III", d), high)]
+            if all(self.first_block < x < self.blocks for x in places):  # beide Karten und die Dateieinträge
+                return d, not k
         raise Unreadable(tr("Beschreibung der Blockgruppe {} ist unlesbar", g))
 
     @staticmethod
@@ -224,7 +231,7 @@ class Ext(FileSystem):
 
     def table(self, g: int) -> int:
         """Hier beginnen die Dateieinträge einer Blockgruppe."""
-        d = self._descriptor(g)
+        d, _ = self._descriptor(g)
         return struct.unpack_from("<I", d, 8)[0] | (
             struct.unpack_from("<I", d, 40)[0] << 32 if self.desc_size >= 64 else 0
         )
@@ -232,11 +239,11 @@ class Ext(FileSystem):
     def inodes(self, g: int) -> Iterator[tuple[int, bytes]]:
         """Alle lesbaren Dateieinträge einer Blockgruppe: (Nummer, Eintrag)"""
         try:
-            d, table = self._descriptor(g), self.table(g)
+            (d, current), table = self._descriptor(g), self.table(g)
         except Unreadable:
             return
         count = self.inodes_per_group
-        if self.sums:  # dann ist bekannt, wie viele noch nie benutzt wurden
+        if self.sums and current:  # dann ist bekannt, wie viele noch nie benutzt wurden
             high = struct.unpack_from("<H", d, 50)[0] << 16 if self.desc_size >= 64 else 0
             count = 0 if d[18] & 1 else count - min(count, struct.unpack_from("<H", d, 28)[0] | high)
         for at, raw in self.pieces(table * self.cluster, count * self.inode_size, tr("Dateieinträge")):
@@ -364,14 +371,16 @@ class Ext(FileSystem):
                 damaged += broken
         return out, damaged
 
+    def _list(self, number: int) -> tuple[list[Entry], int]:
+        """Einträge des Ordners mit dieser Nummer. -> (Einträge, unlesbare Teile)"""
+        i = self.inode(number)
+        return self.folder(i) if struct.unpack_from("<H", i)[0] & 0xF000 == FOLDER else ([], 1)
+
     def _listdir(self, node: Node) -> Listing:
         if node.id < 0:
             return Listing(self.lost.files(-node.id))
         try:
-            i = self.inode(node.id)
-            if struct.unpack_from("<H", i)[0] & 0xF000 != FOLDER:
-                return Listing([], 1)
-            found, damaged = self.folder(i)
+            found, damaged = self._list(node.id)
         except Unreadable:
             return Listing([], 1)
         self.lost.seen.update(ino for ino, _, _ in found)
@@ -397,6 +406,8 @@ class Ext(FileSystem):
     def describe(self, n: Node, i: bytes) -> None:
         """Art, Größe und Datum aus dem Dateieintrag übernehmen"""
         mode = struct.unpack_from("<H", i)[0] & 0xF000
+        if not mode:  # der Eintrag ist leer oder überschrieben; dann gilt, was im Ordner steht
+            return
         n.is_dir, n.mtime = mode == FOLDER, float(struct.unpack_from("<i", i, 16)[0])
         n.size = self._size(i) if mode in (FILE, LINK) else 0
         if mode == LINK:
@@ -427,6 +438,8 @@ class Ext(FileSystem):
         mode, size = struct.unpack_from("<H", i)[0] & 0xF000, self._size(i)
         if mode == 0xA000 and size < 60:
             return Layout(size, inline=i[40 : 40 + size], note=tr("Verknüpfung (Inhalt ist das Ziel)"))
+        if not mode:
+            raise RettungError(tr("Der Dateieintrag ist überschrieben. Wo die Datei liegt, ist nicht mehr bekannt."))
         if mode not in (0x8000, 0xA000):
             raise RettungError(tr("Kein gewöhnlicher Dateiinhalt (Gerät, Socket oder Pipe)."))
         if struct.unpack_from("<I", i, 32)[0] & ENCRYPTED:
@@ -456,8 +469,8 @@ class Ext(FileSystem):
         for g in range(min(self.groups, -(-self._within(self.blocks) // self.per_group))):
             count = min(self.per_group, self.blocks - self.first_block - g * self.per_group)
             try:
-                d = self._descriptor(g)
-                if struct.unpack_from("<H", d, 18)[0] & 2:  # Karte nie angelegt: Gruppe enthält nur Verwaltungsdaten
+                d, current = self._descriptor(g)
+                if current and d[18] & 2:  # Karte nie angelegt: Gruppe enthält nur Verwaltungsdaten
                     yield np.arange(count) < 1024
                     continue
                 at = struct.unpack_from("<I", d, 0)[0] | (

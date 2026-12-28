@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import shlex
 import signal
 from argparse import Namespace
 from collections.abc import Callable, Iterable, Iterator
@@ -119,7 +120,13 @@ def _search(r: Recovery, screen: Screen, **options) -> int:
         on_progress=screen.files,
     )
     screen.line(tr("{} gefunden.", files(count)))
-    return _finish(r, screen)
+    code = _finish(r, screen)
+    for number, v in enumerate(r.volumes(), 1):
+        if v.former:
+            name = " ".join(x for x in (v.kind, v.label) if x)
+            screen.line("\n" + tr("Früheres Dateisystem gefunden: {}. Was darin war, zeigt:", name))
+            screen.line(f"  rettungsanker {tr('dateien')} {shlex.quote(str(r.session.folder))} --partition {number}")
+    return code
 
 
 def _kinds(text: str) -> set[str] | None:

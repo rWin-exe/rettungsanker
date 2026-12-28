@@ -45,7 +45,9 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
   Länge und Endung stimmen, von mutwillig beschädigten Dateien abgesehen, und keine heile gilt als kaputt. Reparatur: 9.600 Läufe mit zufälligen
   Löchern in diesen Dateien ohne unbehandelten Fehler.
 - Neu formatierte Laufwerke mit 233 Dateien, danach mit neuen Dateien beschrieben: Die Suche fand mit Namen und Ordnern 230 (NTFS über NTFS), 218 (FAT über
-  FAT) und alle (NTFS über FAT). Nach dem Löschen auf ext4 alle 117 aus dem Journal, nach einem Absturz alle 204.
+  FAT) und alle (NTFS über FAT). Von ext2, ext3 und ext4 unter FAT32, exFAT oder NTFS kommen 240 bis 241 von 241 zurück, bei verwinkelten Ordnern mit
+  1.900 Dateien so viele, wie Einträge oder Journal übrig sind; ein falscher Name kam nie vor. Nach dem Löschen auf ext4 alle 117 aus dem Journal, nach
+  einem Absturz alle 204.
 - Tote Lesekopfspur auf nachgestellten 20 GB: alles Lesbare nach 440 Fehlzugriffen, vorher 99,7 % nach 600 und danach über eine Million.
 - Jedes Paket in seiner Distribution: mit allen Abhängigkeiten installieren, die Übung durchspielen, spurlos entfernen. GitHub macht das bei jeder Änderung für
   Debian, Ubuntu, Fedora, AlmaLinux, openSUSE, Arch, Void, Solus, PisiLinux, Gentoo, Slackware, Alpine und FreeBSD, einige davon auch auf ARM.

@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import json
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -50,6 +51,16 @@ class Befehle(unittest.TestCase):
     def test_uebungslaufwerk_ist_gueltig(self):
         r = subprocess.run(["fsck.vfat", "-n", self.shared / "gut.img"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_suche_nennt_den_weg_zum_frueheren_dateisystem(self):
+        (self.tmp / "x.img").write_bytes(hilfe.image("ext4_formatiert"))
+        code, text = call("--sprache", "de", "suchen", self.tmp / "x.img", "--ziel", self.tmp, "--typ", "png")
+        self.assertEqual(code, 0)
+        head, command = text.splitlines()[-2:]
+        self.assertIn("ext4 ALT", head)
+        code, text = call("--sprache", "de", *shlex.split(command)[1:])
+        self.assertEqual(code, 0)
+        self.assertEqual(text.split("\n\n", 1)[1].count("Ordner  "), 4, text)
 
     def test_uebung_rettet_und_repariert(self):
         with Recovery.practice(self.tmp, slow=False) as r:

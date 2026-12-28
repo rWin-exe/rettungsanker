@@ -387,6 +387,42 @@ def ext_im_betrieb(tmp: Path) -> None:
         run("losetup", "-d", device)
 
 
+def verteilt() -> dict[str, bytes]:
+    """Viele kleine Dateien in verschachtelten Ordnern"""
+    folders = [f"{a}/{b}" for a in ("Bilder", "Dokumente", "Musik") for b in ("2021", "2022/Sommer", "Alt")]
+    files = {
+        f"{f}/Datei {k:02d}.txt": hilfe.text(40 + 9 * k, i * 100 + k).encode()
+        for i, f in enumerate(folders)
+        for k in range(9)
+    }
+    return files | {
+        f"Viele/ein ziemlich langer Name, Nummer {k:03d}.txt": hilfe.text(20, k).encode() for k in range(150)
+    }
+
+
+def ext_formatiert(tmp: Path) -> None:
+    """ext4, vom Kernel gefüllt und dann als FAT32 formatiert. Das überschreibt vorn die Einträge aller Ordner."""
+    img, mnt = tmp / "formatiert.img", tmp / "formatiert"
+    mnt.mkdir()
+    run("mke2fs", "-q", "-F", "-t", "ext4", "-b", "1024", "-L", "ALT", str(img), "40m")
+    device = run("losetup", "-f", "--show", str(img)).strip()
+    try:
+        run("blockdev", "--setrw", device)
+        run("mount", "-t", "ext4", device, str(mnt))
+        for path, data in (verteilt() | {"Weg/war schon gelöscht.txt": b"x" * 900}).items():
+            (mnt / path).parent.mkdir(parents=True, exist_ok=True)
+            (mnt / path).write_bytes(data)
+        os.sync()
+        shutil.rmtree(mnt / "Weg")
+        os.sync()
+        time.sleep(1)
+    finally:
+        subprocess.run(["umount", str(mnt)], capture_output=True)
+        run("losetup", "-d", device)
+    run(*SCHNELL["fat32"], str(img))
+    (HERE / "ext4_formatiert.img.xz").write_bytes(lzma.compress(img.read_bytes(), preset=6))
+
+
 def main() -> None:
     """Ohne Angabe entsteht alles, mit "neu" nur, was aus den vorhandenen Abbildern wird: formatiert, gelöscht, abgestürzt"""
     with tempfile.TemporaryDirectory() as t:
@@ -402,8 +438,9 @@ def main() -> None:
             neu_formatiert(tmp, kind)
         if os.geteuid() == 0:
             ext_im_betrieb(tmp)
+            ext_formatiert(tmp)
         else:
-            print("ext4_geloescht und ext4_absturz bleiben, wie sie sind: Das Einhängen braucht Root-Rechte.")
+            print("ext4_geloescht, _absturz und _formatiert bleiben, wie sie sind: Das Einhängen braucht Root-Rechte.")
     for out in sorted(HERE.glob("*.xz")):
         print(f"{out.name}: {out.stat().st_size / 1000:.0f} KB")
     shutil.rmtree(HERE / "__pycache__", ignore_errors=True)

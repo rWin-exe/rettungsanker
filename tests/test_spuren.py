@@ -2,6 +2,7 @@
 
 import contextlib
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -13,7 +14,7 @@ import hilfe
 
 sys.path.insert(0, str(hilfe.FIXTURES))
 import gpt
-from erzeugen import inhalt, zerstueckelt
+from erzeugen import inhalt, verteilt, zerstueckelt
 
 from rettungsanker.core import practice, report
 from rettungsanker.core.reader import Reader
@@ -117,9 +118,52 @@ class Spuren(unittest.TestCase):
     def test_exfat_neu_formatiert(self):
         self.check_reformatted("exfat", 140)
 
+    def test_ext4_neu_formatiert(self):
+        """FAT32 überschreibt vorn die Einträge aller Ordner. Ihre Listen und das Journal liegen weiter hinten."""
+        want = verteilt()
+        with self.start(hilfe.image("ext4_formatiert")) as r:
+            r.search_files(kinds={"png"})
+            (found,) = self.former(r)  # im Journal liegen Kopien des Superblocks, auch die sähen nach einem Anfang aus
+            self.assertEqual((found.volume.kind, found.volume.label, found.volume.start), ("ext4", "ALT", 0))
+            fs = r.use(found.fs)
+            self.assertEqual(set(tree(fs)), set(want))
+            r.rescue_files([("", fs.root())])
+            r.finish()
+            self.assertEqual({x.state for x in report.lines(r.session)}, {"vollständig"})
+            top = r.session.folder / "1_Vollständig" / "Früheres Dateisystem 1 (ALT)"
+            self.assertEqual({str(p.relative_to(top)): p.read_bytes() for p in top.rglob("*") if p.is_file()}, want)
+            folder = r.session.folder
+        with Recovery.resume(folder) as r:
+            r.reopen_volume()
+            self.assertEqual(set(tree(r.fs)), set(want))
+
+    def test_ext4_neu_formatiert_ohne_hauptordner(self):
+        """Fehlt auch die Liste des Hauptordners, heißen die Ordner darin nach ihrer Nummer. Alles darunter stimmt."""
+        data, want = bytearray(hilfe.image("ext4_formatiert")), verteilt()
+        for at in range(0, len(data), 1024):
+            if data[at : at + 12] == b"\2\0\0\0\x0c\0\1\2.\0\0\0":  # auch ihre Kopien im Journal
+                data[at : at + 1024] = bytes(1024)
+        with self.start(bytes(data)) as r:
+            r.search_files(kinds={"png"})
+            (found,) = self.former(r)
+            fs = r.use(found.fs)
+            names = {n.name for n in fs.listdir(fs.root()).nodes}
+            self.assertEqual(len(names), 4)
+            self.assertTrue(all(re.fullmatch(r"Ordner \d+", n) for n in names), names)
+            self.assertEqual({p.split("/", 1)[1] for p in tree(fs)}, {p.split("/", 1)[1] for p in want})
+
+    def test_ext4_neu_formatiert_ohne_journal(self):
+        """Hier waren alle Einträge vorn. Ist auch das Journal weg, lässt sich nichts mehr zuordnen."""
+        data = bytearray(hilfe.image("ext4_formatiert"))
+        while (at := data.find(b"\xc0\x3b\x39\x98")) >= 0:  # Köpfe des Journals
+            data[at : at + 1024] = bytes(1024)
+        with self.start(bytes(data)) as r:
+            r.search_files(kinds={"png"})
+            self.assertEqual(self.former(r), [])
+
     def test_heile_dateisysteme_haben_keine_fruehere_fassung(self):
         """Auch wenn die Suche überall liest, sind die Ordner von heute keine Spuren von gestern."""
-        for kind in ("ntfs", "fat32", "exfat"):
+        for kind in ("ntfs", "fat32", "exfat", "ext2", "ext4"):
             with self.subTest(kind):
                 r = self.enterContext(contextlib.closing(self.start(hilfe.image(kind), f"{kind}.img")))
                 r.search_files(kinds={"png"}, everywhere=True)

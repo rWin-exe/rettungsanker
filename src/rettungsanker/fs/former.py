@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import struct
 from bisect import bisect_right
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING
 
@@ -18,7 +19,8 @@ from ..errors import RettungError, Unreadable
 from ..language import tr
 from .base import Extent, FileSystem, Layout, Listing, Node, Tick
 from .exfat import ExFat
-from .ext import Ext
+from .ext import FILE, FOLDER, LINK, Entry, Ext, entries
+from .ext import ROOT as TOP
 from .fat import Fat
 from .ntfs import Ntfs
 
@@ -26,6 +28,9 @@ if TYPE_CHECKING:
     from .partition import Volume
 
 ROOT = 5  # Nummer des Hauptordners bei NTFS
+KIND = {1: FILE, 2: FOLDER, 7: LINK}  # Art im Ordner von ext -> Art im Dateieintrag
+DOTS = b".", b".."
+MODES, GONE = {FILE, FOLDER, LINK, 0x1000, 0x2000, 0x6000, 0xC000}, -1  # gültige Arten, dazu Leitungen und Geräte
 
 
 class FormerNtfs(Ntfs):
@@ -282,11 +287,126 @@ class FormerExFat(_Folders, ExFat):
         return Listing([]) if deleted else self._tops()
 
 
+class FormerExt(Ext):
+    """Das neue Dateisystem überschreibt vorn die Einträge vieler Ordner, denn Linux legt sie dort an. Ihre Listen liegen
+    weiter hinten, und jede nennt am Anfang ihren eigenen Ordner und den darüber. Auch das Journal kennt manchen Eintrag.
+    """
+
+    def __init__(self, reader: Reader, start: int, size: int, former: dict):
+        super().__init__(reader, start, size)
+        self._blocks: dict[int, list[int]] = defaultdict(
+            list
+        )  # Ordner -> Blöcke, mit denen seine Liste beginnen könnte
+        self._below: dict[int, set[int]] = defaultdict(set)  # Ordner -> die darin
+        for number, parent, block in former.get("ordner", ()):
+            self._blocks[number].append(block)
+            if number != parent:
+                self._below[parent].add(number)
+        self._chosen: dict[int, list[Entry]] = {}
+        # nach dem Ordner darüber fragt niemand, wenn von ihm gar nichts mehr da ist
+        for lost in [p for p in self._below if p != TOP and p not in self._blocks and self._mode(p) != FOLDER]:
+            self._below[TOP] |= self._below.pop(lost)
+
+    def _mode(self, number: int) -> int:
+        """Art des Dateieintrags, 0: unbekannt, GONE: gelöscht"""
+        try:
+            return _state(self.inode(number))
+        except Unreadable:
+            return 0
+
+    def inode(self, n: int) -> bytes:
+        raw = super().inode(n)
+        if self._loading or _state(raw):
+            return raw
+        group, k = divmod(n - 1, self.inodes_per_group)
+        block, at = divmod(self.table(group) * self.cluster + k * self.inode_size, self.cluster)
+        for copy in self.journal().copies.get(block, ()):
+            old = self.meta(copy.place * self.cluster + at, self.inode_size, tr("Journal"))
+            if _state(old):  # der neueste Stand
+                return old
+        return bytes(len(raw))
+
+    def _list(self, number: int) -> tuple[list[Entry], int]:
+        found, damaged = self._entries(number)
+        found = [e for e in found if self._mode(e[0]) != GONE]
+        known = {n for n, _, _ in found}
+        for n in sorted(self._below.get(number, set()) - known):
+            # von einem Ordner, der schon vorher gelöscht war, ist nur eine leere Liste übrig
+            if self._mode(n) in (0, FOLDER) and any(name not in DOTS for _, _, name in self._entries(n)[0]):
+                found, damaged = [*found, (n, 2, tr("Ordner {}", n).encode())], damaged or 1
+        return found, damaged
+
+    def _entries(self, number: int) -> tuple[list[Entry], int]:
+        """Was in der Liste dieses Ordners steht"""
+        if number not in self._chosen:
+            try:
+                found, damaged = super()._list(number)
+            except Unreadable:
+                found, damaged = [], 1
+            if not damaged or number not in self._blocks:
+                return found, damaged
+            lists = found, *map(self._read_list, self._blocks[number])
+            self._chosen[number] = max(lists, key=lambda x: (self._score(x), len(x)))
+        return self._chosen[number], 1
+
+    def _read_list(self, block: int) -> list[Entry]:
+        """Ordnerliste ab diesem Block. Wo sie weitergeht, stand im Dateieintrag; meist ist es gleich dahinter."""
+        out: list[Entry] = []
+        for b in range(block, min(block + 4096, self.blocks)):
+            try:
+                found, broken = entries(self.meta(b * self.cluster, self.cluster, tr("Ordner")))
+            except Unreadable:
+                break
+            sound = found and all(n <= self.groups * self.inodes_per_group and kind < 8 for n, kind, _ in found)
+            if b > block and (broken or not sound or found[0][2] == b"."):
+                break
+            out += found
+        return out
+
+    def _score(self, found: list[Entry]) -> int:
+        """Wie viele Einträge dieser Liste passen zu dem, was sonst bekannt ist? Es gibt auch Listen von gelöschten
+        Ordnern und noch älteren Dateisystemen.
+        """
+        named = [(n, kind) for n, kind, name in found[:200] if name not in DOTS]
+        return sum(1 if KIND.get(kind) == mode else -bool(mode) for n, kind in named for mode in (self._mode(n),))
+
+    def fits(self) -> bool:
+        """Gehören die Ordnerlisten wirklich zu diesen Dateieinträgen, und ist wenigstens eine Datei noch da? Sonst beginnt
+        das Dateisystem woanders, oder es sind nur Namen übrig.
+        """
+        good, files, numbers = 0, 0, list(self._blocks)
+        for n in numbers[:: max(1, len(numbers) // 400)]:
+            found = self._entries(n)[0]
+            good += self._score(found)
+            files += sum(1 for x, kind, _ in found if kind == 1 and self._mode(x) == FILE)
+            if good > 20 and files > 5:
+                break
+        return good > 0 and files > 0
+
+    def describe(self, n: Node, i: bytes) -> None:
+        mode = struct.unpack_from("<H", i)[0] & 0xF000
+        if not isinstance(n.key, int) or KIND.get(n.key, mode) == mode:  # sonst steht dort längst etwas anderes
+            super().describe(n, i)
+
+    def complete(self, node: Node, tick: Tick = lambda: None) -> Listing:
+        return self.listdir(node)  # nach Dateien ohne Namen sucht hier schon die Suche
+
+
+def _state(i: bytes) -> int:
+    """Art eines Dateieintrags von ext, GONE: Er ist gelöscht, 0: Er ist leer, oder dort steht etwas anderes"""
+    (mode,), (gone,), (links,) = (struct.unpack_from(k, i, at) for k, at in (("<H", 0), ("<I", 20), ("<H", 26)))
+    if mode & 0xF000 not in MODES:
+        return 0
+    return mode & 0xF000 if links and not gone else GONE if gone and not links else 0
+
+
 def _whole(reader: Reader, start: int, size: int, former: dict) -> FileSystem:
     """Verlorene Partition, deren Dateisystem noch vollständig ist. Steht am selben Anfang heute ein anderes, fände die
     gewöhnliche Erkennung nur das.
     """
-    return {"NTFS": Ntfs, "FAT": Fat, "exFAT": ExFat, "ext": Ext}[former["klasse"]](reader, start, size)
+    if former["klasse"] == "ext":
+        return FormerExt(reader, start, size, former)
+    return {"NTFS": Ntfs, "FAT": Fat, "exFAT": ExFat}[former["klasse"]](reader, start, size)
 
 
 KINDS: dict[str, Callable[[Reader, int, int, dict], FileSystem]] = {

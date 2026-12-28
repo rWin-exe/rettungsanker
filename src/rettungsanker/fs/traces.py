@@ -9,7 +9,7 @@ groß seine Cluster waren.
 from __future__ import annotations
 
 import struct
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
@@ -20,12 +20,13 @@ from ..core.reader import Reader
 from ..errors import RettungError, Unreadable
 from .base import BROKEN
 from .ext import Ext
-from .former import reopen
+from .former import FormerExt, reopen
 from .ntfs import DATA, DIRECTORY, FILE_NAME, IN_USE, INDEX_ALLOC, attributes, fixup
 from .partition import Volume
 
 SECTOR = 512
 FILE, INDX, DOTS = (int.from_bytes(x, "little") for x in (b"FILE", b"INDX", b".   "))
+EXT_DOT, EXT_DOTS = (int.from_bytes(x, "little") for x in (b"\x0c\0\1\2.\0\0\0", b"\2\2.."))
 TABLES = {0x0FFFFFF8: 32, 0xFFFFFFF8: 16}  # so beginnt eine Zuordnungstabelle -> Bits je Eintrag
 SIZES = tuple(512 << k for k in range(13))  # Clustergrößen von NTFS; FAT und exFAT erlauben noch größere
 LEAST = 3  # so viele übereinstimmende Hinweise braucht es
@@ -82,6 +83,7 @@ class Traces:
         self.exfat = _Column()  # mögliche Ordner von exFAT
         self.exfat_pieces = _Column()  # Fortsetzungen, die mitten in einem Eintrag beginnen
         self.boots, self.supers = _Column(), _Column()  # Startsektoren und Superblöcke, auch Sicherungskopien
+        self.ext = [_Column() for _ in range(3)]  # Anfänge von Ordnerlisten: (Lage, Ordner, der darüber)
         self.starts = {family: _Column() for family in FAMILY.values()}
         self._marks = [(np.frombuffer(m, np.uint8), FAMILY[x.split()[0]]) for m, x in STARTS.items()]
 
@@ -105,6 +107,10 @@ class Traces:
         self.boots.add(at + hit * SECTOR)
         hit = np.flatnonzero((rows[:, 56] == 0x53) & (rows[:, 57] == 0xEF) & (rows[:, 24] < 7))
         self.supers.add(at + hit * SECTOR)
+        hit = np.flatnonzero(_field(rows, 4, "<u8") == EXT_DOT)  # der erste Eintrag heißt „.“, der zweite „..“
+        hit = hit[(_field(rows[hit], 18, "<u4") == EXT_DOTS) & (_field(rows[hit], 16, "<u2") >= 12)]
+        for column, x in zip(self.ext, (at + hit * SECTOR, heads[hit], _field(rows[hit], 12, "<u4"))):
+            column.add(x.astype(np.int64))
         for mark, family in self._marks:
             if len(hit := np.flatnonzero(first == mark[0])):
                 self.starts[family].add(at + hit[(rows[hit, : len(mark)] == mark).all(1)] * SECTOR)
@@ -182,7 +188,7 @@ class Traces:
     def _whole(self, reader: Reader, known: list[Volume], tick: Callable[[], None]) -> list[Volume]:
         """Dateisysteme, von denen ein Startsektor, ein Superblock oder eine Kopie davon übrig ist"""
         places = {(cls, start) for at in self.boots.all()[:2000].tolist() for cls, start in _boot_starts(reader, at)}
-        places |= {("ext", start) for at in self.supers.all()[:20000].tolist() for start in _ext_start(reader, at)}
+        places |= {("ext", start) for start in _ext_starts(reader, self.supers.all()[:20000].tolist())}
         out: list[Volume] = []
         for kind, start in sorted(places, key=lambda x: x[1]):
             tick()
@@ -191,6 +197,11 @@ class Traces:
             v = Volume(start, reader.size - start, kind, "", "Suche", True, {"art": "ganz", "klasse": kind})
             try:
                 fs = reopen(reader, v)
+                if v.former and isinstance(fs, Ext):
+                    v.former["ordner"] = self._ext_lists(fs)
+                    fs = reopen(reader, v)
+                    if isinstance(fs, FormerExt) and not fs.fits():
+                        continue
                 if not fs.listdir(fs.root()).nodes:
                     continue
             except (RettungError, Unreadable, *BROKEN):
@@ -198,6 +209,17 @@ class Traces:
             v.size, v.kind, v.label = fs.volume_size, fs.kind, fs.label
             out.append(v)
         return out
+
+    def _ext_lists(self, fs: Ext) -> list[list[int]]:
+        """Ordnerlisten, die zu diesem Dateisystem gehören können: (Ordner, der darüber, Block)"""
+        where, number, parent = (c.all() for c in self.ext)
+        most, place = fs.groups * fs.inodes_per_group, where - fs.start
+        good = (place > 0) & (place < fs.volume_size) & (place % fs.cluster == 0) & (number <= most) & (parent <= most)
+        number, parent, block = number[good], parent[good], place[good] // fs.cluster
+        # das Journal enthält ältere Stände; sie zählen nur, wenn es die Liste selbst nicht mehr gibt
+        old = np.isin(block, fs.journal().places)
+        good = ~old | ~np.isin(number, number[~old])
+        return np.stack([number[good], parent[good], block[good]], 1).tolist()
 
     def _ntfs(
         self, reader: Reader, current: list[Gap], likely: list[tuple[int, int]], tick: Callable[[], None]
@@ -514,15 +536,21 @@ def _boot_starts(reader: Reader, at: int) -> list[tuple[str, int]]:
     return [("FAT", at), ("FAT", at - 6 * SECTOR)]
 
 
-def _ext_start(reader: Reader, at: int) -> list[int]:
-    """Jede Kopie des Superblocks nennt die Blockgruppe, in der sie steht."""
-    s, gaps = reader.get(at, 1024)
-    if gaps or len(s) < 1024 or not Ext._plausible(s):
-        return []
-    group, size = struct.unpack_from("<H", s, 90)[0], 1024 << struct.unpack_from("<I", s, 24)[0]
-    first, per = struct.unpack_from("<I", s, 20)[0], struct.unpack_from("<I", s, 32)[0]
-    start = at - (1024 if not group else (group * per + first) * size)
-    return [start] if start >= 0 else []
+def _ext_starts(reader: Reader, places: list[int]) -> list[int]:
+    """Hier begannen Dateisysteme von ext. Jede Kopie des Superblocks nennt die Blockgruppe, in der sie steht; wer den
+    vordersten nennt, kann aber auch im Journal liegen und zählt deshalb weniger.
+    """
+    votes: dict[bytes, Counter[int]] = defaultdict(Counter)  # Kennung des Dateisystems -> mögliche Anfänge
+    for at in places:
+        s, gaps = reader.get(at, 1024)
+        if gaps or len(s) < 1024 or not Ext._plausible(s):
+            continue
+        group, size = struct.unpack_from("<H", s, 90)[0], 1024 << struct.unpack_from("<I", s, 24)[0]
+        first, per = struct.unpack_from("<I", s, 20)[0], struct.unpack_from("<I", s, 32)[0]
+        start = at - (1024 if not group else (group * per + first) * size)
+        if start >= 0:
+            votes[s[104:120]][start] += 3 if group else 1
+    return [start for v in votes.values() for start, n in v.items() if n == max(v.values())]
 
 
 def _owners(shapes: list[Vote], where: np.ndarray, base: np.ndarray) -> np.ndarray:

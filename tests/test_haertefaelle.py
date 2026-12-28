@@ -517,7 +517,7 @@ class Verzeichnisse(Haertefall):
         fs = open_fs(self.reader(data), 0, len(data))
         self.assertIsNotNone(fs.used())
         g, i = divmod(match(fs, "liesmich.txt")[0][1].id - 1, fs.inodes_per_group)
-        at = struct.unpack_from("<I", fs._descriptor(g), 8)[0] * fs.cluster + i * fs.inode_size + 32
+        at = fs.table(g) * fs.cluster + i * fs.inode_size + 32
         struct.pack_into("<I", data, at, struct.unpack_from("<I", data, at)[0] | 0x800)
         struct.pack_into("<I", data, 1024 + 100, struct.unpack_from("<I", data, 1024 + 100)[0] | 0x200)
         fs = open_fs(self.reader(data), 0, len(data))
@@ -637,7 +637,7 @@ class Teilschaeden(Haertefall):
         self.assertEqual(len(old), 1)
         _, count, first = old[0]
         g, k = divmod(node.id - 1, fs.inodes_per_group)
-        at = struct.unpack_from("<I", fs._descriptor(g), 8)[0] * fs.cluster + k * fs.inode_size + 40
+        at = fs.table(g) * fs.cluster + k * fs.inode_size + 40
         free = [
             b
             for b in range(fs.blocks - 1, 0, -1)
