@@ -23,7 +23,7 @@ from ..errors import RettungError
 from ..language import tr
 
 HERE = Path(__file__).resolve().parent
-VERSION = 27
+VERSION = 28
 FLAGS = ["-O3", "-shared", "-fPIC", "-fvisibility=hidden", "-Wall", "-Wextra"]
 
 

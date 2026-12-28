@@ -21,7 +21,7 @@
 #include <string.h>
 
 #define API __attribute__((visibility("default")))
-#define VERSION 27
+#define VERSION 28
 
 API int rk_version(void) { return VERSION; }
 API void rk_free(void *p) { free(p); }
@@ -296,19 +296,26 @@ static int jemit(jdec *j, int64_t bit, int phase, rk_jchunk *c, int64_t max_bloc
     c->blocks = n; c->coef = o; return 1;
 }
 
-/* Einstieg nach einer Lücke: alle Bitlagen und Blockphasen verfolgen, bis sie zusammenlaufen. */
+/* Einstieg nach einer Lücke: alle Bitlagen und Blockphasen verfolgen, bis sie zusammenlaufen.
+ * Das geschieht fast immer in den ersten paar Tausend Bits. Gemerkt werden die besuchten Stellen deshalb nur in einem Fenster am Anfang;
+ * die wenigen Wege, die darüber hinausführen, werden einzeln bis zum Ende geprüft. Für alle Stellen wären es bei einem Foto mit 20 MB
+ * fast 4 GB Arbeitsspeicher. */
+#define WINDOW_BITS (1 << 19)
 static int jsync(jdec *j, int64_t *bit, int *phase) {
-    int64_t total = j->n * 8 + 1, span = j->n * 8 < 6000 ? j->n * 8 : 6000; int B = j->per_mcu, np = 0; int64_t cap = span * B + 2;
-    int32_t *seen = calloc((size_t)(total * B), 4); int *root = malloc((size_t)cap * sizeof *root), *vote = calloc((size_t)cap, sizeof *vote), *how = calloc((size_t)cap, sizeof *how);
+    int64_t total = j->n * 8 + 1, window = total < WINDOW_BITS ? total : WINDOW_BITS, span = j->n * 8 < 6000 ? j->n * 8 : 6000; int B = j->per_mcu, np = 0; int64_t cap = span * B + 2;
+    int32_t *seen = calloc((size_t)(window * B), 4); int *root = malloc((size_t)cap * sizeof *root), *vote = calloc((size_t)cap, sizeof *vote), *how = calloc((size_t)cap, sizeof *how);
     int64_t *start = malloc((size_t)cap * 8), *len = calloc((size_t)cap, 8); int best = 0;
     if (!seen || !root || !vote || !how || !start || !len) goto done;
     for (int64_t s = 0; s < span; s++) for (int ph = 0; ph < B; ph++) {
         int64_t q = s, n = 0; int x = ph, dc, r; if (seen[q * B + x]) continue;
         np++; root[np] = np; start[np] = s * B + ph;
         for (;;) {
-            int64_t k = q * B + x;
-            if (seen[k]) { int w = seen[k]; while (root[w] != w) w = root[w]; root[np] = w; if (n < 400) vote[w]++; r = 3; break; }
-            seen[k] = np; r = jblock(j, &q, j->comp[x], 0, &dc); if (r != 1) break;
+            if (q < window) {
+                int64_t k = q * B + x;
+                if (seen[k]) { int w = seen[k]; while (root[w] != w) w = root[w]; root[np] = w; if (n < 400) vote[w]++; r = 3; break; }
+                seen[k] = np;
+            }
+            r = jblock(j, &q, j->comp[x], 0, &dc); if (r != 1) break;
             x = (x + 1) % B; n++;
         }
         if (r != 3) { how[np] = r; len[np] = n; }

@@ -2,6 +2,8 @@
 import io
 import os
 import random
+import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -51,7 +53,35 @@ class Deflate(unittest.TestCase):
             native.inflate(rng.randbytes(n), [(0, n // 2)] if n > 1 else [], 0)
 
 
+LARGE = """
+import io, resource, sys
+import numpy as np
+from PIL import Image
+from rettungsanker.repair.jpeg import JpegFile
+picture = Image.fromarray(np.random.default_rng(1).integers(0, 255, (2400, 3200, 3), np.uint8))
+f = io.BytesIO()
+picture.save(f, "JPEG", quality=92, subsampling=2)
+data = f.getvalue()
+j = JpegFile.parse(data, [])
+j.chunks([])                                                        # Rechenkern laden
+used = int(open("/proc/self/statm").read().split()[0]) * resource.getpagesize()
+resource.setrlimit(resource.RLIMIT_AS, (used + (300 << 20),) * 2)
+at = len(data) // 10
+found = j.chunks([(at, at + 4096)])
+print(len(data), sum(len(c.coef) for c in found), j.mcus * j.per_mcu)
+"""
+
+
 class Jpeg(unittest.TestCase):
+    @unittest.skipUnless(Path("/proc/self/statm").exists(), "braucht /proc")
+    def test_grosse_fotos_brauchen_wenig_speicher(self):
+        """Der Wiedereinstieg brauchte das 190-Fache der Dateigröße. Bei großen Fotos reichte der Speicher nicht, und alles hinter der Lücke galt als verloren."""
+        r = subprocess.run([sys.executable, "-c", LARGE], capture_output=True, text=True, timeout=120, env={**os.environ, "PYTHONPATH": str(hilfe.ROOT / "src")})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        size, found, blocks = map(int, r.stdout.split())
+        self.assertGreater(size, 5_000_000)
+        self.assertGreater(found, 0.99 * blocks)
+
     def test_zerlegen_und_verlustfrei_schreiben(self):
         from rettungsanker.repair.jpeg import JpegFile
         rng = np.random.default_rng(2)
