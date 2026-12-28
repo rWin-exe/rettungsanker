@@ -19,7 +19,7 @@ from typing import BinaryIO
 from .. import language
 from ..errors import NotStored, RettungError, TargetError, Unreadable
 from ..fs.base import FOUND, ONLINE, Extent, FileSystem, Layout, Node, Unit, find_gaps, read_file
-from ..language import os_error, tr
+from ..language import os_error, percent, tr
 from . import gaps as gp
 from . import parts
 from .blockmap import DEAD, Run
@@ -623,7 +623,7 @@ class FileRescue:
         return (
             tr(
                 "{} des Speicherplatzes sind neu vergeben, dort ist der alte Inhalt wahrscheinlich überschrieben",
-                f"{hit / layout.stored:.0%}",
+                percent(hit / layout.stored),
             )
             if hit
             else ""

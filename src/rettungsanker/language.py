@@ -17,7 +17,7 @@ import locale
 import os
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
 from typing import NamedTuple
@@ -30,11 +30,13 @@ class Language(NamedTuple):
     marks: str  # Trennzeichen vor den Nachkommastellen und zwischen Tausendern
     region: str = ""  # damit GTK und das Betriebssystem sie auch sprechen
     form: Callable[[int], int] = lambda n: n != 1  # welche der Mehrzahlformen zu einer Zahl gehört
+    leftwards: bool = False  # wird von rechts nach links geschrieben
 
 
 NARROW, FIXED = "\u202f", "\xa0"  # Zwischenräume, an denen keine Zeile umbricht
 NAMES = {"de": "Deutsch", "en": "English"}
 MORE = {  # nach ihrem eigenen Namen geordnet
+    "id": Language("Bahasa Indonesia", ",.", "ID", lambda n: 0),
     "cs": Language("Čeština", "," + FIXED, "CZ", lambda n: 0 if n == 1 else 1 if 2 <= n <= 4 else 2),
     "da": Language("Dansk", ",.", "DK"),
     "es": Language("Español", ",.", "ES"),
@@ -46,19 +48,28 @@ MORE = {  # nach ihrem eigenen Namen geordnet
     "pl": Language("Polski", "," + FIXED, "PL", lambda n: 0 if n == 1 else 1 if _few(n) else 2),
     "pt_BR": Language("Português do Brasil", ",.", "", lambda n: n > 1),
     "ro": Language("Română", ",.", "RO", lambda n: 0 if n == 1 else 1 if not n or 0 < n % 100 < 20 else 2),
+    "sk": Language("Slovenčina", "," + FIXED, "SK", lambda n: 0 if n == 1 else 1 if 2 <= n <= 4 else 2),
     "fi": Language("Suomi", "," + FIXED, "FI"),
     "sv": Language("Svenska", "," + FIXED, "SE"),
+    "vi": Language("Tiếng Việt", ",.", "VN", lambda n: 0),
     "tr": Language("Türkçe", ",.", "TR"),
     "el": Language("Ελληνικά", ",.", "GR"),
+    "bg": Language("Български", "," + FIXED, "BG"),
     "ru": Language("Русский", "," + FIXED, "RU", lambda n: 0 if _one(n) else 1 if _few(n) else 2),
     "uk": Language("Українська", "," + FIXED, "UA", lambda n: 0 if _one(n) else 1 if _few(n) else 2),
+    "ar": Language("العربية", ".,", "EG", lambda n: _arabic(n), True),
+    "fa": Language("فارسی", ".,", "IR", lambda n: 0, True),
+    "th": Language("ไทย", ".,", "TH", lambda n: 0),
     "zh_CN": Language("简体中文", ".,", "", lambda n: 0),
     "ja": Language("日本語", ".,", "JP", lambda n: 0),
     "ko": Language("한국어", ".,", "KR", lambda n: 0),
 }
 KNOWN = {"de": Language("Deutsch", ",.", "DE"), "en": Language("English", ".,"), **MORE}
 OTHERS = {"pt": "pt_BR", "zh": "zh_CN", "no": "nb", "nn": "nb"}  # ohne Angabe eines Landes gemeint
+MARK = "\u200f"  # von hier an von rechts nach links
+ISOLATE, END = "\u2068", "\u2069"  # dazwischen gilt eine eigene Schreibrichtung
 current = "de"
+isolating = False
 
 # Fehlermeldungen des Betriebssystems kommen in der Systemsprache und tauchen sonst unübersetzt in der Ausgabe auf.
 # Deshalb werden die häufigen Fehlernummern selbst übersetzt; nur Unbekanntes fällt auf strerror zurück.
@@ -92,6 +103,11 @@ def _one(n: int) -> bool:
 
 def _few(n: int) -> bool:
     return 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14
+
+
+def _arabic(n: int) -> int:
+    """Eine Datei, zwei, 3 bis 10, 11 bis 99 und volle Hunderter haben je eine eigene Form."""
+    return 0 if n == 1 else 1 if n == 2 else 2 if 3 <= n % 100 <= 10 else 3 if n % 100 > 10 else 4
 
 
 def _find(text: str) -> str:
@@ -199,8 +215,50 @@ def tr(text: str, *values: object) -> str:
     """Text in der eingestellten Sprache; values füllen seine Platzhalter {}. Eine Übersetzung darf sie mit {0}, {1} …
     umstellen.
     """
+    if not _mixed():
+        return named(text, *values)
+    text = named(text, *(v if isinstance(v, (int, float)) else _own(v) for v in values))
+    ways = [w for c in text if (w := unicodedata.bidirectional(c)) in ("L", "R", "AL")]
+    return MARK + text if {"R", "AL"} & {*ways} and ways[0] == "L" else text  # beginnt lateinisch, ist es aber nicht
+
+
+def _mixed() -> bool:
+    """Treffen im Fenster und im Bericht arabische Sätze auf lateinische Namen?"""
+    return isolating and KNOWN[current].leftwards
+
+
+def _own(value: object) -> str:
+    return f"{ISOLATE}{value}{END}"
+
+
+def joined(*parts: str) -> str:
+    """Kurze Angaben in einer Zeile: "2 TB · Festplatte · /dev/sdb"; leere fallen weg"""
+    return MARK + " · ".join(_own(x) for x in parts if x) if _mixed() else " · ".join(filter(None, parts))
+
+
+def named(text: str, *values: object) -> str:
+    """Wie tr(), aber für Namen von Dateien und Ordnern: nie mit unsichtbaren Zeichen darin"""
     text = word(text, current)
     return text.format(*values) if values else text
+
+
+@contextlib.contextmanager
+def isolated() -> Iterator[None]:
+    """Hier drin bekommt alles, was tr() einsetzt, seine eigene Schreibrichtung. Mitten in einem arabischen Satz stünde
+    der erste Schrägstrich eines Pfads sonst an dessen Ende. Nichts für das Terminal: Wer dort einen Pfad kopiert, hätte
+    die unsichtbaren Zeichen dabei.
+    """
+    global isolating
+    before, isolating = isolating, True
+    try:
+        yield
+    finally:
+        isolating = before
+
+
+def plain(text: str) -> str:
+    """Ohne die Zeichen, mit denen isolated() die Schreibrichtung regelt"""
+    return text.translate(dict.fromkeys(map(ord, (MARK, ISOLATE, END))))
 
 
 def counted(count: object, what: str) -> str:
@@ -218,8 +276,11 @@ def capitals(text: str) -> str:
 
 
 def cells(text: str) -> int:
-    """Breite im Terminal: Chinesische, japanische und koreanische Zeichen belegen zwei Stellen."""
-    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+    """Breite im Terminal: Chinesische, japanische und koreanische Zeichen belegen zwei Stellen, thailändische und
+    arabische Vokalzeichen keine eigene.
+    """
+    marks = sum(unicodedata.category(c) in ("Mn", "Me", "Cf") for c in text)
+    return len(text) + sum(unicodedata.east_asian_width(c) in "WF" for c in text) - marks
 
 
 def column(text: str, width: int) -> str:
@@ -236,7 +297,8 @@ def size(n: float) -> str:
     """Menge von Bytes: 1,5 KB"""
     for unit in ("Bytes", "KB", "MB", "GB", "TB"):
         if n < 999.5 or unit == "TB":
-            return f"{number(n, 0 if unit == 'Bytes' or n >= 100 else 1)} {tr(unit)}"
+            text = f"{number(n, 0 if unit == 'Bytes' or n >= 100 else 1)} {tr(unit)}"
+            return _own(text) if _mixed() else text
         n /= 1000
     return ""
 
@@ -247,7 +309,7 @@ def files(n: int, width: int = 0) -> str:
     """
     forms = [tr("{} Datei"), *tr("{} Dateien").split("|")]
     text = forms[min(int(KNOWN[current].form(n)), len(forms) - 1)].format(number(n).rjust(width))
-    return text.ljust(width + max(8, *(len(x) - 2 for x in forms))) if width else text
+    return column(text, width + max(8, *(cells(x) - 2 for x in forms))) if width else text
 
 
 def percent(x: float) -> str:

@@ -944,8 +944,10 @@ class Raender(Fenster):
         """Keine Seite hält das Fenster breiter als nötig; lange Beschriftungen werden gekürzt."""
         self.addCleanup(language.use, "de")
         need = lambda: self.window.measure(Gtk.Orientation.HORIZONTAL, -1)[0]
-        for code in ("de", "el", "hu", "pt_BR"):  # die mit den längsten Wörtern und Namen
+        self.addCleanup(Gtk.Widget.set_default_direction, Gtk.TextDirection.LTR)
+        for code in ("de", "el", "hu", "pt_BR", "ar", "th"):  # lange Wörter und Namen, gespiegelt, ohne Leerzeichen
             language.use(code)
+            widgets.localise()
             self.flow.restart()
             self.spin()
             self.assertLessEqual(need(), 360, code)
@@ -968,25 +970,40 @@ class Sprachwahl(Fenster):
         self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.tmp / "config"), "LANGUAGE": "de"}))
 
     def test_weitere_sprachen(self):
-        """Deutsch und Englisch stehen vorn, alle anderen in der Liste daneben. Der Knopf nennt die gewählte."""
-        more = lambda: next(x for x in self.widgets(Gtk.MenuButton) if "sprachen" in x.get_css_classes())
+        """Deutsch und Englisch stehen vorn, alle anderen in der Liste hinter dem Sprachsymbol. Der Knopf nennt die
+        gewählte. Arabische und persische Seiten sind gespiegelt.
+        """
+        button = lambda: next(x for x in self.widgets(Gtk.MenuButton) if "sprachen" in x.get_css_classes())
         self.assertEqual(list(self.page.languages), list(language.KNOWN))
-        self.assertEqual([b.get_label() for b in self.page.languages.values()][:3], ["Deutsch", "English", "Čeština"])
-        self.assertEqual((more().get_label(), "aktiv" in more().get_css_classes()), ("Weitere", False))
+        self.assertEqual([b.get_label() for b in self.page.languages.values()][:2], ["Deutsch", "English"])
+        icon = "rettungsanker-sprachen-symbolic"
+        self.assertTrue(Gtk.IconTheme.get_for_display(self.window.get_display()).has_icon(icon))
+        self.assertEqual((button().get_icon_name(), "aktiv" in button().get_css_classes()), (icon, False))
         for code in language.MORE:
             with self.subTest(code):
                 self.page.languages[code].set_active(True)
                 self.until(lambda c=code: self.title == language.table(c)["Was möchtest du tun?"])
                 self.assertEqual([c for c, b in self.page.languages.items() if b.get_active()], [code])
-                self.assertEqual((more().get_label(), language.preferred()), (language.MORE[code].name, code))
-                self.assertIn("aktiv", more().get_css_classes())
+                named = button().get_child()
+                self.assertEqual((named.get_icon_name(), named.get_label()), (icon, language.MORE[code].name))
+                self.assertEqual(language.preferred(), code)
+                self.assertIn("aktiv", button().get_css_classes())
+                way = Gtk.TextDirection.RTL if code in ("ar", "fa") else Gtk.TextDirection.LTR
+                self.assertEqual(self.page.get_direction(), way)
         self.page.languages["de"].set_active(True)
         self.until(lambda: self.title == "Was möchtest du tun?")
-        self.assertEqual((more().get_label(), language.preferred(), os.environ["LANGUAGE"]), ("Weitere", "de", "de"))
+        self.assertEqual((button().get_icon_name(), language.preferred(), os.environ["LANGUAGE"]), (icon, "de", "de"))
 
-    def test_uebung_auf_ukrainisch(self):
+    def test_uebung_auf_ukrainisch_und_arabisch(self):
         """Eine ganze Rettung mit anderen Schriftzeichen. Die Ordner heißen wie auf Englisch."""
-        self.page.languages["uk"].set_active(True)
+        for code in ("uk", "ar"):
+            with self.subTest(code):
+                self.page.languages[code].set_active(True)
+                self.rescued()
+                self.flow.home()
+                self.on(begin.StartPage)
+
+    def rescued(self):
         self.practise()
         page = self.selected()
         page.suggest()

@@ -226,7 +226,6 @@
 "Den ganzen Ablauf gefahrlos an einem künstlich beschädigten Laufwerk ausprobieren": "人工的に壊したドライブで、安全に一連の流れを試せます",
 "Bei einem defekten Laufwerk bitte nichts reparieren, formatieren oder „überprüfen“ lassen, auch nicht unter Windows. Das kann die Daten endgültig zerstören. Sind sie unersetzlich, ist ein Datenrettungslabor der sicherste Weg.": "故障しかけたドライブには、修復、フォーマット、「チェック」を一切実行しないでください。Windows の機能でも同じです。データが永久に失われることがあります。かけがえのないデータなら、データ復旧業者に依頼するのが最も安全です。",
 "Version {}": "バージョン {}",
-"Weitere": "その他",
 "Weitere Sprachen": "その他の言語",
 "_Abbrechen": "キャンセル(_C)",
 "_Schließen": "閉じる(_C)",

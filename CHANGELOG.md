@@ -38,13 +38,13 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 - Der Auswahlbaum lässt sich ganz mit der Tastatur bedienen. Die Laufwerkskarte nennt ihre Anteile in Worten und ist auch ohne Farben lesbar.
 - Auch in einer fortgesetzten Rettung lassen sich weitere Dateien auswählen, und nach dem Sichern eines Laufwerks lässt sich später noch eine Abbilddatei erzeugen.
 - Warnungen aus dem Vorgang stehen auch auf der Ergebnisseite.
-
 - Der Inhalt reicht auf jeder Seite links, rechts und unten bis kurz vor den Rand und nutzt auch ein großes Fenster aus.
 - Das Fenster lässt sich auf jeder Seite schmal ziehen. Bisher hielt die Auswahl es über 640 Punkte breit.
 
-### 20 weitere Sprachen
+### 27 weitere Sprachen
 
-- Dänisch, Finnisch, Französisch, Griechisch, Italienisch, Japanisch, Koreanisch, Niederländisch, Norwegisch, Polnisch, Portugiesisch, Rumänisch, Russisch, Schwedisch, Spanisch, Tschechisch, Türkisch, Ukrainisch, Ungarisch und vereinfachtes Chinesisch. Deutsch und Englisch bleiben die Hauptsprachen, die anderen stehen auf der Startseite daneben unter „Weitere“.
+- Arabisch, Bulgarisch, Dänisch, Finnisch, Französisch, Griechisch, Indonesisch, Italienisch, Japanisch, Koreanisch, Niederländisch, Norwegisch, Persisch, Polnisch, Portugiesisch, Rumänisch, Russisch, Schwedisch, Slowakisch, Spanisch, Thai, Tschechisch, Türkisch, Ukrainisch, Ungarisch, Vietnamesisch und vereinfachtes Chinesisch. Deutsch und Englisch bleiben die Hauptsprachen, die anderen stehen auf der Startseite daneben hinter dem Sprachsymbol.
+- Auf Arabisch und Persisch sind Fenster und Bericht gespiegelt.
 - Übersetzt sind Oberfläche, Befehlszeile, Berichte, Menüeintrag und Passwortfenster, samt Zahlen und Datumsangaben. Befehle und Ordner heißen dort wie auf Englisch.
 - Die neuen Übersetzungen sind maschinell entstanden und noch nicht von Muttersprachlern geprüft. Verbesserungen sind willkommen; wie das geht, steht im Handbuch.
 - **„Eigene Dateien vorschlagen“** findet sie auch unter den Namen, die Linux ihnen in diesen Sprachen gibt, etwa `Images` oder `Документы`, und die „Eigenen Dateien“ von Windows XP. Bisher blieben sie ohne Hinweis liegen.
@@ -104,14 +104,14 @@ Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos
 - `bericht` liest nur und geht deshalb auch, während eine Rettung läuft.
 - `geloescht` endet mit „Gelöscht: 3 Dateien“, und Dateizahlen haben Tausenderpunkte. Für Skripte bleibt der Aufbau von `bericht --json` gleich.
 - Reparierte Dateien behalten die Zugriffsrechte des Originals.
-- Auf Systemen in einer der 20 neuen Sprachen startet das Programm in dieser statt auf Englisch, auch auf der Befehlszeile.
+- Auf Systemen in einer der 27 neuen Sprachen startet das Programm in dieser statt auf Englisch, auch auf der Befehlszeile.
 - Eine zweite Abbilddatei im selben Ordner heißt `laufwerk (2).img` statt `laufwerk 2.img`.
 
 ### Unter der Haube
 
 - Viele Ideen stammen von [TestDisk und PhotoRec](https://www.cgsecurity.org/) und [GNU ddrescue](https://www.gnu.org/software/ddrescue/); der Quelltext ist eigener.
 - Oberfläche und Befehlszeile sind in überschaubare Teile zerlegt; gemeinsame Abläufe stehen nur noch im Kern.
-- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 406, dazu eine Prüfung jedes Pakets in seiner Distribution.
+- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 407, dazu eine Prüfung jedes Pakets in seiner Distribution.
 - Suche, Prüfung und Reparatur sind an rund 7.000 Dateien aus fremden Programmen erprobt.
 
 ## 1.6.1 – 28. Dezember 2026

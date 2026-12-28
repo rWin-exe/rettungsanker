@@ -226,7 +226,6 @@
 "Den ganzen Ablauf gefahrlos an einem künstlich beschädigten Laufwerk ausprobieren": "일부러 손상시킨 드라이브로 전체 과정을 안전하게 시험해 볼 수 있습니다",
 "Bei einem defekten Laufwerk bitte nichts reparieren, formatieren oder „überprüfen“ lassen, auch nicht unter Windows. Das kann die Daten endgültig zerstören. Sind sie unersetzlich, ist ein Datenrettungslabor der sicherste Weg.": "고장 나는 드라이브는 어떤 프로그램으로도 수리, 포맷, '검사'를 하지 마십시오. Windows의 기능도 마찬가지입니다. 데이터가 영구히 사라질 수 있습니다. 대체할 수 없는 데이터라면 데이터 복구 업체에 맡기는 것이 가장 안전합니다.",
 "Version {}": "버전 {}",
-"Weitere": "기타",
 "Weitere Sprachen": "기타 언어",
 "_Abbrechen": "취소(_C)",
 "_Schließen": "닫기(_C)",

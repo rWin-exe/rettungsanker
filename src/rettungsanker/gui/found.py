@@ -9,7 +9,7 @@ from gi.repository import Gdk, Gtk, Pango
 from ..fs.base import Node
 from ..language import size, tr
 from .rows import Rows
-from .widgets import clean, name_for_reader, titles_right
+from .widgets import clean, name_for_reader, show_start, titles_right
 
 
 class FoundList(Gtk.ScrolledWindow):
@@ -32,6 +32,7 @@ class FoundList(Gtk.ScrolledWindow):
         keys.connect("key-pressed", self._key)
         self.view.add_controller(keys)
         self.set_child(self.view)
+        show_start(self)
 
     # -- Spalten
     def _file_column(self) -> Gtk.ColumnViewColumn:

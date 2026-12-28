@@ -1534,7 +1534,7 @@ class Geloescht(Haertefall):
             r.rescue_files([(f"Gelöscht/{p}", n) for p, n in r.deleted_files()], Policy(retries=0))
             self.assertRegex(
                 r.session.db.execute("SELECT hinweis FROM dateien").fetchone()[0],
-                r"\d+% des Speicherplatzes sind neu vergeben",
+                r"\d,\d % des Speicherplatzes sind neu vergeben",
             )
 
     def test_verfaelschte_groesse_haengt_nicht(self):

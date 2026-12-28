@@ -116,7 +116,7 @@ class Recovery:
                 raise TargetError(tr("Den Ordner {} gibt es nicht. Ist das Ziellaufwerk eingehängt?", target))
             check = devices.check_target(target, drive, allow_same_bridge=allow_same_bridge)
             cls._check_unused(drive)
-            name = safe_name(tr("Rettung {} {}", source.name, time.strftime("%Y-%m-%d %H-%M")), True)
+            name = safe_name(language.named("Rettung {} {}", source.name, time.strftime("%Y-%m-%d %H-%M")), True)
             session = Session(free_name(target, name), create=True, observer=on_log)
         except BaseException:
             source.close()
@@ -302,7 +302,7 @@ class Recovery:
         from . import practice
 
         session = Session(
-            free_name(target, safe_name(tr("Übung {}", time.strftime("%Y-%m-%d %H-%M")), True)),
+            free_name(target, safe_name(language.named("Übung {}", time.strftime("%Y-%m-%d %H-%M")), True)),
             create=True,
             observer=on_log,
         )

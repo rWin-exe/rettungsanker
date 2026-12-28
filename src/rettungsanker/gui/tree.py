@@ -13,7 +13,7 @@ from ..fs.base import FileSystem, Listing
 from ..language import number, size, tr
 from .rows import Item, Rows
 from .selection import MIXED, OFF, ON, Entry, Selection
-from .widgets import clean, name_for_reader, titles_right
+from .widgets import clean, name_for_reader, show_start, titles_right
 from .worker import LATER, NOW, Worker
 
 TICKS = {OFF: "nicht angekreuzt", ON: "angekreuzt", MIXED: "teilweise angekreuzt"}
@@ -50,6 +50,7 @@ class SelectionTree(Gtk.ScrolledWindow):
         keys.connect("key-pressed", self._key)
         self.view.add_controller(keys)
         self.set_child(self.view)
+        show_start(self)
 
     # -- Spalten
     def _name_column(self) -> Gtk.ColumnViewColumn:
@@ -84,13 +85,14 @@ class SelectionTree(Gtk.ScrolledWindow):
             cell.get_child().set_list_row(None)
             self._cells.pop(cell, None)
 
-        return self._column(tr("Name"), setup, bind, unbind, expand=True, fixed_width=320)
+        return self._column(tr("Name"), setup, bind, unbind, expand=True, fixed_width=260)
 
     def _text_column(self, title: str, text: Callable[[Entry], str], right: bool, width: int) -> Gtk.ColumnViewColumn:
         def setup(_: Gtk.SignalListItemFactory, cell: Gtk.ColumnViewCell) -> None:
             cell.set_child(
                 Gtk.Label(
-                    xalign=1 if right else 0,
+                    xalign=0,
+                    halign=Gtk.Align.END if right else Gtk.Align.FILL,
                     ellipsize=Pango.EllipsizeMode.END,
                     css_classes=["numeric", "dim-label"] if right else ["dim-label"],
                 )
@@ -320,9 +322,12 @@ class SelectionTree(Gtk.ScrolledWindow):
             row.set_expanded(not row.get_expanded())
 
     def _key(self, _: Gtk.EventControllerKey, key: int, __: int, mask: Gdk.ModifierType) -> bool:
-        """Leertaste: ankreuzen. Pfeile: auf- und zuklappen wie in jedem Dateibaum. Buchstaben: zum nächsten passenden
-        Namen im selben Ordner
+        """Leertaste: ankreuzen. Pfeile: auf- und zuklappen wie in jedem Dateibaum, in einem gespiegelten Fenster
+        andersherum. Buchstaben: zum nächsten passenden Namen im selben Ordner
         """
+        deeper, back = (Gdk.KEY_Right, Gdk.KEY_KP_Right), (Gdk.KEY_Left, Gdk.KEY_KP_Left)
+        if self.get_direction() == Gtk.TextDirection.RTL:
+            deeper, back = back, deeper
         at = self._cursor.get_selected()
         row = self._cursor.get_selected_item()
         if row is None or mask & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK):
@@ -332,13 +337,13 @@ class SelectionTree(Gtk.ScrolledWindow):
             if isinstance(e, Entry):
                 self.toggle(e)
             return True
-        if key in (Gdk.KEY_Right, Gdk.KEY_KP_Right) and row.is_expandable():
+        if key in deeper and row.is_expandable():
             if row.get_expanded():
                 self._go(at + 1)
             else:
                 row.set_expanded(True)
             return True
-        if key in (Gdk.KEY_Left, Gdk.KEY_KP_Left):
+        if key in back:
             if row.get_expanded():
                 row.set_expanded(False)
             elif parent := row.get_parent():

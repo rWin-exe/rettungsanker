@@ -96,7 +96,8 @@ def lines(session: Record) -> list[Line]:
                     notes.insert(0, tr("{} fehlen", percent(missing / max(1, n))))
         else:
             kind = state
-        out.append(Line(path, kind, n, missing, "; ".join(notes), file))
+        about = "; ".join(notes) if language.isolating else language.plain("; ".join(notes))
+        out.append(Line(path, kind, n, missing, about, file))
     return out
 
 
@@ -175,8 +176,8 @@ STYLE = """
 *{box-sizing:border-box}body{margin:0;background:var(--fond);color:var(--text);font:16px/1.5 system-ui,sans-serif}
 main{max-width:1000px;margin:0 auto;padding:32px 20px 64px}h1{font-size:1.7rem;margin:0 0 4px}p{margin:.3em 0}.leise{color:var(--leise)}
 table{width:100%;border-collapse:collapse;background:var(--karte);border:1px solid var(--linie);border-radius:8px;overflow:hidden}
-td,th{padding:8px 12px;text-align:left;border-top:1px solid var(--linie);vertical-align:top}th{font-size:.85rem;color:var(--leise);border-top:0}
-.zahl{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.pfad{overflow-wrap:anywhere}
+td,th{padding:8px 12px;text-align:start;border-top:1px solid var(--linie);vertical-align:top}th{font-size:.85rem;color:var(--leise);border-top:0}
+.zahl{text-align:end;white-space:nowrap;font-variant-numeric:tabular-nums}.pfad{overflow-wrap:anywhere}
 .vollständig,.ergänzt{color:var(--gut)}.repariert{color:var(--blau)}.offen,.nur{color:var(--leise)}.beschädigt,.ungewiss{color:var(--warn)}.nicht{color:var(--rot)}
 input,select,button{font:inherit;padding:7px 10px;border:1px solid var(--linie);border-radius:6px;background:var(--karte);color:var(--text)}
 .filter{display:flex;gap:10px;flex-wrap:wrap;margin:28px 0 12px}.filter input{flex:1;min-width:220px}a{color:inherit}#m:not([hidden]){display:block;margin:14px auto;cursor:pointer}
@@ -187,9 +188,9 @@ SCRIPT = """
 const D=JSON.parse(document.getElementById('d').textContent),Z=D.zustaende,K=D.klassen,s=document.getElementById('s'),z=document.getElementById('z'),b=document.querySelector('#t tbody'),m=document.getElementById('m');
 let hits=[],shown=0;
 function row(r){const tr=document.createElement('tr'),c=['pfad','zahl',K[r[2]]].map(k=>{const td=tr.appendChild(document.createElement('td'));td.className=k;return td});
-const n=c[0].appendChild(document.createElement(r[4]?'a':'span'));n.textContent=r[0];if(r[4])n.href=(r[4]===1?D.ordner+'/'+r[0]:r[4]).split('/').map(encodeURIComponent).join('/');
+const n=c[0].appendChild(document.createElement(r[4]?'a':'bdi'));n.dir='auto';n.textContent=r[0];if(r[4])n.href=(r[4]===1?D.ordner+'/'+r[0]:r[4]).split('/').map(encodeURIComponent).join('/');
 if(r[3]){const x=c[0].appendChild(document.createElement('div'));x.className='leise';x.textContent=r[3]}c[1].textContent=r[1];c[2].textContent=Z[r[2]];return tr}
-function more(){b.append(...hits.slice(shown,shown+300).map(row));shown=Math.min(shown+300,hits.length);m.hidden=shown===hits.length;m.textContent=D.mehr.replace('{}',(hits.length-shown).toLocaleString(document.documentElement.lang))}
+function more(){b.append(...hits.slice(shown,shown+300).map(row));shown=Math.min(shown+300,hits.length);m.hidden=shown===hits.length;m.textContent=D.mehr.replace('{}',(hits.length-shown).toLocaleString(document.documentElement.lang+'-u-nu-latn'))}
 function find(){const q=s.value.toLowerCase();hits=D.dateien.filter(r=>(!z.value||Z[r[2]]===z.value)&&(!q||(r[0]+' '+r[3]).toLowerCase().includes(q)));shown=0;b.replaceChildren();more()}
 s.oninput=z.onchange=find;m.onclick=more;find()
 """
@@ -229,8 +230,9 @@ def page(session: Record, items: list[Line] | None = None) -> str:
         ensure_ascii=False,
         separators=(",", ":"),
     ).replace("<", "\\u003c")
-    return f"""<!DOCTYPE html><html lang="{language.current.replace("_", "-")}"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{tr("Rettungsbericht")}</title><style>{STYLE}</style>
-<main><h1>{tr("Rettungsbericht")}</h1><p class="leise">{e(str(session.get("quelle", tr("unbekanntes Laufwerk"))))} · {time.strftime(tr("%d.%m.%Y, %H:%M Uhr"))}</p>{unfinished}<br>
+    way = ' dir="rtl"' if language.KNOWN[language.current].leftwards else ""
+    return f"""<!DOCTYPE html><html lang="{language.current.replace("_", "-")}"{way}><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{tr("Rettungsbericht")}</title><style>{STYLE}</style>
+<main><h1>{tr("Rettungsbericht")}</h1><p class="leise"><bdi>{e(str(session.get("quelle", tr("unbekanntes Laufwerk"))))}</bdi> · {time.strftime(tr("%d.%m.%Y, %H:%M Uhr"))}</p>{unfinished}<br>
 <table><tr><th>{tr("Zustand")}</th><th class="zahl">{tr("Dateien")}</th><th class="zahl">{tr("Größe")}</th><th>{tr("Bedeutung")}</th></tr>{head}</table>
 <div class="filter"><input id="s" placeholder="{tr("Datei suchen …")}" aria-label="{tr("Datei suchen")}"><select id="z" aria-label="{tr("Zustand")}"><option value="">{tr("alle Zustände")}</option>{options}</select></div>
 <table id="t"><thead><tr><th>{tr("Datei")}</th><th class="zahl">{tr("Größe")}</th><th>{tr("Zustand")}</th></tr></thead><tbody></tbody></table>
@@ -315,8 +317,10 @@ def target(session: Record, ext: str = "html") -> Path:
 
 def write(session: Record) -> Path:
     """Beide Berichte im Sitzungsordner ablegen (frühere eigene Berichte werden ersetzt)."""
-    items = lines(session)
-    for path, content in ((target(session, "txt"), text(session, items)), (target(session), page(session, items))):
+    with language.isolated():
+        items = lines(session)
+        both = (target(session, "txt"), text(session, items)), (target(session), page(session, items))
+    for path, content in both:
         # während einer Rettung kann jemand den alten gerade offen haben, und ein zweiter kann entstehen
         draft = session.folder / f".bericht-{os.getpid()}-{threading.get_ident()}"
         try:

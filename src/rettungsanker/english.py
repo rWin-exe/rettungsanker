@@ -311,7 +311,6 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
         "Please do not let anything repair, format or “check” a failing drive, not even Windows. That can destroy the data for good. If it is irreplaceable, a data recovery lab is the safest option.",
 
     "Version {}": "Version {}",
-    "Weitere": "More",
     "Weitere Sprachen": "More languages",
     # ---- Oberfläche: Knöpfe
     "_Abbrechen": "_Cancel",

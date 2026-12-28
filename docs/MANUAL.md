@@ -91,7 +91,7 @@ rettungsanker check    *.png *.zip
 
 ## Language
 
-The program follows your system. You can switch at the bottom left of the start page: to German, to English or, under “More”, to one of 20 other languages. This then also applies to the command line and the next time you start the program. `--language fr` changes a single call only, and `--help` lists all codes. If your system's language is not available here, the program speaks English.
+The program follows your system. You can switch at the bottom left of the start page: to German, to English or, with the language symbol next to them, to one of 27 other languages. This then also applies to the command line and the next time you start the program. `--language fr` changes a single call only, and `--help` lists all codes. If your system's language is not available here, the program speaks English.
 
 Commands and options have a German and an English name, for example `retten --ziel` and `recover --target`. Both always work, so scripts run everywhere. A recovery folder keeps the names of the language it was created in, even if you resume it in another one later. In the other languages, commands and folders have the same names as in English. Notes on individual files that are already in the report stay in the earlier language as well.
 

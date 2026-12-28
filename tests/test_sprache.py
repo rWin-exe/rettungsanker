@@ -316,11 +316,13 @@ class WeitereSprachen(Englisch):
             for de, text in table.items():
                 with self.subTest(code=code, text=de):
                     en, n = TEXTS[de], len(fields(de))
-                    for form in text.split("|"):
+                    for i, form in enumerate(text.split("|")):
                         given = fields(form)
+                        if code == "ar" and not given and (de == "{} Datei" or de == "{} Dateien" and i == 0):
+                            continue  # eine und zwei Dateien nennt Arabisch ohne Ziffer
                         self.assertEqual(sorted(given), [str(i) for i in range(n)] if any(given) else [""] * n)
                         form.format(*range(n))
-                    self.assertEqual("|" in text, "|" in en or de == "{} Dateien" and code in self.THREE)
+                    self.assertEqual("|" in text, "|" in en or de == "{} Dateien" and code in self.FORMS)
                     self.assertEqual(text.count("_"), en.count("_"), "Taste")
                     self.assertEqual(text.count("\n"), en.count("\n"))
                     around = lambda s: (s[: len(s) - len(s.lstrip())], s[len(s.rstrip()) :])
@@ -334,15 +336,23 @@ class WeitereSprachen(Englisch):
                         [x for x in fixed if x not in text], [], "Befehle und Ordner heißen überall gleich"
                     )
 
-    THREE = {"cs": (1, 2, 5), "pl": (1, 22, 12), "ro": (1, 12, 20), "ru": (21, 2, 11), "uk": (1, 34, 14)}
+    FORMS = {  # je eine Zahl für jede Form
+        "cs": (1, 2, 5),
+        "pl": (1, 22, 12),
+        "ro": (1, 12, 20),
+        "ru": (21, 2, 11),
+        "uk": (1, 34, 14),
+        "sk": (1, 4, 5),
+        "ar": (1, 2, 103, 11, 100),
+    }
 
     def test_mehrzahl(self):
-        """Polnisch, Russisch und andere haben mehr als zwei Formen, Japanisch gar keine."""
+        """Polnisch, Russisch und andere haben mehr als zwei Formen, Arabisch fünf und Japanisch gar keine."""
         for code in language.MORE:
             language.use(code)
             forms = [language.table(code)["{} Datei"], *language.table(code)["{} Dateien"].split("|")]
-            self.assertEqual(len(forms), 3 if code in self.THREE else 2, code)
-            for n, form in zip(self.THREE.get(code, (1, 2)), forms):
+            self.assertEqual(len(forms), len(self.FORMS.get(code, "12")), code)
+            for n, form in zip(self.FORMS.get(code, (1, 2)), forms):
                 self.assertEqual(language.files(n), form.format(n), (code, n))
         language.use("fr")
         self.assertEqual(language.files(0), language.table("fr")["{} Datei"].format(0))
@@ -369,6 +379,7 @@ class WeitereSprachen(Englisch):
             language.use(code)
             self.assertEqual(language.capitals(text), want)
         self.assertEqual([language.column(x, 6) for x in ("ab", "完全", "zu lang")], ["ab    ", "完全  ", "zu lang"])
+        self.assertEqual([language.cells(x) for x in ("ที่", "می\u200cشود", "ملفًا")], [1, 5, 4])
 
     def test_zahlen(self):
         for code, want in (
@@ -404,7 +415,8 @@ class WeitereSprachen(Englisch):
                     page = report.write(s)
                     self.assertEqual(page, folder / "REPORT.html")
                     html, own = page.read_text(encoding="utf-8"), language.table(lang)
-                    self.assertIn(f'<html lang="{lang.replace("_", "-")}">', html)
+                    way = ' dir="rtl"' if lang in ("ar", "fa") else ""
+                    self.assertIn(f'<html lang="{lang.replace("_", "-")}"{way}>', html)
                     for word in ("Rettungsbericht", "vollständig", "repariert"):
                         self.assertIn(own[word], html)
 
@@ -423,6 +435,37 @@ class WeitereSprachen(Englisch):
                 self.assertEqual(fs.label, "PRACTICE")
             source.close()
             image.unlink()
+
+    def test_schreibrichtung(self):
+        """Ein Pfad mitten im arabischen Satz behält seine eigene Richtung. In Namen, im Terminal und in den Daten für
+        andere Programme stehen dafür nie unsichtbare Zeichen.
+        """
+        hidden = re.compile("[\u2066-\u2069]")
+        self.assertEqual([x for c in language.MORE for x in language.table(c).values() if hidden.search(x)], [])
+        shown = lambda: language.tr("Den Ordner {} gibt es nicht. Ist das Ziellaufwerk eingehängt?", "/dev/x")
+        for code, marked in (("ar", True), ("fa", True), ("ru", False)):
+            language.use(code)
+            self.assertNotRegex(shown(), hidden)
+            with language.isolated():
+                self.assertEqual("\u2068/dev/x\u2069" in shown(), marked, code)
+                self.assertNotRegex(language.named("Rettung {} {}", "SSD", "2026"), hidden)
+                self.assertNotRegex(language.tr("{} von {} Dateien sind benutzbar.", 1, 2), hidden)
+            self.assertFalse(language.isolating)
+        language.use("ar")
+        with language.isolated():
+            recovery = Recovery.practice(self.tmp, slow=False)
+            folder = recovery.session.folder
+            recovery.session.log(shown(), "warnung")
+            recovery.close()
+        self.assertNotRegex(str(folder), hidden)
+        self.assertRegex(folder.name, r"^Practice \d{4}")
+        with Session(folder) as s:
+            s.db.execute(
+                "INSERT INTO dateien (pfad, zustand, groesse, hinweis) VALUES ('a', 'beschädigt', 1, ?)",
+                (f"{language.ISOLATE}x{language.END}",),
+            )
+            self.assertNotRegex(report.json_text(s) + report.csv_text(s), hidden)
+            self.assertRegex(report.write(s).read_text(encoding="utf-8"), hidden)
 
     def test_ohne_tabelle_auf_englisch(self):
         with mock.patch.object(language, "table", lambda code: {}):

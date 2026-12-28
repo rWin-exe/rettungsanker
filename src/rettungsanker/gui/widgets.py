@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango
 
-from .. import APP_NAME
+from .. import APP_NAME, language
 from ..language import percent, tr
 
 if TYPE_CHECKING:
@@ -54,6 +54,15 @@ def load_css() -> None:
 def clean(text: str) -> str:
     """Namen alter Systeme sind nicht immer gültiges UTF-8, und nur das zeigt GTK an."""
     return text.encode("utf-8", "replace").decode()
+
+
+def localise() -> None:
+    """GTK auf die eingestellte Sprache bringen: seine eigenen Texte und die Schreibrichtung. Arabische und persische Seiten
+    sind gespiegelt.
+    """
+    language.localise()
+    leftwards = language.KNOWN[language.current].leftwards
+    Gtk.Widget.set_default_direction(Gtk.TextDirection.RTL if leftwards else Gtk.TextDirection.LTR)
 
 
 def name_for_reader(w: Gtk.Widget, text: str) -> None:
@@ -222,6 +231,19 @@ def titles_right(w: Gtk.Widget, *titles: str) -> None:
         child = child.get_next_sibling()
 
 
+def show_start(w: Gtk.ScrolledWindow) -> None:
+    """Passt der Inhalt nicht in die Breite, soll sein Anfang zu sehen sein. In einem gespiegelten Fenster steht der ganz
+    rechts, GTK zeigt aber immer zuerst die linke Seite.
+    """
+
+    def scroll(a: Gtk.Adjustment) -> bool:
+        a.set_value(a.get_upper() - a.get_page_size())
+        return False
+
+    if w.get_direction() == Gtk.TextDirection.RTL:  # erst danach, denn mitten im Anordnen bliebe es ohne Wirkung
+        w.get_hadjustment().connect("changed", lambda a: GLib.idle_add(scroll, a))
+
+
 EDGE = 24  # so weit bleibt der Inhalt überall vom Rand weg
 WIDEST = 1200  # breiter wird er auch in einem großen Fenster nicht
 
@@ -387,9 +409,11 @@ class BlockMapView(Gtk.Widget):
     def do_snapshot(self, s: Gtk.Snapshot) -> None:
         n, step = self.cells, CELL + GAP
         columns, known = n // LINES, self.data.tolist()
+        mirrored = self.get_direction() == Gtk.TextDirection.RTL
         for i in range(n):
             ok, bad, _ = known[i * len(known) // n] if known else (0, 0, 0)
-            draw_cell(self, s, i % columns * step, i // columns * step, ok, bad)
+            x = i % columns * step
+            draw_cell(self, s, self.get_width() - CELL - x if mirrored else x, i // columns * step, ok, bad)
 
 
 class Swatch(Gtk.Widget):

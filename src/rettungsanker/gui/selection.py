@@ -21,7 +21,9 @@ OWN = frozenset(
     for name in """
 Desktop|Documents|Downloads|Music|Pictures|Videos|Movies|Photos|OneDrive|DCIM
 Schreibtisch|Dokumente|Musik|Bilder|Filme|Fotos
+Destop|Dokumen|Unduhan|Gambar
 Plocha|Dokumenty|Stažené|Hudba|Obrázky|Videa|Filmy|Fotografie|Fotky
+Stiahnuté|Prevzaté
 Skrivebord|Dokumenter|Hentet|Hentede filer|Overførsler|Billeder|Videoklip|Videoer|Film
 Escritorio|Documentos|Descargas|Música|Imágenes|Vídeos|Películas
 Bureau|Téléchargements|Musique|Images|Vidéos|Films
@@ -34,10 +36,15 @@ Pulpit|Pobrane|Muzyka|Obrazy|Wideo|Zdjęcia
 Birou|Documente|Descărcări|Muzică|Imagini|Poze|Filme|Fotografii
 Työpöytä|Asiakirjat|Lataukset|Musiikki|Kuvat|Videot|Elokuvat|Valokuvat
 Skrivbord|Dokument|Hämtningar|Hämtat|Foton
+Màn hình nền|Tài liệu|Bản tải về|Tải về|Nhạc|Ảnh|Hình ảnh|Phim|Ảnh chụp
 Masaüstü|Belgeler|İndirilenler|Müzik|Resimler|Videolar|Filmler|Fotoğraflar
 Επιφάνεια εργασίας|Έγγραφα|Λήψεις|Μουσική|Εικόνες|Βίντεο|Ταινίες|Φωτογραφίες
+Плот|Работен плот|Документи|Свалени|Изтеглени|Музика|Видео|Филми|Снимки
 Рабочий стол|Документы|Загрузки|Музыка|Изображения|Видео|Фильмы|Фотографии|Фото
 Стільниця|Робочий стіл|Документи|Завантаження|Завантажене|Музика|Зображення|Картинки|Відео|Фільми|Фотографії
+سطح المكتب|المستندات|الوثائق|وثائق|التنزيلات|تنزيلات|الموسيقى|الصور|الفيديو|الفيديوهات|مقاطع الفيديو|الأفلام
+میزکار|رومیزی|اسناد|سندها|بارگیری‌ها|دریافت‌ها|موسیقی|آهنگ‌ها|تصویرها|تصاویر|نگاره‌ها|ویدئوها|ویدیوها|ویدیو|فیلم‌ها|عکس‌ها|میز‌کار
+พื้นโต๊ะ|เอกสาร|ดาวน์โหลด|ดนตรี|เพลง|รูปภาพ|วีดิทัศน์|วิดีโอ|ภาพยนตร์|ภาพถ่าย
 桌面|文档|下载|音乐|图片|视频|电影|照片
 デスクトップ|ドキュメント|書類|ダウンロード|音楽|ミュージック|画像|ピクチャ|ビデオ|動画|映画|写真
 바탕화면|문서|다운로드|음악|사진|비디오|동영상|영화

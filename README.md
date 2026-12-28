@@ -26,7 +26,7 @@
 - **Kopien nutzen:** Lücken aus identischen Kopien oder einer alten Sicherung füllen.
 - **Ehrlicher Bericht:** Für jede Datei steht fest, ob sie original, ergänzt, repariert oder beschädigt ist. Er lässt sich schon während der Rettung ansehen.
 - **Meldungen:** Der Desktop sagt Bescheid, wenn eine Rettung fertig ist oder das Laufwerk ausfällt.
-- **Deutsch, Englisch und 20 weitere Sprachen,** darunter Französisch, Spanisch, Italienisch, Polnisch, Türkisch, Ukrainisch, Chinesisch und Japanisch. Die Sprache richtet sich nach dem System und lässt sich auf der Startseite umschalten.
+- **Deutsch, Englisch und 27 weitere Sprachen,** darunter Spanisch, Französisch, Italienisch, Polnisch, Türkisch, Ukrainisch, Arabisch, Chinesisch und Japanisch. Die Sprache richtet sich nach dem System und lässt sich auf der Startseite umschalten.
 
 ## Installation
 

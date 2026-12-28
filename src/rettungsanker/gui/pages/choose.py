@@ -8,7 +8,7 @@ from gi.repository import Adw, Gtk
 
 from ...core.recovery import Opened
 from ...fs.base import FileSystem, Node
-from ...language import files, number, size, tr
+from ...language import files, joined, number, size, tr
 from ..found import FoundList
 from ..state import Findings
 from ..tree import SelectionTree
@@ -113,7 +113,7 @@ class DiagnosisPage(Page):
             add(tr("Betriebsstunden"), number(f.health.hours))
         for i, x in enumerate(f.partitions, 1):
             kind = x.fs.kind if x.fs else tr("nicht lesbar ({})", x.reason)
-            add(tr("Partition {}", i), " · ".join(filter(None, (size(x.volume.size), kind, x.name))))
+            add(tr("Partition {}", i), joined(size(x.volume.size), kind, x.name))
         return more
 
 

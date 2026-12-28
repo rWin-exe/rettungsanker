@@ -10,7 +10,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from .. import APP_ID, APP_NAME, __version__, language
 from ..language import tr
 from .flow import Flow
-from .widgets import load_css
+from .widgets import load_css, localise
 from .worker import collect_here
 
 # beim Start aus dem Programmordner ist das Symbol noch nicht eingerichtet
@@ -22,7 +22,8 @@ NEWS = "stand"  # Kennung der Meldung: Die nächste ersetzt sie
 def prepare() -> None:
     """Farben, Symbole und Sprache einrichten; einmal vor dem ersten Fenster"""
     collect_here()
-    language.localise()
+    language.isolating = True
+    localise()
     load_css()
     Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(ICONS))
 

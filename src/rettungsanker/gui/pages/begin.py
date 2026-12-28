@@ -12,10 +12,24 @@ from ... import APP_ID, __version__, language
 from ...core import devices
 from ...core.blockmap import mapfile_next_to
 from ...errors import RettungError
-from ...language import tr
+from ...language import joined, tr
 from .. import recent
 from ..state import Origin
-from ..widgets import Door, Page, add_door, choice, doors, label, listing, notice, repeat, row, tag
+from ..widgets import (
+    Door,
+    Page,
+    add_door,
+    choice,
+    doors,
+    label,
+    listing,
+    localise,
+    name_for_reader,
+    notice,
+    repeat,
+    row,
+    tag,
+)
 
 if TYPE_CHECKING:
     from ..flow import Flow
@@ -89,31 +103,37 @@ class StartPage(Page):
         return box
 
     def _more_languages(self) -> Gtk.MenuButton:
-        """Alle auf einen Blick, in zwei Spalten; jede nennt sich selbst, denn wer sie sucht, liest vielleicht nur sie."""
+        """Alle auf einen Blick, in drei Spalten; jede nennt sich selbst, denn wer sie sucht, liest vielleicht nur sie.
+        Aus demselben Grund trägt der Knopf ein Zeichen statt eines Worts.
+        """
         grid = Gtk.Grid(row_spacing=2, column_spacing=6)
         first: Gtk.CheckButton | None = None
-        rows = -(-len(language.MORE) // 2)
+        rows = -(-len(language.MORE) // 3)
         for i, (code, more) in enumerate(language.MORE.items()):
             b = Gtk.CheckButton(label=more.name, group=first, active=code == language.current)
             first = first or b
             b.connect("toggled", self._speak, code)
             grid.attach(b, i // rows, i % rows, 1, 1)
             self.languages[code] = b
-        chosen = language.MORE.get(language.current)
-        return Gtk.MenuButton(
-            label=chosen.name if chosen else tr("Weitere"),
-            always_show_arrow=True,
+        icon, chosen = "rettungsanker-sprachen-symbolic", language.MORE.get(language.current)
+        b = Gtk.MenuButton(
             can_shrink=True,
             direction=Gtk.ArrowType.UP,
             popover=Gtk.Popover(child=grid),
             tooltip_text=tr("Weitere Sprachen"),
             css_classes=["sprachen", *(["aktiv"] if chosen else [])],
         )
+        if chosen:
+            b.set_child(Adw.ButtonContent(icon_name=icon, label=chosen.name, can_shrink=True))
+        else:
+            b.set_icon_name(icon)
+        name_for_reader(b, ": ".join(filter(None, (tr("Weitere Sprachen"), chosen and chosen.name))))
+        return b
 
     def _speak(self, b: Gtk.ToggleButton | Gtk.CheckButton, code: str) -> None:
         if b.get_active():
             language.choose(code)
-            language.localise()
+            localise()
             self.flow.restart()
 
 
@@ -207,7 +227,7 @@ class DrivePage(Page):
         r = row(
             "drive-removable-media-symbolic" if d.bus == "usb" else "drive-harddisk-symbolic",
             d.name,
-            " · ".join(filter(None, about)),
+            joined(*about),
         )
         if d.system:
             r.add_suffix(tag(tr("dieses System")))

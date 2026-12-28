@@ -18,7 +18,7 @@ import numpy as np
 
 from .. import native
 from ..core.gaps import Gap, clip, normalize, overlaps, total
-from ..language import tr
+from ..language import percent, tr
 from ..native import JpegChunk
 from . import NotRepairable, Result
 
@@ -709,7 +709,7 @@ def repair(data: bytes, gaps: list[Gap], name: str, donors: Callable[[], Sequenc
     a = _Assembler(j, gaps)
     a.assemble()
     coef, lost = a.coefficients()
-    notes = [tr("{} Lücke(n), {} der Bildfläche überblendet", len(inside), f"{lost:.1%}")]
+    notes = [tr("{} Lücke(n), {} der Bildfläche überblendet", len(inside), percent(lost))]
     if borrowed:
         notes.append(tr("Dateikopf von „{}“ übernommen; Bildhöhe und Farben bitte prüfen", borrowed))
     return Result(j.write(coef), "Bild (JPEG)", notes, lost)
