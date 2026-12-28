@@ -339,7 +339,7 @@ class Main(Gtk.Box):
                     " · ".join(
                         x
                         for x in (
-                            report.size(d.size),
+                            language.size(d.size),
                             "SSD" if d.ssd else tr("Festplatte"),
                             "USB" if d.bus == "usb" else tr("eingebaut"),
                             kinds,
@@ -481,7 +481,9 @@ class Main(Gtk.Box):
         for folder, title in [*found.items(), (Path.home(), tr("Persönlicher Ordner auf diesem Rechner"))]:
             try:
                 check = devices.check_target(folder, drive)
-                out.append((folder, title, " ".join([tr("{} frei.", report.size(check.free)), *check.warnings]), True))
+                out.append(
+                    (folder, title, " ".join([tr("{} frei.", language.size(check.free)), *check.warnings]), True)
+                )
             except (SafetyError, OSError) as e:
                 out.append((folder, title, str(e), False))
         return out
@@ -649,7 +651,7 @@ class Main(Gtk.Box):
         ]
         lines += [tr("Betriebsstunden: {}", health.hours)] if health.hours else []
         lines += [
-            f"Partition: {report.size(v.size)} {fs.kind if fs else tr('{} (nicht lesbar)', tr(v.kind))} {v.label}"
+            f"Partition: {language.size(v.size)} {fs.kind if fs else tr('{} (nicht lesbar)', tr(v.kind))} {v.label}"
             for v, fs in volumes
         ]
         more.add(label("\n".join(lines), "leise", select=True))
@@ -673,7 +675,7 @@ class Main(Gtk.Box):
         if len(usable) > 1:
             choice = Gtk.ComboBoxText()
             for v, fs in usable:
-                choice.append_text(f"{v.label or fs.kind} ({report.size(v.size)})")
+                choice.append_text(f"{v.label or fs.kind} ({language.size(v.size)})")
             choice.set_active(next((i for i, (_, fs) in enumerate(usable) if fs is r.fs), 0))
             choice.connect("changed", lambda c: self._load(usable[c.get_active()][1]))
             bar.pack_start(choice, False, False, 0)
@@ -721,7 +723,7 @@ class Main(Gtk.Box):
             if model
             else None
         )
-        about = tr("{} Dateien, {}", number(files), report.size(size)) + (
+        about = tr("{} Dateien, {}", number(files), language.size(size)) + (
             "" if whole else " " + tr("(wird noch gezählt)")
         )
         self.summary.set_text(f"{about} – {spoken(seconds)}")
@@ -749,7 +751,7 @@ class Main(Gtk.Box):
         )
         store = Gtk.ListStore(bool, str, str, int)
         for i, (path, n) in enumerate(found[:200000]):
-            store.append([False, path, report.size(n.size), i])
+            store.append([False, path, language.size(n.size), i])
         shown = store.filter_new()
         entry = Gtk.SearchEntry(placeholder_text=tr("Name oder Endung suchen, z. B. .jpg"))
         shown.set_visible_func(lambda m, it, _: entry.get_text().casefold() in m[it][1].casefold())
@@ -831,7 +833,7 @@ class Main(Gtk.Box):
             tr("Ganzes Laufwerk sichern?"),
             tr(
                 "Es werden bis zu {} gelesen und auf dem Ziel gespeichert. Bei schwer beschädigten Laufwerken kann das sehr lange dauern; anhalten und später fortsetzen geht jederzeit.",
-                report.size(r.reader.size),
+                language.size(r.reader.size),
             ),
             tr("Starten"),
         ):
@@ -844,10 +846,10 @@ class Main(Gtk.Box):
 
         def show(p: Reading) -> None:
             parts = [
-                tr("{} von {}", report.size(p.done), report.size(p.total)),
-                tr("{} je Sekunde", report.size(p.speed)) if p.speed else "",
+                tr("{} von {}", language.size(p.done), language.size(p.total)),
+                tr("{} je Sekunde", language.size(p.speed)) if p.speed else "",
                 tr("noch {}", spoken(p.remaining)) if p.remaining and p.remaining > 5 else "",
-                tr("{} unlesbar", report.size(p.bad)) if p.bad else "",
+                tr("{} unlesbar", language.size(p.bad)) if p.bad else "",
             ]
             GLib.idle_add(self._reading, p.phase, p.done / max(1, p.total), ", ".join(x for x in parts if x))
 
@@ -867,8 +869,8 @@ class Main(Gtk.Box):
             tr("Das Laufwerk ist gesichert"),
             tr(
                 "{} gelesen, {} waren unlesbar. Du kannst das alte Laufwerk jetzt abstecken.",
-                report.size(r.reader.map.ok * 4096),
-                report.size(r.reader.map.bad * 4096),
+                language.size(r.reader.map.ok * 4096),
+                language.size(r.reader.map.bad * 4096),
             ),
         )
         if any(fs is not None for _, fs in self.volumes):
@@ -922,7 +924,7 @@ class Main(Gtk.Box):
                 self._reading,
                 tr("Abbild wird geschrieben"),
                 i / max(1, n),
-                tr("{} von {}", report.size(i), report.size(n)),
+                tr("{} von {}", language.size(i), language.size(n)),
             )
             self._job(
                 lambda: r.export(target, step),
@@ -930,7 +932,7 @@ class Main(Gtk.Box):
                     self._image_done(None),
                     self.tell(
                         tr("Abbild gespeichert"),
-                        tr("{}\n{} fehlen, siehe {}.", target, report.size(n), target.with_suffix(".mapfile").name),
+                        tr("{}\n{} fehlen, siehe {}.", target, language.size(n), target.with_suffix(".mapfile").name),
                     ),
                 ),
                 lambda text: (
@@ -945,7 +947,7 @@ class Main(Gtk.Box):
         step = lambda i, n: GLib.idle_add(
             lambda: (
                 (
-                    self.phase.set_text(tr("{} von {} durchsucht", report.size(i), report.size(n))),
+                    self.phase.set_text(tr("{} von {} durchsucht", language.size(i), language.size(n))),
                     self.bar.set_fraction(i / max(1, n)),
                 )[0]
                 and False
@@ -1015,8 +1017,8 @@ class Main(Gtk.Box):
             tr("Angehalten"),
             tr(
                 "{} von {} sind gesichert. Du kannst jederzeit an derselben Stelle weitermachen.",
-                report.size(r.reader.map.ok * 4096),
-                report.size(r.reader.size),
+                language.size(r.reader.map.ok * 4096),
+                language.size(r.reader.size),
             ),
         )
         p.body.pack_start(
@@ -1122,7 +1124,7 @@ class Main(Gtk.Box):
         self.bar.set_fraction(min(1.0, done / total) if total and round_ <= 1 else 1.0 if total else 0.0)
         self.current.set_text(current)
         self.remaining.set_text(
-            tr("{} von {}", report.size(done), report.size(total))
+            tr("{} von {}", language.size(done), language.size(total))
             + (f", {tr('noch {}', spoken(remaining))}" if remaining and remaining > 5 else "")
         )
         for key, value in (
@@ -1157,7 +1159,7 @@ class Main(Gtk.Box):
         for y, (state, n, size) in enumerate(parts):
             grid.attach(add_class(label(number(n), xalign=1.0), "abschnitt"), 0, y, 1, 1)
             grid.attach(label(tr(state), "abschnitt", *([kinds[state]] if state in kinds else [])), 1, y, 1, 1)
-            grid.attach(label(report.size(size), "leise", xalign=1.0), 2, y, 1, 1)
+            grid.attach(label(language.size(size), "leise", xalign=1.0), 2, y, 1, 1)
             grid.attach(label(report.meaning(r.session, state), "leise", width=60), 3, y, 1, 1)
         p.body.pack_start(grid, False, False, 0)
         folder, page = r.session.folder, report.target(r.session)

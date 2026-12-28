@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from .. import language
 from ..errors import Cancelled, RettungError, SafetyError, SourceGone, TargetError
 from ..fs import open_fs
 from ..fs.base import FileSystem, Node
@@ -46,7 +47,7 @@ class Recovery:
         size = source.size if source else int(session.get("groesse") or 0)
         if not size:
             raise RettungError(tr("Die Sitzung enthält noch keine Angaben zum Laufwerk."))
-        self.reader = Reader(source, session.folder, session.db, size, self._tick, self._waiting)
+        self.reader = Reader(source, session.folder, session.db, size, self.tick, self._waiting)
         if isinstance(source, DeviceSource):
             source.on_return = self._returned
         self.fs: FileSystem | None = None
@@ -318,7 +319,8 @@ class Recovery:
         """Vor einem neuen Vorgang aufrufen. Nicht erst in dessen Thread, sonst ginge ein sehr frühes Anhalten verloren."""
         self._stop = False
 
-    def _tick(self) -> None:
+    def tick(self) -> None:
+        """Zwischen zwei Arbeitsschritten aufrufen: Hier wirkt stop(), und das Ziellaufwerk wird überwacht."""
         if self._stop:
             raise Cancelled
         if self._target and time.monotonic() - self._checked > WATCH:
@@ -462,14 +464,14 @@ class Recovery:
 
     # -- Dateisystem
     def volumes(self) -> list[Volume]:
-        found = self._found = find_volumes(self.reader, self._tick)
+        found = self._found = find_volumes(self.reader, self.tick)
         lost = max((v.start + v.size for v in found), default=0) - self.reader.size
         if lost > 1 << 20 and not self._short:
             self._short = True
             self.session.log(
                 tr(
                     "Das Abbild ist unvollständig, am Ende fehlen etwa {}. Dateien, die dort lagen, behalten Lücken.",
-                    report.size(lost),
+                    language.size(lost),
                 ),
                 "warnung",
             )
@@ -502,7 +504,7 @@ class Recovery:
         """
         fs = fs or self.fs or self.reopen_volume()
         out: dict[str, Node] = {}
-        for folder, n in fs.deleted(self._tick):
+        for folder, n in fs.deleted(self.tick):
             out[next(p for p in numbered(f"{folder}/{n.name}".lstrip("/")) if p not in out)] = n
         return sorted(out.items(), key=lambda x: x[0].casefold())
 
@@ -538,6 +540,10 @@ class Recovery:
         self, paths: Iterable[str], minutes: float, on_progress: Callable[[Progress], None] = lambda p: None
     ) -> int:
         """Wenige wichtige Dateien immer wieder lesen. -> nachgeholte Stücke"""
+        paths = list(paths)
+        known = {p for (p,) in self.session.db.execute("SELECT pfad FROM dateien")}
+        if unknown := [p for p in paths if p not in known]:
+            raise RettungError(tr("Steht nicht im Bericht dieser Rettung: {}", ", ".join(unknown)))
         self.guard()
         try:
             return FileRescue(self.session, self.reader, self._current(), on_progress=on_progress).focus(paths, minutes)
@@ -604,8 +610,8 @@ class Recovery:
             self.session.log(
                 tr(
                     "Die Suche liest bis zu {} und legt alles, was nicht leer ist, auf dem Ziel ab. Dort sind nur {} frei; sie hält rechtzeitig an.",
-                    report.size(need),
-                    report.size(free),
+                    language.size(need),
+                    language.size(free),
                 ),
                 "warnung",
             )
@@ -614,9 +620,9 @@ class Recovery:
         r = FileRescue(self.session, self.reader, fs, policy=Policy(retries=1), on_progress=on_progress)
         count = r.add_finds(
             as_file(f, self.session.tr)
-            for f in search(self.reader, areas, kinds=kinds, tick=self._tick, on_step=on_step)
+            for f in search(self.reader, areas, kinds=kinds, tick=self.tick, on_step=on_step)
         )
-        self.session.log(tr("Suche ohne Verzeichnis: {} gefunden", report.files(count)))
+        self.session.log(tr("Suche ohne Verzeichnis: {} gefunden", language.files(count)))
         r.run()
         self._job(None)
         return count
@@ -666,14 +672,14 @@ class Recovery:
                 raise SafetyError(
                     tr(
                         "Für das Abbild fehlt Platz: gebraucht werden {}, frei sind {}.",
-                        report.size(need),
-                        report.size(free),
+                        language.size(need),
+                        language.size(free),
                     )
                 )
             self.session.log(
                 tr(
                     "Auf dem Ziel sind nur {} frei. Leere Bereiche des Laufwerks brauchen dort keinen Platz; reicht es trotzdem nicht, hält das Programm rechtzeitig an.",
-                    report.size(free),
+                    language.size(free),
                 ),
                 "warnung",
             )
@@ -716,13 +722,13 @@ class Recovery:
 
     def export(self, target: Path, on_step: Callable[[int, int], None] = lambda done, total: None) -> int:
         """Gewöhnliche Abbilddatei samt ddrescue-Mapfile schreiben. -> fehlende Bytes"""
-        return export_image(self.reader, target, self._tick, on_step)
+        return export_image(self.reader, target, self.tick, on_step)
 
     def finish(
         self, extra: Iterable[Path] = (), on_step: Callable[[str, int, int], None] = lambda what, i, n: None
     ) -> Path:
         """Kopien zusammenführen, reparieren, prüfen, berichten. -> Berichtsseite"""
-        Finisher(self.session, self.reader, tick=self._tick, on_step=on_step).run(extra)
+        Finisher(self.session, self.reader, tick=self.tick, on_step=on_step).run(extra)
         return report.write(self.session)
 
     def close(self) -> None:

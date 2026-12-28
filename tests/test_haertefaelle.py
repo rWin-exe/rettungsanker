@@ -23,7 +23,7 @@ from fixtures.erzeugen import inhalt
 from fixtures.gpt import several
 from test_nachbereitung import Speicher, image
 
-from rettungsanker import cli
+from rettungsanker import cli, language
 from rettungsanker.core import devices, health, merge, practice, recovery, report, rescue, store, workshop
 from rettungsanker.core.finish import Finisher
 from rettungsanker.core.reader import Reader
@@ -161,6 +161,22 @@ class Partitionen(Haertefall):
         v = find_volumes(r)
         self.assertEqual([(x.start, x.kind, x.found_by) for x in v], [(0, "NTFS", "ganzes Laufwerk")])
         self.assertEqual(len(match(open_fs(r, 0, len(body)), "Viele/*")), 150)
+
+    def test_gewaehlte_partition_gilt_weiter(self):
+        """Ein Blick auf die Liste der Partitionen wählt nicht heimlich wieder die größte."""
+        small, large = fixture("ntfs"), fixture("fat32")
+        self.assertLess(len(small), len(large))
+        (self.tmp / "platte.img").write_bytes(several(small, large) + bytes(1 << 20))
+        code, text = call("dateien", self.tmp / "platte.img", "--ziel", self.tmp, "--partition", "1")
+        self.assertEqual((code, "groß.bin" in text), (0, True), text)
+        (folder,) = self.tmp.glob("Rettung *")
+        code, text = call("dateien", folder)
+        self.assertEqual((code, "groß.bin" in text), (0, True), text)
+        code, text = call("retten", folder, "--pfad", "groß.bin")
+        self.assertEqual(code, 0, text)
+        self.assertTrue((folder / "1_Vollständig" / "groß.bin").exists())
+        code, text = call("dateien", folder, "--partition", "3")
+        self.assertEqual((code, "Partition 3 gibt es nicht" in text), (1, True), text)
 
     def test_ufs_und_zfs_werden_erklaert(self):
         for offset, magic, word in (
@@ -1375,7 +1391,7 @@ class Geloescht(Haertefall):
         path, _, _ = self.fat("Bilder/Urlaub 1.jpg", "Bilder/Urlaub 3.jpg", "Notizen für morgen.txt")
         code, text = call("geloescht", path, "--ziel", self.tmp)
         self.assertIn("Bilder/Urlaub 3.jpg", text)
-        self.assertIn("3 gelöschte Dateien", text)
+        self.assertIn("Gelöscht: 3 Dateien", text)
         folder = next(p for p in self.tmp.iterdir() if p.name.startswith("Rettung"))
         code, text = call("geloescht", folder, "--pfad", "*.jpg")
         self.assertEqual(code, 0, text)
@@ -1502,7 +1518,7 @@ class Ablauf(Haertefall):
             (["--partition", 1, "--ueberall"], 1),
         ):
             code, text = call("suchen", self.tmp / "platte.img", "--ziel", self.tmp, "--typ", "gif", *options)
-            self.assertEqual((code, text.count(f"\n{report.files(count)} gefunden")), (0, 1), text)
+            self.assertEqual((code, text.count(f"\n{language.files(count)} gefunden")), (0, 1), text)
         self.assertIn("gibt es nicht", call("suchen", self.tmp / "platte.img", "--ziel", self.tmp, "--partition", 9)[1])
         # so sucht das Fenster: eine Partition ist schon geöffnet
         with Recovery.start(str(self.tmp / "platte.img"), self.tmp) as r:

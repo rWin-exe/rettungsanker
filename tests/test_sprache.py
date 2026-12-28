@@ -217,7 +217,7 @@ class Dokumentation(Englisch):
                 self.assertGreater(len(lines), 4, file)
                 for line in lines:
                     args = shlex.split(line, comments=True)[1:]
-                    a = cli._parser().parse_args(args)
+                    a = cli.parser().parse_args(args)
                     self.assertEqual(args[:1], [language.tr(a.befehl)] if a.befehl else [], f"{file}: {line}")
                     self.assertFalse(other & set(args), f"{file}: {line}")
 
@@ -270,26 +270,26 @@ class Einstellung(Englisch):
             [
                 language.number(1234567.891, 1),
                 language.number(12),
-                report.size(1536),
-                report.size(12.3e12),
-                report.percent(0.0512),
-                report.percent(1e-5),
-                cli.duration(9000),
+                language.size(1536),
+                language.size(12.3e12),
+                language.percent(0.0512),
+                language.percent(1e-5),
+                language.duration(9000),
             ],
             ["1,234,567.9", "12", "1.5 KB", "12.3 TB", "5.1%", "under 0.1%", "about 2.5 h left"],
         )
         self.assertEqual(
-            [report.files(1), report.files(2), report.files(1, 6), report.files(20, 6)],
+            [language.files(1), language.files(2), language.files(1, 6), language.files(20, 6)],
             ["1 file", "2 files", "     1 file   ", "    20 files  "],
         )
         language.use("de")
         self.assertEqual(
             [
                 language.number(1234567.891, 1),
-                report.size(1536),
-                report.percent(0.0512),
-                cli.duration(9000),
-                report.files(1, 6),
+                language.size(1536),
+                language.percent(0.0512),
+                language.duration(9000),
+                language.files(1, 6),
             ],
             ["1.234.567,9", "1,5 KB", "5,1 %", "noch etwa 2,5 h", "     1 Datei  "],
         )
@@ -371,7 +371,7 @@ class Befehle(Englisch):
         for code in language.NAMES:
             language.use(code)
             for german, english in pairs:
-                a, b = (cli._parser().parse_args(x) for x in (german, english))
+                a, b = (cli.parser().parse_args(x) for x in (german, english))
                 self.assertEqual((vars(a), a.befehl), (vars(b), german[0]))
 
     def test_sprache_fuer_einen_aufruf(self):

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .. import APP_NAME, __version__, language
 from ..fs.base import ONLINE
-from ..language import number, tr
+from ..language import files, percent, size, tr
 from .rescue import DONE, FAILED, PARTIAL
 from .session import COMPLETE, DAMAGED, REPAIRED, Session
 
@@ -45,24 +45,6 @@ def meaning(session: Session, state: str) -> str:
     if state == "beschädigt" and not session.get("nachbereitet"):
         return tr("mit Lücken, noch nicht repariert")
     return tr(MEANING[state])
-
-
-def size(n: float) -> str:
-    for unit in ("Bytes", "KB", "MB", "GB", "TB"):
-        if n < 999.5 or unit == "TB":
-            return f"{number(n, 0 if unit == 'Bytes' or n >= 100 else 1)} {tr(unit)}"
-        n /= 1000
-    return ""
-
-
-def files(n: int, width: int = 0) -> str:
-    """ "1 Datei", "2 Dateien"; mit width für Spalten, in denen die Zahlen untereinander stehen"""
-    count = f"{n:{width}d}"
-    return (tr("{} Datei", count) if n == 1 else tr("{} Dateien", count)).ljust(width + 8 if width else 0)
-
-
-def percent(x: float) -> str:
-    return tr("unter 0,1 %") if 0 < x < 0.001 else tr("{} %", number(100 * x, 1))
 
 
 def lines(session: Session) -> list[Line]:

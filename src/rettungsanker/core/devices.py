@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import language
 from ..errors import RettungError, SafetyError
 from ..language import tr
 from . import freebsd
@@ -52,9 +53,7 @@ class Drive:
 
     @property
     def title(self) -> str:
-        from .report import size
-
-        return f"{tr(self.name)} ({size(self.size)})"  # übersetzt wird nur "Abbild", ein Modellname bleibt, wie er ist
+        return f"{tr(self.name)} ({language.size(self.size)})"  # übersetzt wird nur "Abbild", ein Modellname bleibt, wie er ist
 
 
 def _bridge(name: str) -> str:
@@ -221,8 +220,6 @@ class TargetCheck:
 
 def check_target(folder: Path, source: Drive | None, need: int = 0, *, allow_same_bridge: bool = False) -> TargetCheck:
     """Eignet sich der Ordner als Ziel? Gefährliches löst SafetyError aus, Bedenkliches ergibt Hinweise."""
-    from .report import size
-
     at = folder
     while not at.exists():
         at = at.parent
@@ -240,7 +237,9 @@ def check_target(folder: Path, source: Drive | None, need: int = 0, *, allow_sam
         raise SafetyError(tr("In {} darf nicht geschrieben werden.", at))
     out = TargetCheck(free_space(at))
     if need > out.free:
-        raise SafetyError(tr("Auf dem Ziel sind nur {} frei, gebraucht werden etwa {}.", size(out.free), size(need)))
+        raise SafetyError(
+            tr("Auf dem Ziel sind nur {} frei, gebraucht werden etwa {}.", language.size(out.free), language.size(need))
+        )
     if source and source.bridge:
         shared = [n for n in disks if _bridge(os.path.basename(n)) == source.bridge]
         if shared and not allow_same_bridge:
@@ -266,5 +265,5 @@ def check_target(folder: Path, source: Drive | None, need: int = 0, *, allow_sam
             )
         )
     if out.free < 2 << 30:
-        out.warnings.append(tr("Auf dem Ziel sind nur noch {} frei.", size(out.free)))
+        out.warnings.append(tr("Auf dem Ziel sind nur noch {} frei.", language.size(out.free)))
     return out

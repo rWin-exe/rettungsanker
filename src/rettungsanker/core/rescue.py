@@ -14,6 +14,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
+from .. import language
 from ..errors import NotStored, RettungError, TargetError, Unreadable
 from ..fs import open_fs
 from ..fs.base import FOUND, ONLINE, Extent, FileSystem, Layout, Node, Unit, find_gaps, read_file
@@ -260,18 +261,16 @@ class FileRescue:
             tried, won = self.reader.retried - tried, self.reader.gained - won
             self.progress.recovered += won
             share = won / tried if tried else 0.0
-            self.session.log(tr("Durchgang {}: {} Stücke nachgeholt ({})", r, won // BLOCK, f"{share:.1%}"))
+            self.session.log(tr("Durchgang {}: {} Stücke nachgeholt ({})", r, won // BLOCK, language.percent(share)))
             # eben erst gefundene Dateien haben noch keine Wiederholung bekommen
             if share < self.policy.min_yield and not self._new:
                 self.session.log(tr("Weitere Wiederholungen lohnen sich nicht: zu geringe Ausbeute."))
                 break
         if n := self._count(ONLINE):
-            from .report import files
-
             self.session.log(
                 tr(
                     "Nur online vorhanden: {}. Auf diesem Laufwerk liegt davon bloß ein Platzhalter, den Inhalt bekommst du beim Anbieter des Cloud-Speichers, zum Beispiel bei OneDrive.",
-                    files(n),
+                    language.files(n),
                 ),
                 "warnung",
             )
@@ -290,8 +289,6 @@ class FileRescue:
 
     def _check_room(self) -> None:
         """Alles Gelesene liegt im Zwischenspeicher und noch einmal als fertige Datei auf dem Ziel."""
-        from .report import size
-
         total = self.db.execute("SELECT coalesce(sum(groesse), 0) FROM dateien WHERE zustand = ?", (OPEN,)).fetchone()[
             0
         ]
@@ -300,8 +297,8 @@ class FileRescue:
             self.session.log(
                 tr(
                     "Der Platz auf dem Ziel reicht wahrscheinlich nicht: Gebraucht werden etwa {}, frei sind {}. Gerettet wird von der kleinsten zur größten Datei, bis das Ziel voll ist.",
-                    size(need),
-                    size(free),
+                    language.size(need),
+                    language.size(free),
                 ),
                 "warnung",
             )

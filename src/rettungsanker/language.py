@@ -106,6 +106,36 @@ def number(x: float, digits: int = 0) -> str:
     return text.translate(_COMMA) if current == "de" else text
 
 
+def size(n: float) -> str:
+    """Menge von Bytes: 1,5 KB"""
+    for unit in ("Bytes", "KB", "MB", "GB", "TB"):
+        if n < 999.5 or unit == "TB":
+            return f"{number(n, 0 if unit == 'Bytes' or n >= 100 else 1)} {tr(unit)}"
+        n /= 1000
+    return ""
+
+
+def files(n: int, width: int = 0) -> str:
+    """ "1 Datei", "2 Dateien"; mit width für Spalten, in denen die Zahlen untereinander stehen"""
+    count = f"{n:{width}d}"
+    return (tr("{} Datei", count) if n == 1 else tr("{} Dateien", count)).ljust(width + 8 if width else 0)
+
+
+def percent(x: float) -> str:
+    return tr("unter 0,1 %") if 0 < x < 0.001 else tr("{} %", number(100 * x, 1))
+
+
+def duration(seconds: float | None) -> str:
+    """Restzeit: noch etwa 5 min"""
+    if not seconds:
+        return ""
+    if seconds < 90:
+        return tr("noch etwa {} s", max(1, round(seconds)))
+    if seconds < 5400:
+        return tr("noch etwa {} min", round(seconds / 60))
+    return tr("noch etwa {} h", number(seconds / 3600, 1))
+
+
 def errno_text(code: int | None, fallback: str = "") -> str:
     """Fehlertext zu einer Fehlernummer in der eingestellten Sprache."""
     return tr(ERRNO_TEXTS[code]) if code in ERRNO_TEXTS else fallback

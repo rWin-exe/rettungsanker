@@ -11,9 +11,9 @@ from collections.abc import Callable
 
 from gi.repository import Gtk, Pango
 
-from ..core.report import size as human
 from ..fs.base import FileSystem, Listing, Node
 from ..language import number, tr
+from ..language import size as human
 from .worker import LATER, NOW, Worker
 
 OFF, ON, MIXED = 0, 1, 2

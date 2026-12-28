@@ -233,7 +233,7 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Abbild schreiben: {} von {}": "Writing the image: {} of {}",
     "Abbild: {} ({} fehlen, siehe Mapfile)": "Image: {} ({} missing, see mapfile)",
     "Bei {} lassen sich gelöschte Dateien nicht über das Verzeichnis finden. Bitte 'suchen' verwenden.": "On {}, deleted files cannot be found through the directory. Please use 'search'.",
-    "{} gelöschte Dateien. Zum Retten: --pfad MUSTER": "Deleted files: {}. To recover them: --path PATTERN",
+    "Gelöscht: {}. Zum Retten: --pfad MUSTER": "Deleted: {}. To recover: --path PATTERN",
     "Dazu wurde keine gelöschte Datei gefunden. Ohne --pfad erscheint die ganze Liste.": "No deleted file matches this. Without --path you get the whole list.",
     "Angehalten. Der Stand ist gespeichert. Fortsetzen mit:\n  rettungsanker weiter \"{}\"": "Stopped. Your progress is saved. To continue:\n  rettungsanker resume \"{}\"",
     "Diese Dateiart erkennt die Suche nicht: {}. Möglich sind: {}": "The search does not recognise this file type: {}. Possible types: {}",
