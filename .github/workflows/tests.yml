@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: ["3.11", "3.12", "3.13", "3.14"]
+        version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -37,8 +37,8 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install "numpy>=1.26" "Pillow>=10" ruff==0.16.9 mypy==2.3.1 clang-format==23.1.8
-      - run: ruff check src tests
-      - run: ruff format --check src tests
+      - run: ruff check src tests paket
+      - run: ruff format --check src tests paket
       - run: clang-format --dry-run -Werror src/rettungsanker/native/rettung.c
       - run: mypy
 
@@ -98,8 +98,12 @@ jobs:
       - run: >
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           python3-numpy python3-pil python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 adwaita-icon-theme pkexec smartmontools dosfstools
-          desktop-file-utils dmsetup shellcheck xvfb
-      - run: shellcheck install.sh rettungsanker && desktop-file-validate daten/*.desktop
+          appstream desktop-file-utils dmsetup libxml2-utils shellcheck xvfb
+      - run: |
+          shellcheck install.sh rettungsanker paket/pruefen.sh
+          desktop-file-validate daten/*.desktop
+          appstreamcli validate --no-net daten/*.metainfo.xml
+          xmllint --noout daten/*.policy
       - run: ./install.sh && ~/.local/bin/rettungsanker --version && ./install.sh --entfernen
       # mehrmals, denn Wettläufe zwischen Threads zeigen sich nur manchmal
       - run: for i in 1 2 3; do xvfb-run -a /usr/bin/python3 -X faulthandler -m unittest discover -s tests -p test_oberflaeche.py -v || exit 1; done

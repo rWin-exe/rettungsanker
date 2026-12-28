@@ -18,11 +18,12 @@ case $datei in
     weg="xbps-remove -y rettungsanker" ;;
 *.eopkg) holen="eopkg update-repo && eopkg install -y $datei" weg="eopkg remove -y rettungsanker" ;;
 *.pisi)
-    # Skripte von Paketen führt ein Dienst aus, und den hat hier noch niemand gestartet. Dem Abbild fehlt ein Teil des
-    # Grundsystems. Den holte pisi sonst zuerst, aber in einer Reihenfolge, die nicht aufgeht.
+    # Skripte von Paketen führt ein Dienst aus, und den hat hier noch niemand gestartet. Dem Abbild fehlen Teile des
+    # Grundsystems, und pisi holt sie von sich aus in einer Reihenfolge, die nicht aufgeht: Python muss zuerst kommen.
     holen="mkdir -p /run/dbus /run/lock/subsys /run/lock/files.ldb && dbus-uuidgen --ensure && dbus-daemon --system"
     holen="$holen && pisi add-repo -y pisi https://ftp.linux.org.tr/pisilinux/stable2/pisi-index.xml.xz"
-    holen="$holen && pisi upgrade -y --ignore-safety && pisi install -y --ignore-safety $datei"
+    holen="$holen && pisi install -y --ignore-safety python3 && pisi upgrade -y --ignore-safety"
+    holen="$holen && pisi install -y --ignore-safety $datei"
     weg="pisi remove -y rettungsanker" ;;
 *.gpkg.tar)
     # Die Baupläne aller Pakete liegen in einem eigenen Abbild. Mit diesen Einstellungen gibt es alles fertig übersetzt.

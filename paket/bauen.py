@@ -97,8 +97,11 @@ def free(system: str, processor: str, core: Path) -> None:
     target = DIST / f"frei-{system}-{processor}"
     program(target, core, source=True)
     shutil.copytree(ROOT / "daten", target / "daten", ignore=shutil.ignore_patterns("*.policy", "*.metainfo.xml"))
-    for file in ("rettungsanker", "install.sh"):
-        shutil.copy(ROOT / file, target)
+    shutil.copy(ROOT / "install.sh", target)
+    # Python legte sonst übersetzte Dateien daneben, und die blieben beim Entfernen liegen. Es kostet eine Achtelsekunde.
+    start = replace((ROOT / "rettungsanker").read_text(), ("exec python3 -P ", "exec python3 -BP "))
+    (target / "rettungsanker").write_text(start)
+    (target / "rettungsanker").chmod(0o755)
 
 
 def installwerk(tool: str, project: str, system: str, formats: list[str], fast: bool) -> None:
@@ -109,7 +112,9 @@ def installwerk(tool: str, project: str, system: str, formats: list[str], fast: 
         "SYSTEM": system,
         "PREFIX": "/usr/local" if system == "freebsd" else "/usr",
     }
-    args = [a for p in PROCESSORS for a in ("--target", f"{os_name}-{p}")] + [a for f in formats for a in ("--format", f)]
+    args = [a for p in PROCESSORS for a in ("--target", f"{os_name}-{p}")] + [
+        a for f in formats for a in ("--format", f)
+    ]
     subprocess.run([tool, "build", HERE / project, *args, *(["--fast"] if fast else [])], env=env, check=True)
 
 

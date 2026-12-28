@@ -2,13 +2,37 @@
 
 ## 2.0.0 – 28. Dezember 2026
 
-**Bitte aktualisieren:** Bei neu formatierten Datenträgern zeigten frühere Versionen den alten Inhalt oder gar nichts, und von großen Fotos ging hinter einer Lücke fast alles verloren. Nach einem Stromausfall konnten halbe Dateien unter richtigem Namen in `1_Vollständig` liegen. Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos über etwa 12 MB hat, sollte `nachbereiten` noch einmal laufen lassen: Es ersetzt schlechtere Fassungen durch bessere.
+**Bitte aktualisieren:** Bei neu formatierten Datenträgern zeigten frühere Versionen den alten Inhalt oder gar nichts, und von großen Fotos ging hinter einer Lücke fast alles verloren. Nach einem Stromausfall konnten halbe Dateien unter richtigem Namen in `1_Vollständig` liegen. Außerdem führte der Startbefehl Python-Dateien aus dem Ordner aus, in dem man gerade stand; zwischen geretteten Dateien ist das gefährlich.
 
-**Neue Pakete:** Die Oberfläche braucht jetzt GTK 4 und libadwaita statt GTK 3. `./install.sh` nennt, was fehlt.
+Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos über etwa 12 MB hat, sollte `nachbereiten` noch einmal laufen lassen: Es ersetzt schlechtere Fassungen durch bessere.
+
+### Fertige Pakete
+
+- Für Debian, Ubuntu, Fedora, Red Hat, openSUSE, Arch, Void, Solus, PisiLinux, Gentoo, Slackware, Alpine und FreeBSD, für Prozessoren von Intel, AMD und ARM. Ein Compiler ist nicht mehr nötig. Welche Datei zu welchem System gehört, steht im [README](README.md#installation).
+- Für alle anderen Systeme gibt es einen Installationsassistenten und ein Archiv, das ohne Installation läuft.
+- In den Paketen gehört auch das kleine Hilfsprogramm mit Administratorrechten dem System, und das Passwortfenster nennt den Zweck.
+- `install.sh` kennt mehr Systeme. `--pruefen` sagt nur, was noch fehlt, `--holen` installiert es gleich.
+- Die Oberfläche braucht jetzt GTK 4 und libadwaita statt GTK 3. Fehlt etwas, nennt das Programm den passenden Befehl.
+
+### Gelöscht oder formatiert
+
+- **Frühere Dateisysteme:** Nach dem schnellen Formatieren steht das meiste noch auf dem Laufwerk. Die Suche sammelt diese Reste ein und zeigt das frühere NTFS, FAT, exFAT oder ext wieder mit Namen und Ordnern.
+- **Gelöschte Partitionen** stehen gleich in der Auswahl, ohne Suche.
+- **Gelöschtes bei ext3 und ext4** holt das Programm mit Namen und Ordner aus dem Journal. Bisher ging das dort gar nicht. Nach einem Absturz gilt der neueste Stand aus dem Journal, und Dateien ohne lesbaren Ordner landen in „Name unlesbar“.
+- **Die Suche ohne Verzeichnis** ist neu geschrieben. Sie erkennt über 100 Dateiarten statt 13, dazu zerstückelte Dateien und die Blocklisten von ext2 und ext3. Aufnahmezeit und Titel werden zum Namen, geordnet nach Art und Jahr.
+- **Ehrlicher Zustand:** Was gelöscht war, kann inzwischen überschrieben sein. Solche Dateien prüft das Programm am Inhalt: Kaputtes kommt nach `3_Beschädigt`, nicht Belegbares heißt „ungewiss“.
+
+### Kranke Laufwerke
+
+- **Tote Bereiche zuletzt:** Ein defekter Lesekopf oder ein Kratzer macht oft viele Gigabyte unlesbar. Bisher kostete jedes Stück darin einen Versuch. Jetzt kommt zuerst alles andere, dann die Ränder; ins Innere geht es nur, wenn Stichproben etwas finden. Im Versuch mit 20 GB waren so nach 440 Fehlzugriffen alle lesbaren Daten gerettet, vorher waren es über eine Million.
+- `--gruendlich` oder „Ausgelassene Fehlerzonen trotzdem lesen“ geht trotzdem ganz hinein.
+- Auch langsame Bereiche kommen später an die Reihe.
 
 ### Neue Oberfläche
 
 - Neu gebaut mit GTK 4 und libadwaita: ruhiger im Aussehen, hell und dunkel, auch in schmalen Fenstern, mit Namen für Bildschirmleser. Alle Funktionen sind geblieben.
+- **Meldungen auf dem Desktop,** wenn eine Rettung endet oder das Laufwerk ausfällt, auch von der Befehlszeile. `--ohne-meldungen` schaltet sie dort ab.
+- **Bericht schon während der Rettung:** „Bericht ansehen“ zeigt den Stand, und fertige Dateien liegen nach wenigen Sekunden an ihrem Platz.
 - „Zurück“ führt dorthin, woher man kam, samt aller Haken. Nach einem Fehler bleibt man auf der Seite, statt wieder von vorn anzufangen.
 - Gelöschte Dateien erscheinen vollständig, auch wenn es Hunderttausende sind. Bisher endete die Liste ohne Hinweis bei 200.000.
 - Der Auswahlbaum lässt sich ganz mit der Tastatur bedienen. Die Laufwerkskarte nennt ihre Anteile in Worten und ist auch ohne Farben lesbar.
@@ -19,6 +43,7 @@
 
 - **Neu formatierte Datenträger:** Reste früherer Dateisysteme verdecken das heutige nicht mehr, auch nicht bei zerstörtem Startsektor. Dasselbe gilt für eine gültige Partitionstabelle.
 - **Große Fotos:** Hinter einer Lücke geht es jetzt bis 100 Megapixel an der richtigen Stelle weiter. Bisher reichte ab etwa 12 MB Dateigröße oft der Arbeitsspeicher nicht, und alles dahinter wurde überblendet: Von einem Foto mit 45 Megapixeln stimmten 38 %, jetzt stimmt alles bis auf die Lücke.
+- **Anhänge in PDFs** und andere Bestandteile gingen bei der Reparatur verloren, wenn ihr Verzeichnis auf eine bestimmte Art endete.
 - **Beschädigte Ordnerlisten** bei FAT und exFAT: Eine unlesbare Stelle kostet nur noch die Einträge darin, nicht mehr die ganze Liste.
 - **Beschädigte Zuordnungen:** Ist nur ein Teil der Angaben unlesbar, wo eine Datei liegt, wird der Rest trotzdem gerettet. Bisher galt sie als nicht gefunden.
 - **Wiederholungen** versuchen auch unlesbare Verwaltungsdaten erneut. „Kaputte Stellen 30 Minuten lang weiter versuchen“ las dort bisher gar nichts.
@@ -33,6 +58,7 @@
 
 - **Ein Name hielt die ganze Rettung auf:** Hießen auf dem Laufwerk eine Datei und ein Ordner so, dass sie auf dem Ziel zusammenfallen, brach die Rettung ab, bei jedem `weiter` wieder. Auf exFAT genügten schon `BUILD` und `build`. Jetzt wird durchgezählt. Auch Zeichen, die das Ziel nicht kennt, Ziele aus mehreren Teilen (mergerfs) und Ergebnisordner, die jemand durch eine Verknüpfung ersetzt hat, halten nichts mehr auf.
 - **Mögliche Abstürze des Fensters,** auch mitten in einer Rettung: Python räumte Teile davon im falschen Thread auf.
+- `pruefen` hielt heile Fotos vom iPhone (HEIC) und ZIP-Archive mit Kennwort für beschädigt.
 - `abbild --datei` nach dem Anhalten: `weiter` las zu Ende, schrieb die Datei aber nie.
 - Suchen ohne lesbares Dateisystem ließen sich weder fortsetzen noch nachlesen.
 - `dateien` ohne `--partition` wählte heimlich wieder die größte Partition.
@@ -47,21 +73,30 @@
 - Zieht ein Abbild zusammen mit seiner Rettung um, findet das Programm es wieder.
 - Umbenannte FAT-Sticks heißen nicht mehr „NO NAME“. In der Auswahl steht der Name des Dateisystems statt der Bezeichnung aus der Partitionstabelle.
 - Mapfiles alter ddrescue-Versionen (1.17, 1.19) werden gelesen.
+- Ohne Bildschirm kam mit neueren Fassungen von GTK eine Fehlerliste statt einer Erklärung. Unter openSUSE nannte `install.sh` ein falsches Paket.
+- Hilfe und Fehlermeldungen der Befehlszeile waren zum Teil englisch.
 
 ### Geändertes Verhalten
 
 - Dateien, von denen nur ein Teil auffindbar ist, stehen jetzt als „beschädigt“ mit Lücken im Ergebnis statt als „nicht gefunden“.
+- Tote Bereiche bleiben ohne `--gruendlich` ausgelassen, wenn keine Stichprobe darin lesbar ist. Der Bericht nennt sie.
+- Die Suche ohne Verzeichnis legt ihre Funde anders ab: `Ohne Verzeichnis/jpg/2024/2024-05-01 12.30.00 (…).jpg`. Funde aus früheren Versionen bleiben, wo sie sind.
+- Gelöschte Dateien und Funde, deren Inhalt nachweislich nicht mehr stimmt, liegen in `3_Beschädigt`. Der Bericht kennt zusätzlich den Zustand „ungewiss“.
+- Die Liste der Partitionen nennt auch gelöschte Partitionen und frühere Dateisysteme. Die Nummern der übrigen bleiben gleich.
 - Es kann mehr Wiederholungsrunden geben, denn auch unvollständige Ordnerlisten zählen als offen. `--wiederholungen` begrenzt sie wie bisher. Gezieltes Nachlesen macht höchstens einen Durchgang je Sekunde.
 - Für Abbilddateien wird nie nach dem Passwort gefragt. Das Ziellaufwerk wird dabei nicht auf neue SMART-Fehler überwacht.
 - `abbild --datei` prüft das Ziel vor dem Lesen. Fehlende Ordner bei `--ziel` und `--kopien` sind ein Fehler, unsinnige Zahlen ebenso (Rückgabewert 2). `weiter` meldet mit Rückgabewert 1, wenn es nichts fortzusetzen gibt.
-- `geloescht` endet mit „Gelöscht: 3 Dateien“, und Dateizahlen haben Tausenderpunkte. Für Skripte bleibt `bericht --json` unverändert.
+- `bericht` liest nur und geht deshalb auch, während eine Rettung läuft.
+- `geloescht` endet mit „Gelöscht: 3 Dateien“, und Dateizahlen haben Tausenderpunkte. Für Skripte bleibt der Aufbau von `bericht --json` gleich.
 - Reparierte Dateien behalten die Zugriffsrechte des Originals.
 - Eine zweite Abbilddatei im selben Ordner heißt `laufwerk (2).img` statt `laufwerk 2.img`.
 
 ### Unter der Haube
 
+- Viele Ideen stammen von [TestDisk und PhotoRec](https://www.cgsecurity.org/) und [GNU ddrescue](https://www.gnu.org/software/ddrescue/); der Quelltext ist eigener.
 - Oberfläche und Befehlszeile sind in überschaubare Teile zerlegt; gemeinsame Abläufe stehen nur noch im Kern.
-- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 288.
+- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 348, dazu eine Prüfung jedes Pakets in seiner Distribution.
+- Suche, Prüfung und Reparatur sind an rund 7.000 Dateien aus fremden Programmen erprobt.
 
 ## 1.6.1 – 28. Dezember 2026
 

@@ -55,8 +55,8 @@ xbps = [
   "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
 ]
 eopkg = [
-  "python3 >= 3.11", "numpy >= 1.26", "python-pillow >= 10", "python-gobject >= 3.46", "libgtk-4 >= 4.14",
-  "libadwaita >= 1.5", "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
+  "python3 >= 3.11", "numpy >= 1.26", "python-pillow >= 10", "python-gobject >= 3.46", "gobject-introspection",
+  "libgtk-4 >= 4.14", "libadwaita >= 1.5", "adwaita-icon-theme", "polkit", "util-linux", "smartmontools",
 ]
 pisi = [
   "python3 >= 3.11", "python3-numpy >= 1.26", "python3-pillow >= 10", "python3-pygobject3 >= 3.46", "gtk4 >= 4.14",

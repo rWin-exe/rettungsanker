@@ -61,7 +61,7 @@ elif command -v dnf; then
         rpm -q epel-release || quelle="https://dl.fedoraproject.org/pub/epel/epel-release-latest-$(rpm -E %rhel).noarch.rpm" ;;
     esac
 elif command -v eopkg; then
-    holen="eopkg install" still="eopkg install -y" python=python3 numpy=numpy pillow=python-pillow fenster="python-gobject libgtk-4 libadwaita"
+    holen="eopkg install" still="eopkg install -y" python=python3 numpy=numpy pillow=python-pillow fenster="python-gobject gobject-introspection libgtk-4 libadwaita"
     compiler="gcc binutils glibc-devel linux-headers"
 elif command -v pisi; then
     holen="pisi install" still="pisi install -y" python=python3 numpy=python3-numpy pillow=python3-pillow fenster="python3-pygobject3 $fenster"

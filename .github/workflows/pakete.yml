@@ -98,6 +98,11 @@ jobs:
           sudo fertig/*-linux-x64.run --uninstall --silent --scope machine --log weg.log || { cat weg.log; exit 1; }
           test ! -e /opt/rettungsanker || { cat weg.log; ls -lR /opt/rettungsanker; exit 1; }
       - run: |
+          fertig/*-linux-x64.run --silent --scope user --log setup.log || { cat setup.log; exit 1; }
+          ~/.local/bin/rettungsanker ueben --ziel ziel
+          fertig/*-linux-x64.run --uninstall --silent --scope user --log weg.log || { cat weg.log; exit 1; }
+          test -z "$(find ~/.local -iname '*rettungsanker*')" || { find ~/.local -iname '*rettungsanker*'; exit 1; }
+      - run: |
           tar xzf fertig/*Portable*-linux-x64.tar.gz
           cd Rettungsanker*/ && ./rettungsanker --version && ./install.sh && ~/.local/bin/rettungsanker laufwerke
 

@@ -24,7 +24,8 @@ def require() -> None:
         from gi.repository import Adw, Gdk, Gtk
     except (ImportError, ValueError, AssertionError) as e:  # das letzte, wenn GTK selbst eine Bibliothek fehlt
         text = tr("Für die Oberfläche fehlen GTK 4 und libadwaita. Die Befehlszeile funktioniert auch ohne.")
-        raise RettungError(f"{text}\n\n{missing.advice()}".strip()) from e
+        reason = next(reversed(str(e).splitlines()), "") or type(e).__name__
+        raise RettungError(f"{text}\n\n{missing.advice() or reason}") from e
     found = (Gtk.get_major_version(), Gtk.get_minor_version()), (Adw.get_major_version(), Adw.get_minor_version())
     if found[0] < GTK or found[1] < ADWAITA:
         raise RettungError(

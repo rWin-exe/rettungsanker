@@ -21,7 +21,7 @@
 - **Abbild:** Ein noch gut lesbares Laufwerk ganz sichern. Leere Bereiche brauchen auf dem Ziel keinen Platz. ddrescue-Mapfiles werden geschrieben und gelesen.
 - **Diagnose:** Eigenangaben des Laufwerks und eine Leseprobe ergeben eine klare Empfehlung.
 - **Dateisysteme:** NTFS, FAT12/16/32, exFAT und ext2/3/4, auch mit beschädigten Verzeichnissen oder zerstörter Partitionstabelle.
-- **Gelöscht oder formatiert:** Gelöschte Dateien samt Namen und Ordner, gelöschte Partitionen und das Dateisystem von vor dem Formatieren. Ganz ohne Verzeichnis erkennt die Suche rund 80 Dateiarten an ihrem Aufbau, auch zerstückelte Dateien.
+- **Gelöscht oder formatiert:** Gelöschte Dateien samt Namen und Ordner, gelöschte Partitionen und das Dateisystem von vor dem Formatieren. Ganz ohne Verzeichnis erkennt die Suche über 100 Dateiarten an ihrem Aufbau, auch zerstückelte Dateien.
 - **Reparieren:** JPEG, PNG, Photoshop, PDF, Word, Excel, PowerPoint, OpenDocument, ZIP, 7z, RAR, WAV, MP4/M4A und Text.
 - **Kopien nutzen:** Lücken aus identischen Kopien oder einer alten Sicherung füllen.
 - **Ehrlicher Bericht:** Für jede Datei steht fest, ob sie original, ergänzt, repariert oder beschädigt ist. Er lässt sich schon während der Rettung ansehen.

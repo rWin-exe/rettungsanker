@@ -8,13 +8,16 @@ Stand: 28.12.2026, Version 2.0.0. Alle geplanten Teile sind fertig und getestet.
 |---|---|
 | `helper.py` | läuft als einziges mit Administratorrechten: öffnet Laufwerke nur lesend und reicht den Zugriff weiter |
 | `core/source, reader, blockmap, store` | lesen, jedes 4-KB-Stück merken, gescheiterte Stücke bei den Wiederholungen in 512-Byte-Sektoren feinlesen, Lesegröße an die Fehlerquote anpassen, Ausfälle überstehen |
+| `core/zones` | Fehlerzonen eingrenzen, mit Stichproben beurteilen und notfalls auslassen; alle Lesewege benutzen dieselben Zonen |
 | `core/recovery` | ein Vorhaben von Anfang bis Ende; hier stehen alle Sicherheitsregeln |
 | `core/rescue, imager, finish, merge, report` | Dateien retten, Abbild, Kopien und Reparatur, Bericht |
 | `core/workshop` | Reparatur in Hilfsprozessen mit Speichergrenze, für Rettungen und einzelne Dateien |
 | `core/devices, health, privileges` | Laufwerke, mögliche Ziele, SMART, Empfehlung, Rechte |
 | `core/freebsd` | Laufwerke und Einhängepunkte unter FreeBSD, aufbereitet wie die Ausgabe von `lsblk` |
 | `fs/` | Partitionen, NTFS, FAT, exFAT, ext2/3/4 |
-| `carve/` | Dateien ohne Verzeichnis finden |
+| `fs/traces, former`, `core/parts` | Reste früherer Dateisysteme beim Durchlesen einsammeln, daraus wieder einen Baum mit Namen machen und ihn in der Sitzung behalten |
+| `fs/journal, extlost` | Journal von ext3 und ext4: neuester Stand nach einem Absturz, Gelöschtes aus älteren Ständen; Dateien ohne lesbaren Ordner |
+| `carve/` | Dateien ohne Verzeichnis finden: `kinds` ist die Tabelle der Kennungen, `view` liest auch über Stücke hinweg, `check` beurteilt, ob ein Inhalt noch heil ist |
 | `repair/` | Reparatur je Dateiart, Prüfung (`verify`) |
 | `native/rettung.c` | Rechenkern: Deflate mit Lücken, JPEG, PNG-Bildmodell, PackBits, Mustersuche |
 | `cli/` | Befehlszeile: Angaben, Ausgabe, je Befehl eine Funktion |
@@ -23,18 +26,29 @@ Stand: 28.12.2026, Version 2.0.0. Alle geplanten Teile sind fertig und getestet.
 | `gui/selection, tree, found, rows` | Auswahl-Logik ohne GTK, ihre Anzeige und Listen, die nur für Sichtbares Objekte anlegen |
 | `gui/widgets, dialogs, app` | Bausteine, Fragen und Dateiauswahl, Fenster und Programmstart |
 | `language.py`, `english.py` | Sprache aller sichtbaren Texte: Auswahl, `tr()`, Zahlen und Größen, die englische Fassung als Tabelle |
+| `install.sh`, `missing.py` | was dem System fehlt und wie es in seiner Paketverwaltung heißt; das Programm fragt dafür `install.sh` |
+| `paket/` | Pakete, Assistent und Archiv: `bauen.py` übersetzt den Rechenkern für alle Systeme und ruft [Installwerk](https://github.com/rWin-exe/installwerk), `pruefen.sh` installiert und benutzt ein Paket in seiner Distribution |
 
 Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brauchen, gehört dorthin.
 
 ## Woran es erprobt ist
 
 - Automatische Tests für jeden Teil, die Dateisysteme mit Abbildern echter Werkzeuge (mkntfs, mkfs, mke2fs) und künstlichen Schäden.
-  GitHub führt sie bei jeder Änderung unter Linux (Python 3.11 bis 3.14, zusätzlich unter deutscher Systemsprache mit Coverage-Schwelle)
+  GitHub führt sie bei jeder Änderung unter Linux (Python 3.11 bis 3.15, zusätzlich unter deutscher Systemsprache mit Coverage-Schwelle)
   und FreeBSD aus, dazu den Rechenkern unter AddressSanitizer und UndefinedBehaviorSanitizer sowie den Paketbau in einem frischen venv. Stil,
   Formatierung (ruff, clang-format) und Typen (mypy) prüft sie ebenfalls.
 - Die Oberfläche in einem echten Fenster ohne Bildschirm: alle Abläufe von der Übung bis zum Schließen mitten in einer Rettung, mit
-  GTK 4.14/libadwaita 1.5 (Ubuntu 24.04), GTK 4.22/libadwaita 1.9 (Ubuntu 26.04) und GTK 4.24/libadwaita 1.10 (Debian sid). Warnungen von
-  GTK gibt es dabei keine. Dazu ein Zufallsbediener, der einige Tausend Mal irgendwo klickt und danach prüft, ob alles zusammenpasst.
+  GTK 4.14/libadwaita 1.5 (Ubuntu 24.04), GTK 4.16/libadwaita 1.6 mit PyGObject 3.46 (AlmaLinux 10), GTK 4.22/libadwaita 1.9 (Ubuntu 26.04) und
+  GTK 4.24/libadwaita 1.10 (Debian sid). Warnungen von GTK gibt es dabei keine. Dazu ein Zufallsbediener, der einige Tausend Mal irgendwo klickt
+  und danach prüft, ob alles zusammenpasst.
+- Suche und Prüfung an rund 7.000 fremden Dateien aus den Testsammlungen von Apache Tika, LibreOffice, KeePassXC und anderen, dazu Rohdaten von 25 Kameras:
+  Länge und Endung stimmen, von mutwillig beschädigten Dateien abgesehen, und keine heile gilt als kaputt. Reparatur: 9.600 Läufe mit zufälligen
+  Löchern in diesen Dateien ohne unbehandelten Fehler.
+- Neu formatierte Laufwerke mit 233 Dateien, danach mit neuen Dateien beschrieben: Die Suche fand mit Namen und Ordnern 230 (NTFS über NTFS), 218 (FAT über
+  FAT) und alle (NTFS über FAT). Nach dem Löschen auf ext4 alle 117 aus dem Journal, nach einem Absturz alle 204.
+- Tote Lesekopfspur auf nachgestellten 20 GB: alles Lesbare nach 440 Fehlzugriffen, vorher 99,7 % nach 600 und danach über eine Million.
+- Jedes Paket in seiner Distribution: mit allen Abhängigkeiten installieren, die Übung durchspielen, spurlos entfernen. GitHub macht das bei jeder Änderung für
+  Debian, Ubuntu, Fedora, AlmaLinux, openSUSE, Arch, Void, Solus, PisiLinux, Gentoo, Slackware, Alpine und FreeBSD, einige davon auch auf ARM.
 - Echte Blockgeräte mit Lesefehlern, die der Kernel meldet (`tests/test_geraet.py`): Loop-Gerät unter Linux, md unter FreeBSD 15.2. Geprüft sind
   der ganze Ablauf, das Hilfsprogramm, der Schreibschutz und die Ablehnung eingehängter Laufwerke.
 - Stromausfall am Ziel: ext4 mitten im Schreiben ohne Journal abgewürgt, eingehängt, fortgesetzt (30-mal), dazu harte Abschüsse und ein mitten im Schreiben abgezogenes Ziel mit ext4 und exFAT. Danach lag jede Datei genau einmal da und war bitgleich; Version 1.6.1 hinterließ dabei je Rettung rund 20 halbe unter richtigem Namen.
@@ -52,7 +66,8 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 - Dieselbe SSD direkt, rein lesend: Partitionen über die GPT-Sicherungskopie gefunden, 11 von 12 Stichproben identisch, die zwölfte traf auf eine unlesbare Stelle.
 - Generalprobe mit allen 279 beschädigten Dateien der ersten Rettung: gut 5 Minuten, kein Absturz. 46 Dateien aus Kopien ergänzt,
   alle identisch mit dem von Hand geprüften Ergebnis; 124 weitere repariert.
-- **Noch nicht an einem echten kranken Laufwerk erprobt:** das Passwortfenster (pkexec), die SMART-Abfrage hinter USB-Adaptern, ein vollständiges Laufwerksabbild.
+- **Noch nicht an einem echten kranken Laufwerk erprobt:** das Passwortfenster (pkexec), die SMART-Abfrage hinter USB-Adaptern, ein vollständiges Laufwerksabbild,
+  das Auslassen toter Bereiche.
   OneDrive-Ordner und Platzhalter sind nach der Dokumentation von Microsoft nachgestellt, nicht an einem echten Windows geprüft.
 
 ## Regeln, die nicht aufgeweicht werden dürfen
@@ -82,6 +97,12 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 - Ein Rettungsordner behält die Sprache, in der er angelegt wurde: `Session.tr()` übersetzt die Namen darin. Diese Namen und die der Befehle dürfen sich nie ändern, sonst passen vorhandene Sitzungen und Skripte nicht mehr.
 - Was ein fremdes Format liest, wird an Dateien geprüft, die das echte Werkzeug erzeugt hat. Der LVM-Befehl aus 1.6.0 bestand alle Tests und erkannte doch kein echtes Volume, denn auch die Testdatei war nachgebaut.
 - Wiederholtes Lesen lohnt nur gezielt: Ausbeute 9 %, dann 4 %, danach fast null; wichtige Stücke kamen erst in Runde 7.
+- In eine Fehlerzone geht es erst, wenn alles andere gelesen ist, und nur, wenn Stichproben etwas finden oder der Anwender es verlangt. Was ausgelassen wurde, steht im Bericht.
+- Vollständig gelesen heißt nicht heil. Funde der Suche, Gelöschtes und frühere Dateisysteme werden am Inhalt geprüft: Kaputtes kommt zu den beschädigten, nicht Belegbares heißt „ungewiss“. Im Zweifel gilt eine Datei als heil, denn eine heile auszusortieren wiegt schwerer.
+- Eine Dateiart kommt erst in die Suche, wenn eine echte Datei davon in der richtigen Länge erkannt wird.
+- Ideen und Formate von TestDisk, PhotoRec und ddrescue sind willkommen, ihr Quelltext nicht: Er steht unter der GPL, dieses Programm nicht.
+- Python lädt nie Module aus dem aktuellen Ordner (`-P`, im Hilfsprogramm `-I`). Dort liegen oft gerettete Dateien, und eine davon kann `numpy.py` heißen.
+- Eine Meldung auf dem Desktop bekommt nur, wer nicht ohnehin zusieht: wenn das Fenster nicht vorn ist oder ein Befehl länger gedauert hat.
 
 ## Erkenntnisse aus dem Rechenkern
 
@@ -98,9 +119,9 @@ danach ein, was das Programm selbst leistet und wo andere Werkzeuge oder ein Lab
 
 | Schadensbild | Was Rettungsanker leistet | Grenze und Ergänzung |
 |---|---|---|
-| Gelöschte Dateien, formatierte Partition, zerstörte Ordner | Gelöschtes mit Namen und Ordner bei NTFS, FAT und exFAT; Suche ohne Verzeichnis in 13 Dateiarten, auch in gelöschten oder unlesbaren Partitionen; Hinweis, wenn der Platz neu vergeben ist | Bei ext2/3/4 keine Wiederherstellung über Journal oder Inode-Tabelle, nur Suche. Die Suche findet nur zusammenhängend gespeicherte Dateien |
-| Beschädigte Partitionstabelle oder Startsektoren | GPT primär und Sicherungskopie (512 und 4096 Byte je Sektor), MBR mit erweiterten Partitionen, Suche nach Dateisystemen im freien Raum, NTFS-Sicherungskopie am Partitionsende; Sicherungskopien der Superblöcke bei ext, FAT, exFAT und NTFS | Dynamische Datenträger (LDM), Windows-Speicherplätze und 4-Kn-MBR werden nicht ausgewertet |
-| Oberflächenfehler, schwebende und unlesbare Sektoren | Anpassende Lesegröße, großzügiges Überspringen von Fehlerzonen, Rückwärtslauf, Einzelstückprüfung, Wiederholungsrunden mit Ausbeutegrenze; in den Wiederholungen werden gescheiterte 4-KB-Stücke zusätzlich Sektor für Sektor (512 Byte) gelesen, sodass nur die wirklich unlesbaren Sektoren Lücke bleiben. Dateien, die nur im Füllrest eines sonst heilen Stücks liegen, gelten dadurch als vollständig. Pause und Fortsetzen je Sektor; Wiedereinlesen wichtiger Dateien; Warten auf Rückkehr des Laufwerks; Ziellaufwerk wird auf neue SMART-Fehler überwacht | Feinlesen hilft nur bei echten 512-Byte-Sektoren. Es unterbleibt, wenn das Laufwerk größere meldet, mitten in Fehlerzonen und wenn nach acht Versuchen mehr Stücke ganz tot als teilweise lesbar sind, denn viele USB-Adapter verschweigen die Sektorgröße. Mit `--wiederholungen 0` entfällt es ganz. Beim Export eines ganzen Abbilds zählen teilgelesene Stücke weiterhin als Lücke im 4-KB-Raster; ihre heilen Sektoren stehen in den geretteten Dateien |
+| Gelöschte Dateien, formatierte Partition, zerstörte Ordner | Gelöschtes mit Namen und Ordner bei NTFS, FAT und exFAT, bei ext3 und ext4 aus dem Journal; frühere Dateisysteme nach dem Formatieren samt Namen und Ordnern; Suche ohne Verzeichnis nach über 100 Endungen, auch in gelöschten oder unlesbaren Partitionen und bei zerstückelten Dateien; Prüfung am Inhalt, ob der Platz inzwischen anders benutzt wurde | Das Journal reicht nur so weit zurück, wie es nicht überschrieben ist; ext2 hat keines. Zerstückelte Dateien setzt die Suche nur zusammen, wenn das Dazwischen zu bekannten Dateien gehört |
+| Beschädigte Partitionstabelle oder Startsektoren, gelöschte Partitionen | GPT primär und Sicherungskopie (512 und 4096 Byte je Sektor), MBR mit erweiterten Partitionen, gelöschte Partitionen im freien Raum dazwischen, NTFS-Sicherungskopie am Partitionsende; Sicherungskopien der Superblöcke bei ext, FAT, exFAT und NTFS | Dynamische Datenträger (LDM), Windows-Speicherplätze und 4-Kn-MBR werden nicht ausgewertet |
+| Oberflächenfehler, schwebende und unlesbare Sektoren, toter Lesekopf | Anpassende Lesegröße; Fehlerzonen und langsame Bereiche zuletzt, erst ihre Ränder, dann nach Stichproben das Innere; Rückwärtslauf, Einzelstückprüfung, Wiederholungsrunden mit Ausbeutegrenze; in den Wiederholungen werden gescheiterte 4-KB-Stücke zusätzlich Sektor für Sektor (512 Byte) gelesen, sodass nur die wirklich unlesbaren Sektoren Lücke bleiben. Dateien, die nur im Füllrest eines sonst heilen Stücks liegen, gelten dadurch als vollständig. Pause und Fortsetzen je Sektor; Wiedereinlesen wichtiger Dateien; Warten auf Rückkehr des Laufwerks; Ziellaufwerk wird auf neue SMART-Fehler überwacht | Feinlesen hilft nur bei echten 512-Byte-Sektoren. Es unterbleibt, wenn das Laufwerk größere meldet, mitten in Fehlerzonen und wenn nach acht Versuchen mehr Stücke ganz tot als teilweise lesbar sind, denn viele USB-Adapter verschweigen die Sektorgröße. Mit `--wiederholungen 0` entfällt es ganz. Beim Export eines ganzen Abbilds zählen teilgelesene Stücke weiterhin als Lücke im 4-KB-Raster; ihre heilen Sektoren stehen in den geretteten Dateien |
 | Bestehendes ddrescue-Abbild | `--karte MAPFILE` übernimmt die Zustände: Nur Bereiche mit `+` gelten als gelesen; Lücken werden nie als Nullen gewertet, auch nicht beim Fortsetzen. `abbild --datei` schreibt ein ddrescue-kompatibles Mapfile. Liegt neben einem Abbild ein Mapfile, warnt das Programm | Mapfile und Abbild werden auf 4-KB-Stücke gerundet. Ein `?` im Mapfile gilt bei einem Abbild als Lücke. Für ein physisches Laufwerk wird weiterhin direkt gelesen |
 | Laufwerk fällt aus oder trennt sich | Öffnen nur lesend mit `O_EXCL` und Schreibschutz, Neuerkennen über die dauerhafte Gerätekennung, Schutz wird nach der Rückkehr erneuert, Warten bis 15 Minuten, Prüfung anhand des Inhalts statt nur der Seriennummer | Trennt sich das Laufwerk dauerhaft oder blockiert es, hilft nur ein Labor oder ein spezialisierter Imager |
 | Mechanik, Elektronik, Firmware (Klackern, Schleifen, Kopf, Platine, Service Area, HPA/DCO, ATA-Passwort) | Die Diagnose rät bei Klackern und Schleifen ausdrücklich zum Abschalten und zum Labor; keine unnötigen Lesezugriffe | Diese Schäden kann kein reines Software-Werkzeug beheben. Dafür gibt es Head-Map-Imager und Datenrettungslabore mit Firmware- und Bauteiltausch |
@@ -124,5 +145,5 @@ und die Ergebnisse auf ein zweites Laufwerk kopieren.
 - HEIC/HEIF reparieren; progressive JPEGs und zeilenversetzte PNGs richtig reparieren, Videos über den Ton hinaus
 - Schattenkopien (Volume Shadow Copies) auswerten
 - weitere Sprachen neben Deutsch und Englisch; dafür genügt eine Tabelle wie `english.py`
-- fertige Pakete: [Installwerk](https://github.com/rWin-exe/installwerk) baut `.deb` und `.rpm` aus einer kleinen Projektdatei. Erprobt ist das `.deb` unter
-  Ubuntu 24.04. Für Arch, Solus, Void Linux und FreeBSD bleibt `install.sh`, denn dorthin baut Installwerk nicht
+- Pakete signieren und über eigene Paketquellen verteilen, damit neue Versionen von selbst kommen
+- in der Suche auch Stücke berücksichtigen, die vor dem Anfang einer Datei liegen
