@@ -229,7 +229,9 @@ class Session:
         """Blieb found nach einem Abbruch zurück? Dann steht sie nicht in der Sitzung, und alles darin steckt auch in
         whole. Ersetzen verliert also nichts.
         """
-        if not self.torn or found.is_symlink() or not found.is_file() or not whole.is_file():
+        if not self.torn or not found.is_relative_to(self.folder) or found.is_symlink():
+            return False
+        if not found.is_file() or not whole.is_file():
             return False
         # für exFAT und FAT32 ist a.txt auch A.txt und der Ordner b auch B: Diese Datei gehört dann einer anderen
         path = [found, *found.parents]
@@ -281,17 +283,19 @@ class Session:
 
     def _folder(self, base: Path, parts: list[str]) -> Path:
         """Ergebnisordner anlegen. Auch hier wird durchgezählt, wenn schon eine Datei so heißt: Für exFAT und FAT32 ist der
-        Ordner build dasselbe wie die Datei BUILD, und eine gelöschte Datei kann heißen wie ein Ordner von heute.
+        Ordner build dasselbe wie die Datei BUILD, und eine gelöschte Datei kann heißen wie ein Ordner von heute. Ebenso,
+        wenn jemand aus dem Ordner eine Verknüpfung nach woanders gemacht hat.
         """
-        wanted = base.joinpath(*parts)
+        wanted, home = base.joinpath(*parts), self.folder.resolve()
         if (known := self._ready.get(wanted)) and known.is_dir():
             return known
         folder = base
         for part in parts:
             spots = (folder / n for n in islice(numbered(part), 1000))
-            folder = next((p for p in spots if p.is_dir() or not os.path.lexists(p)), folder / part)
+            usable = lambda p: not os.path.lexists(p) or p.is_dir() and p.resolve().is_relative_to(home)
+            folder = next(filter(usable, spots), folder / part)
         folder.mkdir(parents=True, exist_ok=True)
-        if not folder.resolve().is_relative_to(self.folder.resolve()):
+        if not folder.resolve().is_relative_to(home):
             raise SafetyError(tr("Der Zielpfad verlässt den Rettungsordner."))
         self._ready[wanted] = folder
         return folder

@@ -135,9 +135,9 @@ class Geraet(unittest.TestCase):
         """USB-Laufwerke tragen meist FAT oder exFAT: keine Groß- und Kleinschreibung, keine Sonderzeichen, keine Löcher"""
         disk, at = self.tmp / "ziel.img", self.tmp / "ziel"
         disk.touch()
-        os.truncate(disk, 400 << 20)
+        os.truncate(disk, 2 << 30)  # ohne Löcher braucht jedes Abbild der Übung dort seine vollen 269 MB
         node = self.device(disk)
-        run("mkfs.vfat" if LINUX else "newfs_msdos", "-F", "32", node)
+        run(*(("mkfs.vfat", "-s", "8") if LINUX else ("newfs_msdos", "-c", "8")), "-F", "32", node)
         self.mount(node, at, "rw")
         r = subprocess.run(
             [sys.executable, "-m", "unittest", "test_haertefaelle.Absturz", "test_ablauf"],

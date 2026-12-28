@@ -1115,6 +1115,23 @@ class Ziel(Haertefall):
         self.assertEqual(rows["Projekt/brief.txt"].parent.name, "Projekt (2)")
         self.assertEqual(rows["Projekt/plan/a.txt"].parent.parent.name, "Projekt (2)")
 
+    def test_ergebnisordner_ist_eine_verknuepfung(self):
+        """Etwa weil jemand Gerettetes auf ein anderes Laufwerk verschoben hat. Dorthin wird nie geschrieben, aber die
+        Rettung geht weiter.
+        """
+        away = self.tmp / "woanders"
+        away.mkdir()
+
+        def link(s):
+            (s.folder / "1_Vollständig").mkdir()
+            (s.folder / "1_Vollständig" / "Bilder").symlink_to(away)
+
+        s, _ = self.rescued({"Bilder/a.txt": b"eins", "Bilder/tief/b.txt": b"zwei"}, [], before=link)
+        rows = {p: Path(o) for p, o in s.db.execute("SELECT pfad, ausgabe FROM dateien")}
+        self.assertEqual([o.read_bytes() for _, o in sorted(rows.items())], [b"eins", b"zwei"])
+        self.assertEqual(rows["Bilder/a.txt"].parent.name, "Bilder (2)")
+        self.assertEqual(list(away.iterdir()), [])
+
     def test_ziel_kennt_nicht_alle_zeichen(self):
         """Von Hand eingehängtes FAT nimmt oft nur westeuropäische Buchstaben an."""
         real = os.open
@@ -1785,7 +1802,12 @@ class Absturz(Haertefall):
                 (at / old).rename(at / new)
                 db.execute("UPDATE dateien SET ausgabe = ? WHERE pfad = ?", (str(at / new), old))
             db.execute("UPDATE meta SET v = '\"1.6.1\"' WHERE k = 'version'")
+            # liegt nicht im Rettungsordner; das darf das Öffnen nicht stören
+            away = ("fort.txt", str(self.tmp / "fort (2).txt"))
+            db.execute("INSERT INTO dateien (pfad, zustand, ausgabe) VALUES (?, 'vollständig', ?)", away)
             db.commit()
+        for name in ("fort.txt", "fort (2).txt"):
+            (self.tmp / name).write_bytes(b"gleich")
         for name, data in (("Foto.jpg", photo[:20000]), ("Foto (2).jpg", photo[:50000])):  # zweimal abgebrochen
             (at / name).write_bytes(data)
         own = {"Notiz.txt": b"Eigenes des Anwenders", "Bild.txt": copy}
@@ -1797,6 +1819,7 @@ class Absturz(Haertefall):
         self.assertEqual(self.results(folder), want)
         self.assertIn(str(at / "Foto.jpg"), text)
         self.assertNotIn("Foto (", text)
+        self.assertTrue((self.tmp / "fort.txt").exists() and (self.tmp / "fort (2).txt").exists())
 
 
 class Fortsetzen(Haertefall):
