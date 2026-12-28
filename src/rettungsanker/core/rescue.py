@@ -535,6 +535,7 @@ class FileRescue:
             sync_names(self.session.folder)
         except (OSError, TargetError) as e:
             self.db.rollback()  # nichts davon darf als gerettet gelten; beim Fortsetzen entsteht es neu
+            self.session.tear()
             for x in files:
                 with contextlib.suppress(OSError):
                     x.file.close()

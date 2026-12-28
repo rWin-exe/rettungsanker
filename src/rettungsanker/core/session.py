@@ -22,6 +22,7 @@ from .. import __version__, language
 from ..errors import InUse, RettungError, SafetyError, TargetError
 from ..language import os_error, tr
 from . import devices
+from .store import sync
 
 DB_NAME = "sitzung.sqlite"
 # auf dem Ziel heißen die Ordner wie in der Sprache der Sitzung
@@ -119,10 +120,16 @@ class Session:
             if not create and self.get("ordner") != str(folder):
                 self._relocate()
             self.set("ordner", str(folder))
-            self._ready: set[Path] = set()  # schon angelegte und geprüfte Ergebnisordner
+            self._ready: dict[Path, Path] = {}  # gewünschter Ergebnisordner -> angelegter und geprüfter
             self.strict = self._target_is_strict()
+            # Wurde das Programm mittendrin beendet, kann in den Ergebnisordnern etwas liegen, das noch nicht eingetragen
+            # ist. Frühere Versionen hinterließen davon keine Spur.
+            old = not create and str(self.get("version", "1")).startswith("1.")
+            self.torn = bool(self.get("abgebrochen", False))
+            if not self.torn and (old or (folder / WORK).exists()):
+                self.tear()
             shutil.rmtree(folder / WORK, ignore_errors=True)
-            if not create and str(self.get("version", "1")).startswith("1."):
+            if old:
                 self._replace_halves()
         except BaseException:
             if self._log:
@@ -212,13 +219,21 @@ class Session:
                 p.unlink()
             self.log(tr("Rest eines Abbruchs durch die ganze Datei ersetzt: {}", path))
 
+    def tear(self) -> None:
+        """Nach einem Fehler oder Abbruch: Ergebnisse können schon an ihrem Platz liegen, ohne eingetragen zu sein."""
+        self.torn = True
+        with contextlib.suppress(sqlite3.Error):
+            self.set("abgebrochen", True)
+
     def _left_behind(self, found: Path, whole: Path) -> bool:
         """Blieb found nach einem Abbruch zurück? Dann steht sie nicht in der Sitzung, und alles darin steckt auch in
         whole. Ersetzen verliert also nichts.
         """
-        if found.is_symlink() or not found.is_file() or not whole.is_file():
+        if not self.torn or found.is_symlink() or not found.is_file() or not whole.is_file():
             return False
-        if found.name not in os.listdir(found.parent):  # für exFAT und FAT32 ist a.txt auch A.txt
+        # für exFAT und FAT32 ist a.txt auch A.txt und der Ordner b auch B: Diese Datei gehört dann einer anderen
+        path = [found, *found.parents]
+        if any(p.name not in os.listdir(p.parent) for p in path[: path.index(self.folder)]):
             return False
         if self.db.execute("SELECT 1 FROM dateien WHERE ? IN (ausgabe, repariert) LIMIT 1", (str(found),)).fetchone():
             return False
@@ -236,31 +251,25 @@ class Session:
     def place(self, area: str, path: str, whole: Path | None = None) -> Path:
         """Freien Dateinamen in einem Ergebnisbereich bestimmen und die Datei leer anlegen (nie überschreiben). whole: die
         fertige Datei, die dorthin soll
+
+        Kein Name darf die Rettung aufhalten: Geht es am gewünschten Platz nicht, gibt es einen zweiten.
         """
-        parts = [safe_name(p, self.strict) for p in path.split("/") if p]
-        base = self.folder / self.tr(area)
+        base, parts = self.folder / self.tr(area), [safe_name(p, self.strict) for p in path.split("/") if p]
         try:
-            return self._place(base, parts, path, whole)
+            return self._place(base, parts, whole)
         except OSError as e:
-            if e.errno != errno.ENAMETOOLONG:
-                raise TargetError(tr("Datei lässt sich nicht anlegen: {} ({})", path, os_error(e))) from e
-        try:  # Windows erlaubt viel längere Pfade als Linux: kürzen statt aufgeben
-            return self._place(
-                base,
-                [self.tr("Zu lange Pfade"), f"{zlib.crc32(path.encode('utf-8', 'replace')):08x}", parts[-1]],
-                path,
-                whole,
-            )
+            if e.errno in (errno.EINVAL, errno.EILSEQ):  # das Ziel kennt nicht alle Schriftzeichen
+                parts = [p.encode("ascii", "replace").decode().replace("?", "_") for p in parts]
+            else:  # meist zu lang: Windows erlaubt viel längere Pfade als Linux
+                short = f"{zlib.crc32(path.encode('utf-8', 'replace')):08x}"
+                parts = [self.tr("Zu lange Pfade"), short, parts[-1]]
+        try:
+            return self._place(base, parts, whole)
         except OSError as e:
             raise TargetError(tr("Datei lässt sich nicht anlegen: {} ({})", path, os_error(e))) from e
 
-    def _place(self, base: Path, parts: list[str], path: str, whole: Path | None) -> Path:
-        folder = base.joinpath(*parts[:-1])
-        if folder not in self._ready or not folder.is_dir():
-            folder.mkdir(parents=True, exist_ok=True)
-            if not folder.resolve().is_relative_to(self.folder.resolve()):
-                raise SafetyError(tr("Der Zielpfad verlässt den Rettungsordner."))
-            self._ready.add(folder)
+    def _place(self, base: Path, parts: list[str], whole: Path | None) -> Path:
+        folder = self._folder(base, parts[:-1])
         for name in islice(numbered(parts[-1]), 1000):
             try:
                 os.close(os.open(target := folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644))
@@ -268,14 +277,41 @@ class Session:
             except FileExistsError:
                 if whole and self._left_behind(target, whole):
                     return target
-        raise TargetError(tr("Zu viele gleichnamige Dateien: {}", path))
+        raise FileExistsError(errno.EEXIST, parts[-1])
+
+    def _folder(self, base: Path, parts: list[str]) -> Path:
+        """Ergebnisordner anlegen. Auch hier wird durchgezählt, wenn schon eine Datei so heißt: Für exFAT und FAT32 ist der
+        Ordner build dasselbe wie die Datei BUILD, und eine gelöschte Datei kann heißen wie ein Ordner von heute.
+        """
+        wanted = base.joinpath(*parts)
+        if (known := self._ready.get(wanted)) and known.is_dir():
+            return known
+        folder = base
+        for part in parts:
+            spots = (folder / n for n in islice(numbered(part), 1000))
+            folder = next((p for p in spots if p.is_dir() or not os.path.lexists(p)), folder / part)
+        folder.mkdir(parents=True, exist_ok=True)
+        if not folder.resolve().is_relative_to(self.folder.resolve()):
+            raise SafetyError(tr("Der Zielpfad verlässt den Rettungsordner."))
+        self._ready[wanted] = folder
+        return folder
 
     def bring(self, current: Path, area: str, path: str) -> Path:
         """Fertige Datei an ihren Platz bringen; steht sie schon im richtigen Bereich, bleibt sie dort."""
         if current.is_relative_to(self.folder / self.tr(area)):
             return current
         target = self.place(area, path, current)
-        os.replace(current, target)
+        try:
+            os.replace(current, target)
+        except OSError as e:
+            if e.errno != errno.EXDEV:
+                raise
+            # zusammengesetzte Dateisysteme (mergerfs) verschieben nichts zwischen ihren Teilen
+            with open(current, "rb") as a, open(target, "wb") as b:
+                shutil.copyfileobj(a, b, 1 << 20)
+                b.flush()
+                sync(b.fileno())
+            current.unlink()
         folder = current.parent
         while folder != self.folder and folder.parent != self.folder:
             try:

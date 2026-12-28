@@ -29,7 +29,10 @@ LINUX = sys.platform == "linux"
 
 
 def run(*command, **more):
-    return subprocess.run(command, capture_output=True, text=True, check=True, **more).stdout.strip()
+    r = subprocess.run(command, capture_output=True, text=True, check=False, **more)
+    if r.returncode:
+        raise OSError(f"{command[0]}: {r.stderr.strip() or r.returncode}")
+    return r.stdout.strip()
 
 
 @unittest.skipUnless(os.environ.get("RETTUNGSANKER_GERAETETEST") and os.geteuid() == 0, "nur auf Wunsch und als root")
@@ -131,13 +134,11 @@ class Geraet(unittest.TestCase):
     def test_ziel_mit_fat(self):
         """USB-Laufwerke tragen meist FAT oder exFAT: keine Groß- und Kleinschreibung, keine Sonderzeichen, keine Löcher"""
         disk, at = self.tmp / "ziel.img", self.tmp / "ziel"
-        if LINUX:
-            disk.touch()
-            os.truncate(disk, 400 << 20)
-            run("mkfs.vfat", "-F", "32", disk)
-        else:
-            run("newfs_msdos", "-F", "32", "-C", "400M", disk)
-        self.mount(self.device(disk), at, "rw")
+        disk.touch()
+        os.truncate(disk, 400 << 20)
+        node = self.device(disk)
+        run("mkfs.vfat" if LINUX else "newfs_msdos", "-F", "32", node)
+        self.mount(node, at, "rw")
         r = subprocess.run(
             [sys.executable, "-m", "unittest", "test_haertefaelle.Absturz", "test_ablauf"],
             cwd=Path(__file__).parent,
@@ -170,8 +171,8 @@ class Geraet(unittest.TestCase):
                 run("gnop", "create", "-r", "10", self.node)
                 node = f"{self.node}.nop"
                 self.addCleanup(run, "gnop", "destroy", "-f", node)
-        except (OSError, subprocess.CalledProcessError) as e:
-            self.skipTest(f"dieses System kann keine Lesefehler nachstellen ({getattr(e, 'stderr', e)})")
+        except OSError as e:
+            self.skipTest(f"dieses System kann keine Lesefehler nachstellen ({e})")
         source = DeviceSource(node, lambda n: os.open(n, os.O_RDONLY | os.O_DIRECT))
         self.addCleanup(source.close)
         with Session(self.tmp / "s", create=True) as s:

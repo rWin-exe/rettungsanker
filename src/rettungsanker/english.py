@@ -594,7 +594,6 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
         "{} cannot be opened ({}). Without this file the recovery cannot be resumed; the results so far are not affected.",
     "Datei lässt sich nicht anlegen: {} ({})": "The file cannot be created: {} ({})",
     "Der Zielpfad verlässt den Rettungsordner.": "The target path leads outside the recovery folder.",
-    "Zu viele gleichnamige Dateien: {}": "Too many files with the same name: {}",
     "Das Ziel ist voll. Der Stand ist gespeichert: Bitte Platz schaffen und die Rettung dann fortsetzen.": "The target is full. Your progress is saved: please free up some space and then resume the recovery.",
     "Das Ziel nimmt keine Daten mehr an.": "The target does not accept any more data.",
     "Das Ziel ist mit FAT32 formatiert und fasst höchstens 4 GB je Datei. Bitte den Rettungsordner auf ein Laufwerk mit exFAT, NTFS oder ext4 kopieren und dort fortsetzen.":

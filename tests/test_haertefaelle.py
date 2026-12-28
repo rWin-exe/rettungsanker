@@ -75,12 +75,13 @@ class Haertefall(unittest.TestCase):
         self.addCleanup(lambda: (r.close(), db.close(), r.source and r.source.close()))
         return r
 
-    def rescued(self, files, bad, name="sitzung"):
+    def rescued(self, files, bad, name="sitzung", before=lambda session: None):
         """Kleines erfundenes Laufwerk retten -> (Sitzung, Leser)"""
         path = self.tmp / f"{name}.img"
         path.write_bytes(image(files))
         s = Session(self.tmp / name, create=True)
         self.addCleanup(s.close)
+        before(s)
         r = Reader(ImageSource(path), s.folder, s.db, path.stat().st_size)
         self.addCleanup(r.close)
         fs = Speicher(r, files)
@@ -1097,6 +1098,50 @@ class Ziel(Haertefall):
             ):
                 self.assertEqual(s.place(DAMAGED, "Was: 1?.txt").name, name)
 
+    def test_kein_name_haelt_die_rettung_auf(self):
+        """Eine Datei und ein Ordner, die gleich heißen: heute und damals, oder BUILD und build auf einem exFAT-Ziel. Daran
+        brach die Rettung ab, bei jedem Fortsetzen wieder.
+        """
+        files = {
+            "Projekt": b"x",
+            "Projekt/brief.txt": b"Brief",
+            "Projekt/plan/a.txt": b"Plan",
+            "zuletzt.txt": b"Ende" * 9,
+        }
+        s, _ = self.rescued(files, [])
+        rows = {p: Path(o) for p, o in s.db.execute("SELECT pfad, ausgabe FROM dateien")}
+        self.assertEqual({p: o.read_bytes() for p, o in rows.items()}, files)
+        self.assertEqual(rows["Projekt"].name, "Projekt")
+        self.assertEqual(rows["Projekt/brief.txt"].parent.name, "Projekt (2)")
+        self.assertEqual(rows["Projekt/plan/a.txt"].parent.parent.name, "Projekt (2)")
+
+    def test_ziel_kennt_nicht_alle_zeichen(self):
+        """Von Hand eingehängtes FAT nimmt oft nur westeuropäische Buchstaben an."""
+        real = os.open
+
+        def picky(path, *a, **k):
+            if not str(path).isascii() and "Ergebnis" not in str(path) and "Ελλάδα" in str(path):
+                raise OSError(errno.EINVAL, "Invalid argument")
+            return real(path, *a, **k)
+
+        files = {"Ελλάδα.txt": b"eins", "Reise/Ελλάδα 2.txt": b"zwei", "Größe.txt": b"drei"}
+        with mock.patch.object(os, "open", picky):
+            s, _ = self.rescued(files, [])
+        rows = {p: Path(o) for p, o in s.db.execute("SELECT pfad, ausgabe FROM dateien")}
+        self.assertEqual({p: o.read_bytes() for p, o in rows.items()}, files)
+        self.assertEqual([rows[p].name for p in files], ["______.txt", "______ 2.txt", "Größe.txt"])
+        self.assertEqual(rows["Reise/Ελλάδα 2.txt"].parent.name, "Reise")
+
+    def test_ziel_verschiebt_nichts(self):
+        """mergerfs verschiebt keine Dateien zwischen seinen Teilen; dann wird kopiert."""
+        with mock.patch.object(os, "replace", side_effect=OSError(errno.EXDEV, "Invalid cross-device link")):
+            s, _ = self.rescued({"a.bin": b"a" * 9000, "b/c.bin": b"c" * 5000}, [("a.bin", 1)])
+        rows = {p: (z, Path(o)) for p, z, o in s.db.execute("SELECT pfad, zustand, ausgabe FROM dateien")}
+        self.assertEqual({p: z for p, (z, _) in rows.items()}, {"a.bin": "lücken", "b/c.bin": "vollständig"})
+        self.assertEqual(rows["b/c.bin"][1].read_bytes(), b"c" * 5000)
+        self.assertEqual(rows["a.bin"][1].read_bytes(), b"a" * 4096 + bytes(4096) + b"a" * 808)
+        self.assertEqual(list((s.folder / WORK).iterdir()), [], "im Arbeitsordner bleibt nichts liegen")
+
     def test_rettungsordner_darf_umziehen(self):
         with Recovery.practice(self.tmp, slow=False) as r:
             fs = r.open_volume(r.volumes()[0])
@@ -1713,8 +1758,17 @@ class Absturz(Haertefall):
         """Auf FAT und exFAT ist leer.txt dieselbe Datei wie LEER.txt. Sie darf nicht als Rest eines Abbruchs gelten, auch
         wenn alles darin in der anderen steckt. test_geraet lässt das auf einem solchen Ziel laufen.
         """
-        files = {"LEER.txt": b"", "leer.txt": b"nicht leer", "Text.md": b"Anfang", "text.md": b"Anfang und mehr"}
-        s, _ = self.rescued(files, [])
+        files = {
+            "a/LEER.txt": b"",
+            "a/leer.txt": b"nicht leer",
+            "b/Text.md": b"Anfang",
+            "B/Text.md": b"Anfang und mehr",
+            "c/BUILD": b"x",  # so klein, dass sie vor dem Ordner drankommt
+            "c/build/teil.o": b"Ergebnis",
+            "c/build/noch eins.o": b"Ergebnis 2",
+            "d/Ελλάδα.txt": b"griechisch",
+        }
+        s, _ = self.rescued(files, [], before=Session.tear)
         rows = s.db.execute("SELECT pfad, ausgabe FROM dateien").fetchall()
         self.assertEqual({p: Path(o).read_bytes() for p, o in rows}, files)
         self.assertEqual(sorted(self.results(s.folder).values()), sorted(files.values()), "jede liegt für sich da")
