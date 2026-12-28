@@ -13,8 +13,9 @@ from .flow import Flow
 from .widgets import load_css, localise
 from .worker import collect_here
 
-# beim Start aus dem Programmordner ist das Symbol noch nicht eingerichtet
-ICONS = Path(__file__).resolve().parents[3] / "daten"
+# Zeichen, die es in keiner Symbolsammlung verlässlich gibt, und das Programmsymbol: Beim Start aus dem Programmordner ist
+# es noch nicht eingerichtet.
+ICONS = Path(__file__).parent / "symbole", Path(__file__).resolve().parents[3] / "daten"
 HOME = "https://github.com/rWin-exe/rettungsanker"
 NEWS = "stand"  # Kennung der Meldung: Die nächste ersetzt sie
 
@@ -25,7 +26,8 @@ def prepare() -> None:
     language.isolating = True
     localise()
     load_css()
-    Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(ICONS))
+    for folder in ICONS:
+        Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).add_search_path(str(folder))
 
 
 class Window(Adw.ApplicationWindow):

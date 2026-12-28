@@ -32,12 +32,12 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "rettungsanker" = ["languages/*.json"]
+"rettungsanker.gui" = ["symbole/*.svg"]
 "rettungsanker.native" = ["rettung.c"]
 
 [tool.setuptools.data-files]
 "share/applications" = ["daten/de.rettungsanker.Rettungsanker.desktop"]
 "share/icons/hicolor/scalable/apps" = ["daten/de.rettungsanker.Rettungsanker.svg"]
-"share/icons/hicolor/scalable/actions" = ["daten/rettungsanker-sprachen-symbolic.svg"]
 
 [tool.setuptools.dynamic]
 version = {attr = "rettungsanker.__version__"}
