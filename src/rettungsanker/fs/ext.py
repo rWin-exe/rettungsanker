@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import struct
+from collections.abc import Iterator
+
+import numpy as np
 
 from ..core.reader import Reader
 from ..core.source import readable
 from ..errors import RettungError, Unreadable
 from ..language import tr
-from .base import HOLE, Extent, FileSystem, Layout, Listing, Node
+from .base import HOLE, Extent, FileSystem, Layout, Listing, Node, areas
 
 ENCRYPTED, EXTENTS, INLINE = 0x800, 0x80000, 0x10000000
 Part = tuple[int, int, int | None]                         # (Dateiblock, Anzahl, Laufwerksblock); None: Die Zuordnung dazu ist unlesbar
@@ -25,11 +28,22 @@ class Ext(FileSystem):
             if at + 1024 > size:
                 continue
             s = try_meta(reader, start + at, 1024)
-            if s and s[56:58] == b"\x53\xef" and struct.unpack_from("<I", s, 24)[0] <= 6 and struct.unpack_from("<I", s, 32)[0] and struct.unpack_from("<I", s, 40)[0]:
+            if s and s[56:58] == b"\x53\xef" and Ext._plausible(s):
                 group = struct.unpack_from("<H", s, 90)[0]
                 if group == g:                             # sonst gehört die Kopie zu einem Dateisystem, das woanders beginnt
                     return s, group
         return None
+
+    @staticmethod
+    def _plausible(s: bytes) -> bool:
+        """Dieselben Grenzen, die auch der Linux-Kernel beim Einhängen prüft. Ein verfälschter Superblock hat ja noch Kopien."""
+        first, scale = struct.unpack_from("<II", s, 20)
+        blocks, bundles, inodes = struct.unpack_from("<III", s, 32)
+        size, wide = 1024 << min(scale, 7), struct.unpack_from("<I", s, 96)[0] & 0x80
+        blocks = min(blocks, bundles) if struct.unpack_from("<I", s, 100)[0] & 0x200 else blocks   # mit bigalloc begrenzt die Zahl der Bündel die Gruppe
+        inode, group = struct.unpack_from("<H", s, 88)[0] if struct.unpack_from("<I", s, 76)[0] else 128, struct.unpack_from("<H", s, 254)[0] if wide else 32
+        power = lambda x: x > 0 and not x & (x - 1)
+        return scale <= 6 and first <= 1 and 0 < blocks <= 8 * size and 0 < inodes <= 8 * size and power(inode) and 128 <= inode <= size and power(group) and 32 <= group <= 1024
 
     @classmethod
     def detect(cls, reader: Reader, start: int, size: int, *, copies: bool = True) -> bool:
@@ -234,22 +248,23 @@ class Ext(FileSystem):
             pos = e
         return out
 
-    def used(self) -> list[tuple[int, int]] | None:
-        if self.bundled:
-            return None
-        import numpy as np
-        out: list[tuple[int, int]] = []
-        for g in range(self.groups):
-            first = self.first_block + g * self.per_group
-            count = min(self.per_group, self.blocks - first)
+    def _busy(self, doubt: bool) -> Iterator[np.ndarray]:
+        """Ist ein Block belegt? Gruppe für Gruppe"""
+        for g in range(min(self.groups, -(-self._within(self.blocks) // self.per_group))):
+            count = min(self.per_group, self.blocks - self.first_block - g * self.per_group)
             try:
                 d = self._descriptor(g)
+                if struct.unpack_from("<H", d, 18)[0] & 2:     # Karte nie angelegt: Gruppe enthält nur Verwaltungsdaten
+                    yield np.arange(count) < 1024
+                    continue
                 at = struct.unpack_from("<I", d, 0)[0] | (struct.unpack_from("<I", d, 32)[0] << 32 if self.desc_size >= 64 else 0)
-                bits = np.unpackbits(np.frombuffer(self.meta(at * self.cluster, self.cluster, tr("Belegungskarte")), np.uint8), bitorder="little")[:count]
-                if struct.unpack_from("<H", d, 18)[0] & 2:  # Karte nie angelegt: Gruppe enthält nur Verwaltungsdaten
-                    bits = np.ones(min(count, 1024), np.uint8)
+                spots = [(at * self.cluster, self.cluster)]
             except Unreadable:
-                bits = np.ones(count, np.uint8)            # im Zweifel als belegt behandeln
-            edge = np.flatnonzero(np.diff(np.concatenate(([0], bits, [0])).astype(np.int8)))
-            out += [(self.start + (first + a) * self.cluster, (b - a) * self.cluster) for a, b in zip(edge[::2].tolist(), edge[1::2].tolist())]
-        return out
+                spots = []
+            raw = self.bitmap(spots, -(-count // 8), doubt)
+            yield np.unpackbits(np.frombuffer(raw, np.uint8), bitorder="little")[:count].astype(bool)
+
+    def _used(self, doubt: bool) -> list[tuple[int, int]] | None:
+        if self.bundled:
+            return None
+        return [(self.start + (self.first_block + a) * self.cluster, n * self.cluster) for a, n in areas(self._busy(doubt))]

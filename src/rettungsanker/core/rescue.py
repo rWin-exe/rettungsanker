@@ -329,7 +329,7 @@ class FileRescue:
     def _reused(self, layout: Layout, part: int) -> str:
         """Hat das Dateisystem den Platz einer gelöschten Datei inzwischen neu vergeben? Dann ist ihr Inhalt dort überschrieben."""
         if part not in self._busy:
-            self._busy[part] = gp.normalize((a, a + n) for a, n in self._system(part).used() or ())
+            self._busy[part] = gp.normalize((a, a + n) for a, n in self._system(part).used(doubt=False) or ())
         hit = sum(gp.total(gp.clip(self._busy[part], a, a + n)) for a, n in layout.ranges())
         return tr("{} des Speicherplatzes sind neu vergeben, dort ist der alte Inhalt wahrscheinlich überschrieben", f"{hit / layout.stored:.0%}") if hit else ""
 

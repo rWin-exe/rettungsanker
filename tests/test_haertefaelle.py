@@ -33,6 +33,7 @@ from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
 from rettungsanker.errors import Cancelled, RettungError, SafetyError, TargetError, Unreadable
 from rettungsanker.fs import open_fs
 from rettungsanker.fs.base import Layout, Listing, Node
+from rettungsanker.fs.fat import Fat
 from rettungsanker.fs.ntfs import Ntfs, fixup, runlist
 from rettungsanker.fs.partition import find_volumes
 
@@ -319,6 +320,55 @@ class Cloud(Haertefall):
         line = self.rescue()[0]["groß.bin"]
         self.assertEqual(line.state, "nicht rettbar")
         self.assertIn("CompactOS", line.note)
+
+
+class Verfaelscht(Haertefall):
+    """Eine verfälschte Zahl in den Verwaltungsdaten darf nichts zum Stehen bringen."""
+
+    def resized(self, record, kind, value):
+        """NTFS-Abbild, in dem ein Attribut des Dateieintrags record eine falsche Größe nennt"""
+        data = fixture("ntfs")
+        fs = open_fs(self.reader(data), 0, len(data))
+        at = fs._record_offset(record)
+        off = struct.unpack_from("<H", data, at + 20)[0]
+        while struct.unpack_from("<I", data, at + off)[0] != kind:
+            off += struct.unpack_from("<I", data, at + off + 4)[0]
+        self.assertTrue(data[at + off + 8], "das Attribut muss ausgelagert sein")
+        struct.pack_into("<Q", data, at + off + 48, value)
+        return open_fs(self.reader(data), 0, len(data))
+
+    def test_ntfs_mit_falschen_groessen(self):
+        """Ordnerliste, Dateitabelle und Belegungskarte: Bisher lief das Programm endlos oder brauchte allen Arbeitsspeicher."""
+        data = fixture("ntfs")
+        folder = match(open_fs(self.reader(data), 0, len(data)), "Viele")[0][1]
+        start = time.monotonic()
+        for value in (1 << 40, 1 << 62):
+            listing = self.resized(folder.id, 0xA0, value).listdir(folder)
+            self.assertEqual((len(listing.nodes), listing.damaged), (150, 1))
+        self.assertGreater(self.resized(0, 0x80, 1 << 50).deep_scan(), 150)
+        self.assertTrue(self.resized(6, 0x80, 1 << 45).used())
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_ext_mit_falschem_superblock(self):
+        for at, kind, value in ((88, "<H", 0), (88, "<H", 100), (24, "<I", 7), (32, "<I", 1 << 30), (40, "<I", 1 << 30), (254, "<H", 3)):
+            data = fixture("ext4")
+            struct.pack_into(kind, data, 1024 + at, value)
+            with self.assertRaises(RettungError):
+                open_fs(self.reader(data), 0, len(data))
+
+    def test_unerwarteter_fehler_betrifft_nur_eine_datei(self):
+        practice.build(self.tmp / "x.img")
+        real = Fat._layout
+
+        def broken(fs, node):
+            if node.name == "Tagebuch.txt":
+                raise struct.error("unpack requires a buffer of 4 bytes")
+            return real(fs, node)
+        with mock.patch.object(Fat, "_layout", broken), Recovery.start(str(self.tmp / "x.img"), self.tmp) as r:
+            r.rescue_files([("", r.open_volume(r.volumes()[0]).root())], Policy(retries=0))
+            states = dict(r.session.db.execute("SELECT pfad, zustand FROM dateien"))
+        self.assertEqual(states.pop("Dokumente/Tagebuch.txt"), "nicht rettbar")
+        self.assertEqual(set(states.values()), {"vollständig"})
 
 
 class Verzeichnisse(Haertefall):

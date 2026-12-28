@@ -9,7 +9,7 @@ from ..core import gaps as gp
 from ..core.reader import Reader
 from ..errors import NotStored, RettungError, Unreadable
 from ..language import tr
-from .base import ABSENT, BROKEN, HOLE, ONLINE, Extent, FileSystem, Layout, Listing, Node, Tick, Unit
+from .base import ABSENT, BROKEN, HOLE, ONLINE, Extent, FileSystem, Layout, Listing, Node, Tick, Unit, areas, bits
 
 EPOCH = 11644473600
 REF = 0xFFFFFFFFFFFF
@@ -435,21 +435,15 @@ class Ntfs(FileSystem):
         return out
 
     # -- Belegung, Vollsuche, gelöschte Dateien
-    def _bitmap(self) -> bytes | None:
+    def _used(self, doubt: bool) -> list[tuple[int, int]] | None:
         try:
             a = next(a for a in self._collect(6, self.record(6)) if a.type == DATA and not a.name)
-            return a.content if a.content is not None else self._read_runs(a.runs, 0, min(a.size, self._covered(a.runs)), tr("Belegungskarte"))
         except (Unreadable, StopIteration):
             return None
-
-    def used(self) -> list[tuple[int, int]] | None:
-        bits = self._bitmap()
-        if bits is None:
-            return None
-        import numpy as np
-        m = np.unpackbits(np.frombuffer(bits, np.uint8), bitorder="little")[:self.clusters]
-        edge = np.flatnonzero(np.diff(np.concatenate(([0], m, [0])).astype(np.int8)))
-        return [(self.start + a * self.cluster, (b - a) * self.cluster) for a, b in zip(edge[::2].tolist(), edge[1::2].tolist())]
+        spots = [(lcn * self.cluster, count * self.cluster) for _, count, lcn in a.runs if lcn is not None]
+        count = self._within(self.clusters)
+        raw = a.content if a.content is not None else self.bitmap(spots, -(-count // 8), doubt)
+        return [(self.start + at * self.cluster, n * self.cluster) for at, n in areas(bits(raw, count))]
 
     def deep_scan(self, tick: Tick = lambda: None) -> int:
         spots = [(self.start + lcn * self.cluster, count * self.cluster) for _, count, lcn in self._mft if lcn is not None]

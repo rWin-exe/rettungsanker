@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import tracemalloc
 import unittest
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from rettungsanker.core.reader import Reader
 from rettungsanker.core.source import BLOCK, FaultySource, ImageSource
 from rettungsanker.errors import RettungError, Unreadable
 from rettungsanker.fs import load_file, open_fs, probe
+from rettungsanker.fs.base import areas, bits
 from rettungsanker.fs.partition import find_volumes
 
 EXTRA = {"loch.bin": b"Anfang".ljust(200000, b"\0") + b"Mitte" + bytes(99995), "stueck_a.bin": zerstueckelt()[0], "stueck_b.bin": zerstueckelt()[1]}
@@ -117,6 +119,42 @@ class Heil(Basis):
                     continue
                 for a, n in fs.layout(node).ranges():
                     self.assertTrue(any(x <= a and a + n <= x + m for x, m in used), (name, path))
+
+
+    def test_belegungskarte_grosser_laufwerke(self):
+        """Ausgewertet wird stückweise. Auf einmal bräuchte NTFS bei 8 TB fast 20 GB Arbeitsspeicher."""
+        clusters = 1 << 28                                       # 1 TB
+        raw = bytes(1000) + b"\xff" * 1000 + bytes((20 << 20) - 2005) + b"\xff" * 10 + bytes((12 << 20) - 5)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.assertEqual(list(areas(bits(raw, clusters))), [(8000, 8000), (((20 << 20) - 5) * 8, 80)])
+        self.assertLess(tracemalloc.get_traced_memory()[1], 60 << 20)
+
+    def test_unlesbare_belegungskarte(self):
+        """Beim Sichern gilt Fragliches als belegt, bei der Suche als frei. Früher war dann gar nichts mehr bekannt, oder es blieb undurchsucht."""
+        def covered(used):
+            return {b for a, n in used for b in range(a // BLOCK, (a + n - 1) // BLOCK + 1)}
+        for name in ("ntfs.img", "ext4.img", "fat32.img", "exfat.img"):
+            size = self.image(name).stat().st_size
+            r = self.reader(self.image(name))
+            fs = open_fs(r, 0, size)
+            before = set(self.spots(r))
+            whole = covered(fs.used())
+            table = set(self.spots(r)) - before                  # Stücke, in denen die Belegungskarte steht
+            if name == "ntfs.img":                               # der Dateieintrag der Karte selbst bleibt lesbar
+                table.discard(fs._record_offset(6) // BLOCK)
+            if name == "fat32.img":                              # die Tabelle ist zugleich die Zuordnung: beide Kopien treffen
+                table = {(fs.fat_at + i * fs.fat_sectors * fs.sector + k * BLOCK) // BLOCK for i in range(2) for k in range(3)}
+            self.assertTrue(table, name)
+            fs = open_fs(self.reader(self.image(name), table), 0, size)
+            most, least = covered(fs.used()), covered(fs.used(doubt=False))
+            self.assertLessEqual(whole, most, name)
+            self.assertLess(least, whole, name)
+
+    @staticmethod
+    def spots(reader):
+        """Alle bisher gelesenen Stücke"""
+        return [b for a, n in reader.map.runs(0, reader.map.blocks, lambda s: s == 255) for b in range(a, a + n)]
 
 
 class Beschaedigt(Basis):

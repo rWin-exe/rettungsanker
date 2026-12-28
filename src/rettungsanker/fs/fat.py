@@ -5,10 +5,12 @@ import datetime as dt
 import struct
 from collections.abc import Iterator
 
+import numpy as np
+
 from ..core.reader import Reader
 from ..errors import RettungError, Unreadable
 from ..language import tr
-from .base import Extent, FileSystem, Layout, Listing, Node, Tick
+from .base import SECTOR, Extent, FileSystem, Layout, Listing, Node, Tick, areas
 
 LFN_PARTS = ((1, 11), (14, 26), (28, 32))
 ILLEGAL = set('"*/:<>?\\|')
@@ -250,20 +252,34 @@ class Fat(FileSystem):
         out.unknown(pos, node.size - pos)
         return out
 
-    def _busy(self) -> list[int]:
-        """Alle belegten Cluster"""
-        if self.bits == 12:
-            return [c for c in range(2, self.clusters + 2) if self._next(c)]
-        import numpy as np
-        table = np.frombuffer(self._fat_bytes(0, (self.clusters + 2) * self.bits // 8), "<u2" if self.bits == 16 else "<u4")
-        return (np.flatnonzero(table[2:] & (0xFFFF if self.bits == 16 else 0x0FFFFFFF)) + 2).tolist()
+    def _busy(self, doubt: bool) -> Iterator[np.ndarray]:
+        """Ist ein Cluster belegt? Für alle der Reihe nach, stückweise"""
+        last = 2 + min(self._within(self.clusters, self.data_at), self.fat_sectors * self.sector * 8 // self.bits - 2)
+        if self.bits == 12:                                # höchstens ein paar Tausend, dafür liegen die Einträge schräg
+            for c in range(2, last):
+                try:
+                    yield np.array([self._next(c) != 0])
+                except Unreadable:
+                    yield np.array([doubt])
+            return
+        width, step = self.bits // 8, 1 << 20
+        kind, mask = ("<u2", 0xFFFF) if width == 2 else ("<u4", 0x0FFFFFFF)
+        todo = [(at, min(step, last * width - at)) for at in range(2 * width, last * width, step)][::-1]
+        while todo:
+            at, n = todo.pop()
+            try:
+                raw = self._fat_copy(at, n)
+            except Unreadable:
+                if n > SECTOR:                             # nur die kaputte Stelle selbst ist fraglich
+                    small = 4096 if n > 4096 else SECTOR
+                    todo += [(x, min(small, at + n - x)) for x in range(at, at + n, small)][::-1]
+                    continue
+                raw = b""
+            table = (np.frombuffer(raw[:len(raw) // width * width], kind) & mask) != 0
+            yield np.concatenate((table, np.full(n // width - len(table), doubt)))
 
-    def used(self) -> list[tuple[int, int]] | None:
-        try:
-            busy = self._busy()
-        except Unreadable:
-            return None
-        return [(self.start, self.data_at)] + [(self.start + self._at(a), n * self.cluster) for a, n in runs(busy)]
+    def _used(self, doubt: bool) -> list[tuple[int, int]] | None:
+        return [(self.start, self.data_at)] + [(self.start + self._at(2 + a), n * self.cluster) for a, n in areas(self._busy(doubt))]
 
     def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
         return self._buried(tick, self._scan, lambda n: n.key)

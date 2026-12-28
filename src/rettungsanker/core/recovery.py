@@ -351,19 +351,19 @@ class Recovery:
         """So viele Bytes der Bereiche müssten noch vom Laufwerk auf das Ziel"""
         return sum(n for a, size in areas for _, n in self.reader.map.missing(a // BLOCK, -(-(a + size) // BLOCK) - a // BLOCK)) * BLOCK
 
-    def _used(self) -> list[tuple[int, int]]:
-        """Belegte Bereiche aller Partitionen, soweit bekannt"""
+    def _used(self, doubt: bool = True) -> list[tuple[int, int]]:
+        """Belegte Bereiche aller Partitionen, soweit bekannt; doubt siehe FileSystem.used"""
         used: list[tuple[int, int]] = []
         for v in self._found or self.volumes():
             try:
-                used += open_fs(self.reader, v.start, v.size).used() or ()
+                used += open_fs(self.reader, v.start, v.size).used(doubt) or ()
             except RettungError:
                 continue
         return [(a, b - a) for a, b in gp.clip(gp.normalize((a, a + n) for a, n in used), 0, self.reader.size)]
 
     def _unused(self) -> list[gp.Gap]:
         """Alles, was zu keiner vorhandenen Datei gehört: freier Platz aller Partitionen, dazu gelöschte und unlesbare Partitionen"""
-        return gp.complement([(a, a + n) for a, n in self._used()], self.reader.size)
+        return gp.complement([(a, a + n) for a, n in self._used(doubt=False)], self.reader.size)
 
     def search_files(self, *, kinds: set[str] | None = None, everywhere: bool = False, within: tuple[int, int] | None = None,
                      on_step: Callable[[int, int], None] = lambda a, b: None, on_progress: Callable[[Progress], None] = lambda p: None) -> int:

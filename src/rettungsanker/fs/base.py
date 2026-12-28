@@ -6,8 +6,10 @@ sondern zu einer Zahl beschädigter Stellen (Listing.damaged) oder zu Unreadable
 from __future__ import annotations
 
 import struct
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+
+import numpy as np
 
 from ..core.gaps import Gap, clip, normalize
 from ..core.reader import Reader
@@ -134,9 +136,22 @@ class FileSystem:
     def _layout(self, node: Node) -> Layout:
         raise NotImplementedError
 
-    def used(self) -> list[tuple[int, int]] | None:
-        """Belegte Bereiche der Partition (Anfang, Länge) oder None, wenn unbekannt."""
+    def used(self, doubt: bool = True) -> list[tuple[int, int]] | None:
+        """Belegte Bereiche der Partition (Anfang, Länge) oder None, wenn unbekannt.
+
+        doubt: Gilt als belegt, wofür die Belegungskarte unlesbar ist? Beim Sichern ja, sonst fehlte es; bei der Suche nach Verlorenem nein.
+        """
+        try:
+            return self._used(doubt)
+        except BROKEN:
+            return None
+
+    def _used(self, doubt: bool) -> list[tuple[int, int]] | None:
         return None
+
+    def _within(self, count: int, offset: int = 0) -> int:
+        """Höchstens so viele Cluster ab der Partitionsposition offset liegen auf der Quelle, gleich was ein verfälschter Startsektor behauptet"""
+        return max(0, min(count, -(-(self.reader.size - self.start - offset) // self.cluster)))
 
     def deep_scan(self, tick: Tick = lambda: None) -> int:
         """Alle Dateieinträge durchsuchen (findet Dateien trotz defekter Ordnerlisten). -> Zahl der Einträge"""
@@ -155,8 +170,11 @@ class FileSystem:
             if place(node) in seen:
                 continue
             seen.add(place(node))
-            here = scan(node, False).nodes
-            for n in scan(node, True).nodes + (here if node.deleted else []):
+            try:
+                here, buried = scan(node, False).nodes, scan(node, True).nodes
+            except BROKEN:
+                continue
+            for n in buried + (here if node.deleted else []):
                 n.deleted = True
                 if n.is_dir:
                     gone.append((f"{path}/{n.name}".lstrip("/"), n))
@@ -204,6 +222,40 @@ class FileSystem:
                     broken = False
                     yield at, data
             offset += n
+
+    def bitmap(self, spots: Iterable[tuple[int, int]], size: int, doubt: bool) -> bytes:
+        """Belegungskarte aus ihren Teilen (Partitionsposition, Länge) zusammensetzen"""
+        out, pos = bytearray((b"\xff" if doubt else b"\0") * size), 0
+        for offset, length in spots:
+            for at, data in self.pieces(offset, min(length, size - pos), tr("Belegungskarte")) if pos < size else ():
+                if data is not None:
+                    out[pos + at - offset:pos + at - offset + len(data)] = data
+            pos += length
+        return bytes(out)
+
+
+def bits(raw: bytes, count: int, step: int = 1 << 20) -> Iterator[np.ndarray]:
+    """Die ersten count Bits einer Belegungskarte als Wahrheitswerte, stückweise"""
+    for at in range(0, -(-count // 8), step):
+        yield np.unpackbits(np.frombuffer(raw[at:at + step], np.uint8), bitorder="little")[:count - 8 * at].astype(bool)
+
+
+def areas(parts: Iterable[np.ndarray]) -> Iterator[tuple[int, int]]:
+    """Zusammenhängende Bereiche (Anfang, Anzahl), in denen die hintereinandergelegten Wahrheitswerte gelten.
+
+    Stück für Stück, denn ein Laufwerk mit 8 TB hat zwei Milliarden Cluster: Auf einmal ausgewertet wären das viele Gigabyte Arbeitsspeicher.
+    """
+    pos, start = 0, -1
+    for part in parts:
+        for edge in np.flatnonzero(np.diff(np.concatenate(([start >= 0], part)))).tolist():
+            if start < 0:
+                start = pos + edge
+            else:
+                yield start, pos + edge - start
+                start = -1
+        pos += len(part)
+    if start >= 0:
+        yield start, pos - start
 
 
 def read_file(reader: Reader, layout: Layout, chunk: int = 1 << 20, within: list[Gap] | None = None) -> Iterator[tuple[int, bytes, list[Gap]]]:

@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from ..core.reader import Reader
 from ..errors import RettungError, Unreadable
 from ..language import tr
-from .base import HOLE, Extent, FileSystem, Layout, Listing, Node, Tick
+from .base import HOLE, Extent, FileSystem, Layout, Listing, Node, Tick, areas, bits
 from .fat import dos_time, runs
 
 
@@ -163,17 +163,14 @@ class ExFat(FileSystem):
         out.unknown(pos, min(size, valid) - pos)
         return out
 
-    def used(self) -> list[tuple[int, int]] | None:
+    def _used(self, doubt: bool) -> list[tuple[int, int]] | None:
         if self._bitmap is None:
             return None
-        import numpy as np
         first, size = self._bitmap
-        try:
-            raw = b"".join(self.meta(self._at(c), self.cluster, tr("Belegungskarte")) for c in self._chain(first, -(-size // self.cluster), True)[0])
-        except Unreadable:
-            return None
-        busy = np.flatnonzero(np.unpackbits(np.frombuffer(raw[:size], np.uint8), bitorder="little")[:self.clusters]) + 2
-        return [(self.start, self.heap)] + [(self.start + self._at(a), n * self.cluster) for a, n in runs(busy.tolist())]
+        spots = [(self._at(c), self.cluster) for c in self._chain(first, -(-size // self.cluster), True)[0]]
+        count = self._within(self.clusters, self.heap)
+        raw = self.bitmap(spots, -(-count // 8), doubt)
+        return [(self.start, self.heap)] + [(self.start + self._at(2 + a), n * self.cluster) for a, n in areas(bits(raw, count))]
 
     def deleted(self, tick: Tick = lambda: None) -> Iterator[tuple[str, Node]]:
         return self._buried(tick, self._scan, lambda n: n.key[0])   # type: ignore[index]
