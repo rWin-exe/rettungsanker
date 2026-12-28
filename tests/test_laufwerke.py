@@ -99,15 +99,29 @@ class Laufwerke(unittest.TestCase):
         self.assertEqual(health.judge(attributes(a10=1)).level, health.WARN)
         self.assertEqual(health.judge(attributes(a10=9)).level, health.BAD)
         self.assertEqual(health.judge(attributes(a188=3)).level, health.WARN)
-        warm = attributes(a5=0)
-        warm["temperature"] = {"current": 61}
-        self.assertEqual(health.judge(warm).level, health.WARN)
-        warm["temperature"] = {"current": 70}
-        self.assertEqual(health.judge(warm).level, health.BAD)
+        self.assertEqual(health.judge(attributes(a188=101)).level, health.BAD)
         self.assertEqual(health.judge(attributes(a5=0)).level, health.GOOD)
         self.assertEqual(health.judge({}).level, health.UNKNOWN)
         self.assertEqual(health.judge({"nvme_smart_health_information_log": {"media_errors": 3, "percentage_used": 4}}).level, health.WARN)
         self.assertEqual(health.judge(attributes(a197=30)).worse_than(worn), ["schwebende (unlesbare) Sektoren: 24 → 30"])
+
+    def test_seagate_packt_drei_zaehler_in_attribut_188(self):
+        """Die unteren 16 Bit zählen die Zeitüberschreitungen, darüber stehen Befehle, die länger als 5 und 7,5 Sekunden warteten."""
+        one = health.judge(attributes(a188=0x0001_0001_0001))      # 4295032833, wie smartctl es ausgibt
+        self.assertEqual((one.level, one.notes), (health.WARN, ["1 Befehlszeitüberschreitungen"]))
+        slow = health.judge(attributes(a188=0x0002_0005_0000))
+        self.assertEqual(slow.level, health.GOOD, "langsame Befehle allein sind kein Fehler")
+        self.assertEqual(slow.worse_than(health.judge(attributes(a188=0))), [], "und halten auch keine Rettung auf dieses Ziel an")
+
+    def test_temperatur_ist_nur_ein_hinweis(self):
+        """Wärme sagt nichts über Schäden. Sie darf kein gesundes Laufwerk krank erscheinen lassen."""
+        disk, sata = attributes(a5=0), attributes(a5=0) | {"rotation_rate": 0}
+        nvme = {"nvme_smart_health_information_log": {"media_errors": 0, "percentage_used": 3}}
+        for smart, normal, hot in ((disk, 54, 55), (sata, 69, 70), (nvme, 69, 70)):
+            for degrees in (normal, hot):
+                h = health.judge(smart | {"temperature": {"current": degrees}})
+                self.assertEqual(h.level, health.GOOD)
+                self.assertEqual(any("°C" in x for x in h.notes), degrees == hot, (smart, degrees))
 
     def test_leseprobe_und_empfehlung(self):
         with tempfile.TemporaryDirectory() as t:
