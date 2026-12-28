@@ -5,22 +5,16 @@ Die geretteten Rohfassungen in 3_Beschädigt bleiben immer unverändert; brauchb
 from __future__ import annotations
 
 import json
-import multiprocessing
 import os
 import re
-import resource
 import shutil
-import signal
 from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
-from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from heapq import nsmallest
 from pathlib import Path
 
-from .. import language
 from ..errors import TargetError
 from ..fs.base import find_gaps
 from ..language import os_error, tr
@@ -30,9 +24,9 @@ from .reader import Reader
 from .rescue import DONE, PARTIAL, load_layout
 from .session import REPAIRED, WORK, Session
 from .source import readable
-from .store import set_time, sync
+from .store import set_time
+from .workshop import LIMIT, Fixed, Similar, Workshop, capacity, work
 
-LIMIT = 1 << 30                                           # größere Dateien werden nur ergänzt, nicht repariert
 SEARCHABLE = 64 << 20
 DONORS = 8                                                # so viele ähnliche Fotos kommen als Ersatz für einen Dateikopf in Frage
 
@@ -54,9 +48,6 @@ class Outcome:
         return json.dumps({"verfahren": self.method, "hinweise": self.notes, "anteil": self.estimated, "gut": self.good, "belegt": self.proven, "rest": self.rest, "kopien": self.copies, "stempel": stamp})
 
 
-Fixed = tuple[str, list[str], float, bool | None, bool, str]
-
-
 def _rating(text: str) -> dict | None:
     """Gespeicherte Bewertung lesen; None, wenn sie beschädigt ist."""
     try:
@@ -64,34 +55,6 @@ def _rating(text: str) -> dict | None:
     except (TypeError, ValueError):
         return None
     return value if isinstance(value, dict) else None
-
-
-def _begin(code: str) -> None:
-    """Start eines Hilfsprozesses. Von der eingestellten Sprache weiß er nichts, und Strg+C behandelt das Hauptprogramm."""
-    language.use(code)
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
-
-
-def _work(path: str, source: str, gaps: list[gp.Gap], target: str, memory: int, similar: list[tuple[str, list[gp.Gap]]]) -> Fixed | str:
-    """Läuft in einem eigenen Prozess: Ein Absturz oder Speichermangel betrifft nur diese Datei."""
-    from ..repair import NotRepairable, repair, verify
-    resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
-    try:
-        with open(source, "rb") as f:
-            data = f.read()
-        r = repair(path, data, gaps, lambda: [(Path(p).name, Path(p).read_bytes(), g) for p, g in similar])
-        v = verify.verify(r.data, path)
-        with open(target, "wb") as f:
-            f.write(r.data)
-            f.flush()
-            sync(f.fileno())
-        return r.method, [*r.notes, *([v.text] if v.good is not None else [])], r.estimated, v.good, v.strong and bool(v.good), r.ext
-    except NotRepairable as e:
-        return str(e)
-    except MemoryError:
-        return tr("Für die Reparatur reicht der Arbeitsspeicher nicht.")
-    except OSError as e:
-        return tr("Schreiben fehlgeschlagen: {}", os_error(e))
 
 
 @dataclass(slots=True)
@@ -112,80 +75,8 @@ class _Job:
     target: Path
 
 
-class _Workshop:
-    """Reparaturen gleichzeitig in eigenen Prozessen.
-
-    Stürzt ein Prozess ab, verwirft Python alle Aufträge, die gerade laufen. Sie werden danach einzeln wiederholt: Wer dabei
-    wieder abstürzt, war der Schuldige, und alle anderen Dateien werden trotzdem repariert.
-    """
-
-    def __init__(self, workers: int, work: Callable[..., Fixed | str]):
-        self.workers, self.work = workers, work
-        self._running: dict[Future, tuple[_Job, tuple]] = {}
-        self._suspects: list[tuple[_Job, tuple]] = []
-        self._pool = self._open()
-
-    def _open(self) -> ProcessPoolExecutor:
-        """Ein eigener kleiner Prozess startet die Helfer: Die Oberfläche hat mehrere Threads und darf sich nicht selbst verdoppeln."""
-        return ProcessPoolExecutor(self.workers, multiprocessing.get_context("forkserver"), _begin, (language.current,))
-
-    def run(self, jobs: Iterator[tuple[_Job, tuple]], tick: Callable[[], None]) -> Iterator[tuple[_Job, Fixed | str]]:
-        while True:
-            self._fill(jobs)
-            if not self._running:
-                return
-            tick()
-            ready, _ = wait(self._running, timeout=0.5, return_when=FIRST_COMPLETED)
-            crashed = []
-            for f in ready:
-                job, arguments = self._running.pop(f)
-                try:
-                    result = f.result()
-                except BrokenProcessPool:
-                    crashed.append((job, arguments))
-                except Exception as e:                     # noqa: BLE001 – auch ein Programmfehler darf nur diese eine Datei betreffen
-                    yield job, tr("Die Reparatur ist gescheitert ({}: {}).", type(e).__name__, e)
-                else:
-                    yield job, result
-            if crashed:
-                crashed += self._running.values()
-                self.stop()
-                self._running, self._pool = {}, self._open()
-                if len(crashed) == 1:
-                    yield crashed[0][0], tr("Die Reparatur ist abgestürzt. Die Rohfassung bleibt erhalten.")
-                else:
-                    self._suspects += crashed
-
-    def _fill(self, jobs: Iterator[tuple[_Job, tuple]]) -> None:
-        """Nur so viele Aufträge vergeben, wie gleichzeitig laufen können; Verdächtige immer allein."""
-        if self._suspects:
-            if not self._running:
-                self._submit(*self._suspects.pop())
-            return
-        while len(self._running) < self.workers and not self._suspects and (entry := next(jobs, None)):
-            self._submit(*entry)
-
-    def _submit(self, job: _Job, arguments: tuple) -> None:
-        try:
-            f = self._pool.submit(self.work, *arguments)
-        except BrokenProcessPool:                          # eben abgestürzt, während dieser Auftrag vorbereitet wurde
-            if self._running:
-                self._suspects.append((job, arguments))
-                return
-            self._pool = self._open()
-            f = self._pool.submit(self.work, *arguments)
-        self._running[f] = job, arguments
-
-    def stop(self) -> None:
-        """Sofort aufhören, auch wenn noch etwas läuft"""
-        processes = list((getattr(self._pool, "_processes", None) or {}).values())
-        self._pool.shutdown(wait=False, cancel_futures=True)
-        for p in processes:
-            p.terminate()
-
-
 class Finisher:
-    work = staticmethod(_work)
+    work = staticmethod(work)
 
     def __init__(self, session: Session, reader: Reader, *, tick: Callable[[], None] = lambda: None, on_step: Callable[[str, int, int], None] = lambda what, i, n: None):
         self.session, self.reader, self.tick, self.step, self.db = session, reader, tick, on_step, session.db
@@ -330,9 +221,7 @@ class Finisher:
     def _repair(self, damaged: list) -> None:
         items, merged = self.items, self.merged
         todo = [(i, p, o, m) for i, p, o, m, _ in damaged if items[i].gaps]
-        pages = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-        workers = max(1, min((os.cpu_count() or 2) // 2, pages // (3 << 30)))
-        memory = max(2 << 30, int(pages * 0.7 / workers))
+        workers, memory = capacity()
         similar, count = self._photos(), 0
 
         def jobs() -> Iterator[tuple[_Job, tuple]]:
@@ -351,7 +240,7 @@ class Finisher:
                     continue
                 count += 1
 
-        shop = _Workshop(workers, self.work)
+        shop: Workshop[_Job] = Workshop(workers, self.work)
         try:
             for job, r in shop.run(jobs(), self.tick):
                 count += 1
@@ -365,16 +254,15 @@ class Finisher:
             shop.stop()
         self.step(tr("Dateien reparieren"), len(todo), len(todo))
 
-    def _accept(self, job: _Job, result: Fixed) -> None:
-        method, notes, estimated, good, strong, ext = result   # ext: anderes Format, z. B. ZIP statt 7z
+    def _accept(self, job: _Job, r: Fixed) -> None:
+        notes = [*r.notes, *([r.verdict] if r.good is not None else [])]
         if m := self.merged.get(job.ident):
             notes.append(tr("teilweise ergänzt aus: {}", ", ".join(m.names)))
-        if method == "Text":
-            good = None                                        # gekennzeichnete Lücken sind keine geprüfte Reparatur
-        proven = strong and estimated == 0 and not ext
-        self._finish(job.ident, job.target, job.mtime, Outcome(method, notes, estimated, good, proven, 0 if proven else gp.total(self.items[job.ident].gaps)), job.path, ext)
+        good = None if r.method == "Text" else r.good          # gekennzeichnete Lücken sind keine geprüfte Reparatur
+        proven = r.proven and r.estimated == 0 and not r.ext
+        self._finish(job.ident, job.target, job.mtime, Outcome(r.method, notes, r.estimated, good, proven, 0 if proven else gp.total(self.items[job.ident].gaps)), job.path, r.ext)
 
-    def _photos(self) -> Callable[[str, int], list[tuple[str, list[gp.Gap]]]]:
+    def _photos(self) -> Callable[[str, int], Similar]:
         """Fotos derselben Herkunft: Ihr Dateikopf kann einen verlorenen ersetzen. Gleicher Ordner zuerst, dann ähnliche Größe."""
         rows = self.db.execute("SELECT groesse, pfad, ausgabe, zustand, lage FROM dateien WHERE ausgabe IS NOT NULL AND (lower(pfad) LIKE '%.jpg' OR lower(pfad) LIKE '%.jpeg') ORDER BY groesse, pfad").fetchall()
         rows = [r for r in rows if os.path.isfile(r[2])]       # der Anwender darf Gerettetes schon weggeräumt haben
@@ -382,7 +270,7 @@ class Finisher:
         for r in rows:
             folders[r[1].rpartition("/")[0]].append(r)
 
-        def similar(path: str, size: int) -> list[tuple[str, list[gp.Gap]]]:
+        def similar(path: str, size: int) -> Similar:
             if not path.casefold().endswith((".jpg", ".jpeg")):
                 return []
             near = lambda found, n: nsmallest(n, (r for r in found if r[1] != path), key=lambda r: abs(r[0] - size))

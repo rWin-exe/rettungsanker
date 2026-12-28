@@ -151,6 +151,8 @@ def verify(data: bytes, name: str = "") -> Verdict:
         return _verify(data, name)
     except (ValueError, LookupError, ArithmeticError, struct.error, zlib.error):
         return Verdict(False, False, tr("Aufbau beschädigt"))
+    except MemoryError:
+        return Verdict(None, text=tr("für die Prüfung reicht der Arbeitsspeicher nicht"))
 
 
 def _verify(data: bytes, name: str) -> Verdict:

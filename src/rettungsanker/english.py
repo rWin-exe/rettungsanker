@@ -242,7 +242,7 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
         "This recovery with a mapfile was made by version 1.3.0 to 1.6.0 and cannot be continued correctly. Please start again with the image and the mapfile; both are unchanged.",
     "Zu diesem Abbild gibt es ein Mapfile ({}). Ohne --karte gelten seine Lücken als Nullen; mit --karte wird es berücksichtigt.":
         "There is a mapfile for this image ({}). Without --karte/--map its gaps count as zeros; with it the mapfile is used.",
-    "{}: {} gibt es schon, nichts überschrieben.": "{}: {} already exists, nothing was overwritten.",
+    "{} gibt es schon, nichts überschrieben.": "{} already exists, nothing was overwritten.",
     "Festplatte": "hard drive",
     "dieses System": "this system",
     "eingehängt": "mounted",
@@ -523,10 +523,11 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
         "{}: The repair made by version 1.5.0 or 1.6.0 could falsify rows and no longer counts. Please use the raw version.",
     "Datei ist für die Reparatur zu groß.": "The file is too large to be repaired.",
     "Datei ist für die Prüfung zu groß.": "The file is too large to be checked.",
+    "für die Prüfung reicht der Arbeitsspeicher nicht": "there is not enough memory for the check",
     "nicht geprüft": "not checked",
     "Für die Reparatur reicht der Arbeitsspeicher nicht.": "There is not enough memory for the repair.",
     "Die Reparatur ist gescheitert ({}: {}).": "The repair failed ({}: {}).",
-    "Die Reparatur ist abgestürzt. Die Rohfassung bleibt erhalten.": "The repair crashed. The raw version is kept.",
+    "Die Reparatur ist abgestürzt. Die Datei selbst ist unverändert.": "The repair crashed. The file itself is unchanged.",
 
     # ---- Bericht
     "RETTUNGSBERICHT": "RECOVERY REPORT",

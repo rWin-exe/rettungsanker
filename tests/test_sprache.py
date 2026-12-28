@@ -18,7 +18,7 @@ import hilfe
 from hilfe import GERMAN
 
 from rettungsanker import cli, helper, language
-from rettungsanker.core import finish, health, practice, report
+from rettungsanker.core import health, practice, report, workshop
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery, match
 from rettungsanker.core.rescue import Policy
@@ -294,12 +294,11 @@ class Wechsel(Englisch):
             language.use(code)
             data, gaps = hilfe.punch(hilfe.text(3000).encode(), [1])
             (self.tmp / "a.txt").write_bytes(data)
-            shop = finish._Workshop(1, finish._work)
+            shop = workshop.Workshop(1)
             self.addCleanup(shop.stop)
-            job = finish._Job(1, "a.txt", self.tmp / "a.txt", None, self.tmp / "b.txt")
-            (_, result), = shop.run(iter([(job, ("a.txt", str(job.source), gaps, str(job.target), 2 << 30, []))]), lambda: None)
-            self.assertIn("marked" if code == "en" else "gekennzeichnet", result[1][0])
-            self.assertIn(word, job.target.read_text())
+            (_, result), = shop.run(iter([(1, ("a.txt", str(self.tmp / "a.txt"), gaps, str(self.tmp / "b.txt"), 2 << 30, []))]), lambda: None)
+            self.assertIn("marked" if code == "en" else "gekennzeichnet", result.notes[0])
+            self.assertIn(word, (self.tmp / "b.txt").read_text())
 
     def test_doppelt_geoeffnet(self):
         """Das Fenster erkennt diesen Fall am Typ der Ausnahme, nicht am Wortlaut."""

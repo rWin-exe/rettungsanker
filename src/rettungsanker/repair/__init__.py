@@ -93,5 +93,7 @@ def repair(name: str, data: bytes, gaps: Sequence[Gap], donors: Donors = tuple) 
         return handler(data, holes, name, donors) if module == "jpeg" else handler(data, holes, name)
     except RettungError:
         raise
-    except (ValueError, LookupError, ArithmeticError, MemoryError, StopIteration, AssertionError, TypeError, struct.error, zlib.error) as e:
+    except MemoryError as e:
+        raise NotRepairable(tr("Für die Reparatur reicht der Arbeitsspeicher nicht.")) from e
+    except (ValueError, LookupError, ArithmeticError, StopIteration, AssertionError, TypeError, struct.error, zlib.error) as e:
         raise NotRepairable(tr("Die Reparatur ist gescheitert ({}: {}).", type(e).__name__, e)) from e

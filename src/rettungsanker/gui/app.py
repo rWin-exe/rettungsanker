@@ -844,22 +844,11 @@ class Main(Gtk.Box):
 
     @staticmethod
     def _repair_one(path: Path) -> tuple[Path, str]:
-        from ..core.gaps import find_zero_gaps
-        from ..repair import repair, siblings, verify
-        data = path.read_bytes()
-        holes = find_zero_gaps(data)
-        if not holes and verify.verify(data, path.name).good:
-            raise RettungError(tr("Die Datei ist in Ordnung, es gibt nichts zu reparieren."))
-        r = repair(path.name, data, holes, siblings(path))
-        for k in range(1, 100):
-            target = path.with_name(f"{path.stem} ({tr('repariert')}{'' if k == 1 else f' {k}'}){path.suffix}{r.ext}")
-            try:
-                with open(target, "xb") as f:
-                    f.write(r.data)
-                return target, tr("{}. Gespeichert als „{}“.", "; ".join(r.notes), target.name)
-            except FileExistsError:
-                continue
-        raise RettungError(tr("Zu viele frühere Reparaturen im selben Ordner."))
+        from ..core.workshop import repair_files
+        r = next(repair_files([path], count_up=True))
+        if r.target is None:
+            raise RettungError(r.reason)
+        return r.target, tr("{}. Gespeichert als „{}“.", "; ".join(r.notes or ()), r.target.name)
 
 
 class Application(Gtk.Application):

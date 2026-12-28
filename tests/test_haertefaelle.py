@@ -23,8 +23,8 @@ from fixtures.gpt import several
 from test_nachbereitung import Speicher, image
 
 from rettungsanker import cli
-from rettungsanker.core import devices, finish, health, merge, practice, report, rescue, store
-from rettungsanker.core.finish import Finisher, _Workshop
+from rettungsanker.core import devices, health, merge, practice, report, rescue, store, workshop
+from rettungsanker.core.finish import Finisher
 from rettungsanker.core.reader import Reader
 from rettungsanker.core.recovery import Recovery, match
 from rettungsanker.core.rescue import FileRescue, Policy, load_layout
@@ -53,7 +53,7 @@ def crash(path, source, gaps, target, memory, similar):
     """Stellvertretend für einen Speicherzugriffsfehler in genau einer Datei"""
     if "böse" in path:
         os.abort()
-    return finish._work(path, source, gaps, target, memory, similar)
+    return workshop.work(path, source, gaps, target, memory, similar)
 
 
 def slow(*_):
@@ -1073,7 +1073,7 @@ class Nachbereitung(Haertefall):
         shutil.rmtree(backup)
         Finisher(s, r).run()
         self.assertEqual(state(), good)
-        with mock.patch.object(_Workshop, "run", side_effect=Cancelled), self.assertRaises(Cancelled):   # angehalten, bevor etwas Neues fertig ist
+        with mock.patch.object(workshop.Workshop, "run", side_effect=Cancelled), self.assertRaises(Cancelled):   # angehalten, bevor etwas Neues fertig ist
             Finisher(s, r).run()
         self.assertEqual(state(), good)
         self.assertFalse((s.folder / WORK).exists())

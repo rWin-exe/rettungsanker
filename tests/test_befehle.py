@@ -9,7 +9,9 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from unittest import mock
 
 import hilfe
 from test_reparatur import desktop, encode, pixels
@@ -271,7 +273,7 @@ class Befehle(unittest.TestCase):
         self.assertIsNone(row["sha256"])
 
     def test_zu_grosse_datei_ergibt_klare_meldung(self):
-        from rettungsanker.core.finish import LIMIT
+        from rettungsanker.core.workshop import LIMIT
         big = self.tmp / "riesig.bin"
         with open(big, "wb") as f:
             f.truncate(LIMIT + 1)
@@ -280,6 +282,55 @@ class Befehle(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("zu groß", out)
             self.assertNotIn("Traceback", out)
+
+    def test_reparieren_ueberschreibt_nichts_und_laesst_nichts_halbes_liegen(self):
+        from rettungsanker.core import workshop
+        damaged, _ = hilfe.punch(encode(desktop(), "PNG"), [5])
+        source = self.tmp / "a.png"
+        source.write_bytes(damaged)
+        (self.tmp / "a (repariert).png").write_bytes(b"schon da")
+        code, out = call("reparieren", source)
+        self.assertEqual((code, "gibt es schon" in out, (self.tmp / "a (repariert).png").read_bytes()), (1, True, b"schon da"))
+        r, = workshop.repair_files([source], count_up=True)          # so macht es das Fenster
+        self.assertEqual(r.target.name, "a (repariert 2).png")
+        self.assertEqual(source.read_bytes(), damaged)
+        source.chmod(0o640)
+        code, out = call("reparieren", source, "--nach", self.tmp / "neu")
+        self.assertEqual((code, (self.tmp / "neu/a.png").stat().st_mode & 0o777), (0, 0o640), out)
+        with mock.patch.object(workshop.os, "replace", side_effect=OSError(28, "No space left on device")), self.assertRaises(StopIteration):
+            results = workshop.repair_files([source], self.tmp / "voll")
+            (self.tmp / "voll").mkdir()
+            self.assertIn("Kein Speicherplatz", next(results).reason)
+            next(results)
+        self.assertEqual([p.name for p in self.tmp.rglob(".reparatur-*")], [])
+
+    def test_unauffaellige_datei_wird_nicht_repariert(self):
+        good = encode(desktop(), "PNG")
+        (self.tmp / "gut.png").write_bytes(good)
+        code, out = call("reparieren", self.tmp / "gut.png", self.tmp / "fehlt.png")
+        self.assertEqual(code, 1)
+        self.assertIn("gut.png: Die Datei ist in Ordnung", out)
+        self.assertIn("fehlt.png: Datei oder Verzeichnis nicht gefunden", out)
+
+    def test_einzelreparatur_ist_abgeschottet(self):
+        """Eine kleine ZIP-Datei, die sich auf mehrere GB entpackt, brachte früher das ganze Programm zum Absturz."""
+        from rettungsanker.core import workshop
+        o = io.BytesIO()
+        with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("a.txt", b"hallo " * 5000)
+            with z.open("null.bin", "w") as f:
+                for _ in range(40):
+                    f.write(bytes(8 << 20))
+        d = bytearray(o.getvalue())
+        at = d.find(b"a.txt") + 10
+        d[at:at + 20] = bytes(20)
+        (self.tmp / "bombe.zip").write_bytes(d)
+        (self.tmp / "b.png").write_bytes(hilfe.punch(encode(desktop(), "PNG"), [5])[0])
+        with mock.patch.object(workshop, "_share", lambda total, workers: 500 << 20):
+            one, two = workshop.repair_files([self.tmp / "bombe.zip", self.tmp / "b.png"], gaps=[(4096, 8192)])
+        self.assertIsNone(one.target)
+        self.assertIn("Arbeitsspeicher", one.reason)
+        self.assertIsNotNone(two.target, two.reason)
 
     def test_kaputtes_mapfile_ergibt_klare_meldung(self):
         data, _ = hilfe.punch(encode(desktop(), "PNG"), [5])

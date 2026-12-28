@@ -335,48 +335,27 @@ def _kinds(text: str) -> set[str] | None:
 
 
 def _repair_files(a: argparse.Namespace, screen: Screen) -> int:
-    from .core import gaps as gp
-    from .core.finish import LIMIT
-    from .repair import NotRepairable, repair, siblings, verify
+    from .core.workshop import repair_files
     if a.karte and len(a.dateien) > 1:
         raise RettungError(tr("Ein Mapfile gehört immer zu genau einer Datei."))
-    failed = 0
     if a.nach:
         a.nach.mkdir(parents=True, exist_ok=True)
-    for path in a.dateien:
-        try:
-            if path.stat().st_size > LIMIT:
-                screen.line(f"{path.name}: {tr('Datei ist für die Reparatur zu groß.')}")
-                failed += 1
-                continue
-            data = path.read_bytes()
-        except OSError as e:
-            screen.line(f"{path.name}: {os_error(e)}")
-            failed += 1
-            continue
-        if a.karte:
-            from .core.blockmap import BlockMap, load_mapfile
-            m = BlockMap(-(-len(data) // 4096))
-            m.from_ddrescue(load_mapfile(a.karte), 4096, len(data))
-            holes = gp.normalize((x * 4096, min((x + n) * 4096, len(data))) for x, n in m.missing(0, m.blocks))
+    gaps = None
+    if a.karte:
+        from .core import gaps as gp
+        from .core.blockmap import BlockMap, load_mapfile
+        from .core.source import BLOCK
+        size = a.dateien[0].stat().st_size
+        m = BlockMap(-(-size // BLOCK))
+        m.from_ddrescue(load_mapfile(a.karte), BLOCK, size)
+        gaps = gp.normalize((x * BLOCK, min((x + n) * BLOCK, size)) for x, n in m.missing(0, m.blocks))
+    failed = 0
+    for r in repair_files(a.dateien, a.nach, gaps=gaps):
+        if r.target:
+            screen.line(f"{r.source.name}: {'; '.join(r.notes or ())}\n  -> {r.target}" + (f" ({r.verdict})" if r.verdict else ""))
         else:
-            holes = gp.find_zero_gaps(data)
-        try:
-            r = repair(path.name, data, holes, siblings(path))
-        except NotRepairable as e:
-            screen.line(f"{path.name}: {e}")
             failed += 1
-            continue
-        target = (a.nach or path.parent) / ((path.name if a.nach else f"{path.stem} ({tr('repariert')}){path.suffix}") + r.ext)
-        try:
-            with open(target, "xb") as f:
-                f.write(r.data)
-        except FileExistsError:
-            screen.line(tr("{}: {} gibt es schon, nichts überschrieben.", path.name, target))
-            failed += 1
-            continue
-        v = verify.verify(r.data, path.name)
-        screen.line(f"{path.name}: {'; '.join(r.notes)}\n  -> {target}" + (f" ({v.text})" if v.good is not None else ""))
+            screen.line(f"{r.source.name}: {r.reason}")
     return 1 if failed else 0
 
 
@@ -413,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.befehl == "reparieren":
             return _repair_files(a, screen)
         if a.befehl == "pruefen":
-            from .core.finish import LIMIT
+            from .core.workshop import LIMIT
             from .repair.verify import verify
             bad = 0
             for path in a.dateien:
