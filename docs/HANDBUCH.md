@@ -14,13 +14,13 @@ Am besten machst du einmal die Übung („Erst einmal üben“). Dabei kann nich
 ## Dateien retten
 
 1. **Laufwerk wählen.** Kranke Laufwerke melden sich manchmal erst nach einer Minute.
-2. **Ziel wählen.** Das Programm legt dort einen neuen Ordner `Rettung …` an. Ungeeignete Ziele sind mit Begründung gesperrt.
+2. **Ziel wählen.** Das Programm legt dort einen neuen Ordner `Rettung …` an. Bei ungeeigneten Zielen steht der Grund.
 3. **Diagnose abwarten.** Einmal erscheint ein Passwortfenster, weil der direkte Lesezugriff Administratorrechte braucht.
 4. **Vorgehen wählen.** Die Empfehlung richtet sich nach dem Zustand:
    - *Dateien auswählen* bei verstreuten Schäden: lieber wenige wichtige Dateien als alles.
    - *Ganzes Laufwerk sichern*, solange es noch gut lesbar ist. Danach brauchst du das alte Laufwerk nicht mehr. Leere Bereiche belegen auf dem Ziel keinen Platz.
    - *Verlorene Dateien suchen* bei gelöschten Dateien, nach dem Formatieren oder ohne lesbares Verzeichnis.
-5. **Auswählen und starten.** „Eigene Dateien vorschlagen“ kreuzt Desktop, Dokumente, Bilder usw. an. Mehrere Partitionen, etwa C: und D:, rettest du nacheinander: Oben links lässt sich die Partition wechseln, und ab der zweiten bekommt jede im Ergebnis einen eigenen Ordner, zum Beispiel `Partition 4 (Daten)`.
+5. **Auswählen und starten.** „Eigene Dateien vorschlagen“ kreuzt Desktop, Dokumente, Bilder usw. an. Mehrere Partitionen, etwa C: und D:, rettest du nacheinander: Oben links lässt sich die Partition wechseln, und ab der zweiten bekommt jede im Ergebnis einen eigenen Ordner, zum Beispiel `Partition 4 (Daten)`. Mit der Tastatur: Leertaste kreuzt an, Pfeil rechts und links klappen auf und zu, Buchstaben springen zum nächsten passenden Namen.
 6. **Laufen lassen.** Der Rechner geht dabei nicht in den Ruhezustand. Anhalten geht jederzeit. Das alte Laufwerk ist bis zum nächsten Anstecken schreibgeschützt. Fällt es aus, wartet das Programm bis zu 15 Minuten auf seine Rückkehr.
 
 Am Ende liegen im Rettungsordner:
@@ -32,7 +32,7 @@ Am Ende liegen im Rettungsordner:
 | `3_Beschädigt` | Rohfassungen mit Lücken (Nullen). Bitte aufheben, falls später mehr lesbar wird |
 | `BERICHT.html` | alle Dateien mit Zustand, durchsuchbar |
 
-**Kopiere die wichtigen Dateien danach auf ein zweites Laufwerk.** Der ganze Rettungsordner darf umziehen; fortsetzen lässt er sich auch am neuen Ort.
+**Kopiere die wichtigen Dateien danach auf ein zweites Laufwerk.** Der ganze Rettungsordner darf umziehen; fortsetzen lässt er sich auch am neuen Ort. Wurde aus einer Abbilddatei gerettet, die daneben liegt, zieht sie am besten mit um.
 
 ## Mehr herausholen
 
@@ -81,7 +81,7 @@ rettungsanker reparieren foto.jpg brief.docx --nach repariert
 rettungsanker pruefen *.png *.zip
 ```
 
-`Strg+C` hält an und sichert den Stand; `weiter` setzt auch eine Suche oder ein Abbild fort. `--karte` gilt bei einer Abbilddatei und übernimmt die Zustände aus einem ddrescue-Mapfile. `bericht --json` oder `--csv` liefert die Dateiliste maschinenlesbar, mit SHA-256 je vorhandener Ergebnisdatei. `**` steht für beliebig viele Ordner. `rettungsanker BEFEHL --help` erklärt alle Angaben.
+`Strg+C` hält an und sichert den Stand; `weiter` setzt auch eine Suche oder ein Abbild fort, samt der Abbilddatei aus `--datei`. `--karte` gilt bei einer Abbilddatei und übernimmt die Zustände aus einem ddrescue-Mapfile. `bericht --json` oder `--csv` liefert die Dateiliste maschinenlesbar, mit SHA-256 je vorhandener Ergebnisdatei. `**` steht für beliebig viele Ordner. `rettungsanker BEFEHL --help` erklärt alle Angaben.
 
 ## Sprache
 
@@ -112,5 +112,6 @@ Befehle und Angaben haben in beiden Sprachen einen Namen, etwa `retten --ziel` u
 | „… hat einen anderen Inhalt als das in dieser Sitzung“ | Es ist ein anderes Laufwerk. Viele USB-Adapter melden für jedes denselben Namen |
 | „Das Ziel ist voll“ | Platz schaffen und fortsetzen, oder den Rettungsordner auf ein größeres Laufwerk kopieren und dort fortsetzen |
 | „Zur Sicherheit angehalten: Auf dem Ziellaufwerk …“ | Das Ziel wird selbst krank. Rettungsordner auf ein anderes Laufwerk kopieren und dort fortsetzen |
+| „Für die Oberfläche fehlen GTK 4 und libadwaita“ | `./install.sh` im Programmordner nennt die fehlenden Pakete |
 
 Was genau passiert ist, steht im Rettungsordner in `protokoll.log`.

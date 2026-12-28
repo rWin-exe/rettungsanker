@@ -47,7 +47,7 @@ It also works without installation:
 <details>
 <summary>Requirements</summary>
 
-Python 3.11 or later with numpy and Pillow, GTK 3 with PyGObject and its Cairo bindings, a C compiler and polkit. smartmontools is recommended for the drives' own health data. Everything comes from the package manager.
+Python 3.11 or later with numpy 1.26 and Pillow 10 or later, a C compiler and polkit. The window also needs PyGObject, GTK 4.14 and libadwaita 1.5 or later, as included in Ubuntu 24.04, Debian 13 and Fedora 40; on older systems the command line works. smartmontools is recommended for the drives' own health data. Everything comes from the package manager.
 
 Two safeguards are missing on FreeBSD: the additional write protection at device level, which the system does not offer, and the warning if source and target share a USB dock.
 </details>

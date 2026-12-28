@@ -1,6 +1,6 @@
 # Bauplan und Stand
 
-Stand: 28.12.2026, Version 1.6.1. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
+Stand: 28.12.2026, Version 2.0.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Aufbau
 
@@ -10,23 +10,35 @@ Stand: 28.12.2026, Version 1.6.1. Alle geplanten Teile sind fertig und getestet.
 | `core/source, reader, blockmap, store` | lesen, jedes 4-KB-Stück merken, gescheiterte Stücke bei den Wiederholungen in 512-Byte-Sektoren feinlesen, Lesegröße an die Fehlerquote anpassen, Ausfälle überstehen |
 | `core/recovery` | ein Vorhaben von Anfang bis Ende; hier stehen alle Sicherheitsregeln |
 | `core/rescue, imager, finish, merge, report` | Dateien retten, Abbild, Kopien und Reparatur, Bericht |
-| `core/devices, health, privileges` | Laufwerke, Zielprüfung, SMART, Empfehlung, Rechte |
+| `core/workshop` | Reparatur in Hilfsprozessen mit Speichergrenze, für Rettungen und einzelne Dateien |
+| `core/devices, health, privileges` | Laufwerke, mögliche Ziele, SMART, Empfehlung, Rechte |
 | `core/freebsd` | Laufwerke und Einhängepunkte unter FreeBSD, aufbereitet wie die Ausgabe von `lsblk` |
 | `fs/` | Partitionen, NTFS, FAT, exFAT, ext2/3/4 |
 | `carve/` | Dateien ohne Verzeichnis finden |
 | `repair/` | Reparatur je Dateiart, Prüfung (`verify`) |
 | `native/rettung.c` | Rechenkern: Deflate mit Lücken, JPEG, PNG-Bildmodell, PackBits, Mustersuche |
-| `gui/`, `cli.py` | Oberfläche und Befehlszeile, beide nur auf `Recovery` aufgesetzt |
-| `language.py`, `english.py` | Sprache aller sichtbaren Texte: Auswahl, `tr()` und die englische Fassung als Tabelle |
+| `cli/` | Befehlszeile: Angaben, Ausgabe, je Befehl eine Funktion |
+| `gui/flow, state, worker` | Ablauf der Oberfläche: was geöffnet ist, was läuft, welche Seite folgt; der Worker ist der einzige Thread, der Laufwerk und Sitzung anfasst |
+| `gui/pages/` | je Seite eine Klasse; was ein Klick bewirkt, entscheidet der Ablauf |
+| `gui/selection, tree, found, rows` | Auswahl-Logik ohne GTK, ihre Anzeige und Listen, die nur für Sichtbares Objekte anlegen |
+| `gui/widgets, dialogs, app` | Bausteine, Fragen und Dateiauswahl, Fenster und Programmstart |
+| `language.py`, `english.py` | Sprache aller sichtbaren Texte: Auswahl, `tr()`, Zahlen und Größen, die englische Fassung als Tabelle |
+
+Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brauchen, gehört dorthin.
 
 ## Woran es erprobt ist
 
 - Automatische Tests für jeden Teil, die Dateisysteme mit Abbildern echter Werkzeuge (mkntfs, mkfs, mke2fs) und künstlichen Schäden.
   GitHub führt sie bei jeder Änderung unter Linux (Python 3.11 bis 3.14, zusätzlich unter deutscher Systemsprache mit Coverage-Schwelle)
-  und FreeBSD aus, dazu den Rechenkern unter AddressSanitizer und UndefinedBehaviorSanitizer sowie den Paketbau in einem frischen venv.
+  und FreeBSD aus, dazu den Rechenkern unter AddressSanitizer und UndefinedBehaviorSanitizer sowie den Paketbau in einem frischen venv. Stil,
+  Formatierung (ruff, clang-format) und Typen (mypy) prüft sie ebenfalls.
+- Die Oberfläche in einem echten Fenster ohne Bildschirm: alle Abläufe von der Übung bis zum Schließen mitten in einer Rettung, mit
+  GTK 4.14/libadwaita 1.5 (Ubuntu 24.04) und GTK 4.24/libadwaita 1.10 (Debian sid). Warnungen von GTK gibt es dabei keine.
 - Echte Blockgeräte mit Lesefehlern, die der Kernel meldet (`tests/test_geraet.py`): Loop-Gerät unter Linux, md unter FreeBSD 15.2. Geprüft sind
   der ganze Ablauf, das Hilfsprogramm, der Schreibschutz und die Ablehnung eingehängter Laufwerke.
-- Größenordnung: Auswahl mit 320.000 Dateien, Bericht mit 300.000, Verwaltung eines Abbilds mit 64 GB (rund 0,1 GB Arbeitsspeicher je TB).
+- Größenordnung: Auswahl mit 300.000 Dateien (eingelesen in 1 s, das Fenster steht nie länger als 0,15 s still), ebenso viele gelöschte, Bericht mit 300.000, Verwaltung eines Abbilds mit 64 GB (rund 0,1 GB Arbeitsspeicher je TB), Belegungskarten von NTFS und FAT32 mit 2 TB unter 1 s.
+- Neu formatierte Datenträger: NTFS, ext4, FAT32 und exFAT mit echten Werkzeugen übereinander formatiert, dazu mit zerstörtem Startsektor (28 Fälle). Das Ergebnis stimmt immer mit `blkid` überein.
+- Beschädigte Dateisysteme: 21.000 Läufe mit zufällig verfälschten Verwaltungsdaten ohne unbehandelten Fehler; bei unlesbaren kein falsches Byte in einer als heil gemeldeten Stelle.
 - Sitzungen der Version 1.0.0 lassen sich fortsetzen, auch wenn danach die Partition gewechselt wird.
 - Auf Englisch: die ganze Übung, alle Seiten des Fensters und alle Befehle, ohne dass ein deutsches Wort übrig bleibt. Dazu der Wechsel der Sprache mitten in einer Rettung
   und Sitzungen der Version 1.1.0, die auf Englisch weitergehen.
@@ -45,10 +57,14 @@ Stand: 28.12.2026, Version 1.6.1. Alle geplanten Teile sind fertig und getestet.
 - Quelle nie schreibend öffnen. Ziel nie überschreiben. Ein Geräteausfall zählt nie als kaputtes Stück.
 - Als vollständig gilt nur, was ganz gelesen wurde. Was hinter dem Ende der Quelle läge, ist eine Lücke. Unbelegte Stellen zählen als Nullen, außer bei Dateien mit Analysepunkt (Reparse Point): Dort liegt der Inhalt woanders.
 - Ein teilgelesenes 4-KB-Stück gilt nie als vollständig. Als Lücke zählt nur der wirklich unlesbare Sektor; die heilen Sektoren werden mitgespeichert und fortgesetzt, wenn ein späterer Versuch mehr liefert.
+- Ein Startsektor an seinem Platz geht vor Sicherungskopien, denn die überleben das Formatieren. Kopien gelten erst, wenn vorn nichts Bekanntes steht.
+- Unlesbare Verwaltungsdaten sind wie Dateien Stücke mit Lücken: das Lesbare verwenden, den Rest melden und in jeder Runde einmal erneut versuchen.
 - Angaben eines Dateisystems gelten nur in seiner Partition. Jeder Eintrag merkt sich deshalb, aus welcher er stammt; in einer anderen stünde an derselben Stelle eine fremde Datei.
 - Keine Datei still weglassen: Heißen zwei verschiedene gleich, wird durchgezählt.
 - Vor dem Fortsetzen prüfen, ob es wirklich dasselbe Laufwerk ist (am Inhalt, nicht am Namen) und ob es niemand eingehängt hat.
 - Eine einzelne Datei darf die Rettung nie abbrechen. Ein volles Ziel hält sie an, solange noch Platz für den Stand ist.
+- Was fremde Daten auswertet, läuft in einem Hilfsprozess mit Speichergrenze, auch bei einer einzelnen Datei.
+- In der Oberfläche greift nur der Worker auf Laufwerk und Sitzung zu, und kein Dialog hält das Fenster an. Verlassene Vorgänge melden sich nicht mehr.
 - Lücken nur aus Kopien füllen, wenn **die ganze Datei** sonst identisch ist oder danach eine eingebaute Prüfsumme stimmt.
   Passende Nachbarstellen allein genügen nicht: So wurden früher 3 Energielabels und 1 DLL falsch gefüllt.
 - Quellen, die selbst Lücken haben, liefern Nullen – nie als Inhalt werten, auch nicht bei fremden Kopien ohne Lückenverzeichnis.

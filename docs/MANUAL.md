@@ -14,13 +14,13 @@ It is best to go through the exercise once (“Practise first”). Nothing can g
 ## Recovering files
 
 1. **Select the drive.** Failing drives sometimes only appear after a minute.
-2. **Choose the target.** The program creates a new folder `Recovery …` there. Unsuitable targets are blocked, and the reason is given.
+2. **Choose the target.** The program creates a new folder `Recovery …` there. If a target is unsuitable, the reason is given.
 3. **Wait for the diagnosis.** You are asked for a password once, because reading a drive directly needs administrator rights.
 4. **Choose how to proceed.** The recommendation depends on the condition:
    - *Choose files and folders* if the damage is scattered: better a few important files than everything.
    - *Save the whole drive* as long as it can still be read well. After that you no longer need the old drive. Empty areas take no space on the target.
    - *Search for deleted or lost files* if files were deleted, after formatting, or if there is no readable directory.
-5. **Select and start.** “Suggest personal files” ticks desktop, documents, pictures and so on. Several partitions, such as C: and D:, are recovered one after the other: you can change the partition at the top left, and from the second one on, each gets its own folder in the results, for example `Partition 4 (Data)`.
+5. **Select and start.** “Suggest personal files” ticks desktop, documents, pictures and so on. Several partitions, such as C: and D:, are recovered one after the other: you can change the partition at the top left, and from the second one on, each gets its own folder in the results, for example `Partition 4 (Data)`. With the keyboard: the space bar ticks, the right and left arrows expand and collapse, and letters jump to the next matching name.
 6. **Let it run.** The computer does not go to sleep in the meantime. You can stop at any time. The old drive is write-protected until it is next plugged in. If it drops out, the program waits up to 15 minutes for it to come back.
 
 At the end, the recovery folder contains:
@@ -32,7 +32,7 @@ At the end, the recovery folder contains:
 | `3_Damaged` | raw versions with gaps (zeros). Please keep them in case more can be read later |
 | `REPORT.html` | all files with their state, searchable |
 
-**Then copy the important files to a second drive.** You may move the whole recovery folder; it can be resumed in its new place, too.
+**Then copy the important files to a second drive.** You may move the whole recovery folder; it can be resumed in its new place, too. If you recovered from an image file next to it, it is best to move that along.
 
 ## Recovering more
 
@@ -40,7 +40,7 @@ At the end, the recovery folder contains:
 - **Searching for lost files:** This covers everything that does not belong to an existing file, including deleted and unreadable partitions. On the command line, `--everywhere` adds the existing files and `--partition` narrows the search.
 - **Trying the bad spots again:** On SSDs that have been without power for a long time, some spots only come back after several attempts. If the drive has 512-byte sectors, they are also tried one by one in failed 4 KB blocks; only the truly unreadable ones remain gaps.
 - **Comparing with an old backup:** Finds copies of the same files, even under a different name, and uses them to fill gaps. Places where the copy contains only zeros do not count as proof: they might be missing there as well. What has been filled in once is kept, even if the backup is no longer connected later.
-- **Using an existing ddrescue image:** An image made by `ddrescue` can be opened with its mapfile (`--map /path/image.mapfile`). Only areas marked `+` in the mapfile count as read; gaps are never treated as zeros, not even when resuming later. If a mapfile lies next to the image, the program points it out; in the window it asks whether to use it, and `Open image with mapfile …` lets you pick one explicitly. Conversely, `image --file` writes a mapfile next to the image that ddrescue can read as well.
+- **Using an existing ddrescue image:** An image made by `ddrescue` can be opened with its mapfile (`--map /path/image.mapfile`). Only areas marked `+` in the mapfile count as read; gaps are never treated as zeros, not even when resuming later. If a mapfile lies next to the image, the program points it out; in the window it asks whether to use it, and `Open image with mapfile…` lets you pick one explicitly. Conversely, `image --file` writes a mapfile next to the image that ddrescue can read as well.
 - **Repairing individual files:** On the start page. The original stays unchanged, the repaired version is placed next to it.
 
 ## What “repaired” means
@@ -81,7 +81,7 @@ rettungsanker repair   photo.jpg letter.docx --to repaired
 rettungsanker check    *.png *.zip
 ```
 
-`Ctrl+C` stops and saves your progress; `resume` also continues a search or an image. `--map` applies to an image file and takes over the states from a ddrescue mapfile. `report --json` or `--csv` prints the file list in machine-readable form, with a SHA-256 for every result file that exists. `**` stands for any number of folders. `rettungsanker COMMAND --help` explains all options.
+`Ctrl+C` stops and saves your progress; `resume` also continues a search or an image, including the image file given with `--file`. `--map` applies to an image file and takes over the states from a ddrescue mapfile. `report --json` or `--csv` prints the file list in machine-readable form, with a SHA-256 for every result file that exists. `**` stands for any number of folders. `rettungsanker COMMAND --help` explains all options.
 
 ## Language
 
@@ -112,5 +112,6 @@ Commands and options have a name in both languages, for example `recover --targe
 | “The content of the connected drive differs from the one used in this session” | It is a different drive. Many USB adapters report the same name for every drive |
 | “The target is full” | Free up some space and resume, or copy the recovery folder to a larger drive and resume there |
 | “Stopped to be safe: new errors have occurred on the target drive …” | The target itself is failing. Copy the recovery folder to a different drive and resume there |
+| “The graphical interface needs GTK 4 and libadwaita” | `./install.sh` in the program folder names the missing packages |
 
 What exactly happened is recorded in `recovery.log` in the recovery folder.

@@ -1,5 +1,60 @@
 # Änderungen
 
+## 2.0.0 – 28. Dezember 2026
+
+**Bitte aktualisieren:** Bei neu formatierten Datenträgern zeigten frühere Versionen den alten Inhalt oder gar nichts, und von großen Fotos ging hinter einer Lücke fast alles verloren. Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos über etwa 12 MB hat, sollte `nachbereiten` noch einmal laufen lassen: Es ersetzt schlechtere Fassungen durch bessere.
+
+**Neue Pakete:** Die Oberfläche braucht jetzt GTK 4 und libadwaita statt GTK 3. `./install.sh` nennt, was fehlt.
+
+### Neue Oberfläche
+
+- Neu gebaut mit GTK 4 und libadwaita: ruhiger im Aussehen, hell und dunkel, auch in schmalen Fenstern, mit Namen für Bildschirmleser. Alle Funktionen sind geblieben.
+- „Zurück“ führt dorthin, woher man kam, samt aller Haken. Nach einem Fehler bleibt man auf der Seite, statt wieder von vorn anzufangen.
+- Gelöschte Dateien erscheinen vollständig, auch wenn es Hunderttausende sind. Bisher endete die Liste ohne Hinweis bei 200.000.
+- Der Auswahlbaum lässt sich ganz mit der Tastatur bedienen. Die Laufwerkskarte nennt ihre Anteile in Worten und ist auch ohne Farben lesbar.
+- Auch in einer fortgesetzten Rettung lassen sich weitere Dateien auswählen, und nach dem Sichern eines Laufwerks lässt sich später noch eine Abbilddatei erzeugen.
+- Warnungen aus dem Vorgang stehen auch auf der Ergebnisseite.
+
+### Mehr wird gerettet
+
+- **Neu formatierte Datenträger:** Reste früherer Dateisysteme verdecken das heutige nicht mehr, auch nicht bei zerstörtem Startsektor. Dasselbe gilt für eine gültige Partitionstabelle.
+- **Große Fotos:** Hinter einer Lücke geht es jetzt bis 100 Megapixel an der richtigen Stelle weiter. Bisher reichte ab etwa 12 MB Dateigröße oft der Arbeitsspeicher nicht, und alles dahinter wurde überblendet: Von einem Foto mit 45 Megapixeln stimmten 38 %, jetzt stimmt alles bis auf die Lücke.
+- **Beschädigte Ordnerlisten** bei FAT und exFAT: Eine unlesbare Stelle kostet nur noch die Einträge darin, nicht mehr die ganze Liste.
+- **Beschädigte Zuordnungen:** Ist nur ein Teil der Angaben unlesbar, wo eine Datei liegt, wird der Rest trotzdem gerettet. Bisher galt sie als nicht gefunden.
+- **Wiederholungen** versuchen auch unlesbare Verwaltungsdaten erneut. „Kaputte Stellen 30 Minuten lang weiter versuchen“ las dort bisher gar nichts.
+
+### Behoben
+
+- `abbild --datei` nach dem Anhalten: `weiter` las zu Ende, schrieb die Datei aber nie.
+- Suchen ohne lesbares Dateisystem ließen sich weder fortsetzen noch nachlesen.
+- `dateien` ohne `--partition` wählte heimlich wieder die größte Partition.
+- Eine Datei mit kaputten Angaben in der Sitzung brach die ganze Rettung ab.
+- Verfälschte Größen in NTFS führten zu Endlosschleifen oder vollem Arbeitsspeicher.
+- Einzelne Dateien repariert jetzt auch die Oberfläche in einem abgeschotteten Hilfsprozess mit Speichergrenze. Ein präpariertes ZIP konnte vorher den Rechner lahmlegen.
+- Wiederholungen schrieben jede beschädigte Datei jedes Mal ganz neu auf das Ziel.
+- Belegungskarten großer Laufwerke brauchten über 2 GB Arbeitsspeicher je TB und bei FAT32 Minuten; jetzt Sekundenbruchteile.
+- Die Laufwerkskarte ließ das Fenster bei 2 TB fast die Hälfte der Zeit stillstehen.
+- Anhalten wirkt auch während der Leseprobe. Wer das Passwortfenster abbricht, blockiert damit nicht mehr den nächsten Versuch.
+- Verfälschte Ordnerlisten bei ext werden gemeldet, statt den Rest still wegzulassen.
+- Zieht ein Abbild zusammen mit seiner Rettung um, findet das Programm es wieder.
+- Umbenannte FAT-Sticks heißen nicht mehr „NO NAME“. In der Auswahl steht der Name des Dateisystems statt der Bezeichnung aus der Partitionstabelle.
+- Mapfiles alter ddrescue-Versionen (1.17, 1.19) werden gelesen.
+
+### Geändertes Verhalten
+
+- Dateien, von denen nur ein Teil auffindbar ist, stehen jetzt als „beschädigt“ mit Lücken im Ergebnis statt als „nicht gefunden“.
+- Es kann mehr Wiederholungsrunden geben, denn auch unvollständige Ordnerlisten zählen als offen. `--wiederholungen` begrenzt sie wie bisher. Gezieltes Nachlesen macht höchstens einen Durchgang je Sekunde.
+- Für Abbilddateien wird nie nach dem Passwort gefragt. Das Ziellaufwerk wird dabei nicht auf neue SMART-Fehler überwacht.
+- `abbild --datei` prüft das Ziel vor dem Lesen. Fehlende Ordner bei `--ziel` und `--kopien` sind ein Fehler, unsinnige Zahlen ebenso (Rückgabewert 2). `weiter` meldet mit Rückgabewert 1, wenn es nichts fortzusetzen gibt.
+- `geloescht` endet mit „Gelöscht: 3 Dateien“, und Dateizahlen haben Tausenderpunkte. Für Skripte bleibt `bericht --json` unverändert.
+- Reparierte Dateien behalten die Zugriffsrechte des Originals.
+- Eine zweite Abbilddatei im selben Ordner heißt `laufwerk (2).img` statt `laufwerk 2.img`.
+
+### Unter der Haube
+
+- Oberfläche und Befehlszeile sind in überschaubare Teile zerlegt; gemeinsame Abläufe stehen nur noch im Kern.
+- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 276.
+
 ## 1.6.1 – 28. Dezember 2026
 
 **Bitte aktualisieren:** In den Versionen 1.3.0 bis 1.6.0 konnten reparierte SQLite-Datenbanken falsche Zeilen enthalten, und Rettungen mit Mapfile ließen sich nicht richtig fortsetzen. Andere gerettete Dateien sind davon nicht betroffen.

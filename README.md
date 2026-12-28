@@ -47,7 +47,7 @@ Es geht auch ohne Installation:
 <details>
 <summary>Voraussetzungen</summary>
 
-Python ab 3.11 mit numpy und Pillow, GTK 3 mit PyGObject samt Cairo-Anbindung, ein C-Compiler und polkit. Empfohlen ist smartmontools für die Eigenangaben der Laufwerke. Alles kommt aus der Paketverwaltung.
+Python ab 3.11 mit numpy ab 1.26 und Pillow ab 10, ein C-Compiler und polkit. Die Oberfläche braucht dazu PyGObject, GTK ab 4.14 und libadwaita ab 1.5, wie sie etwa Ubuntu 24.04, Debian 13 und Fedora 40 enthalten; auf älteren Systemen läuft die Befehlszeile. Empfohlen ist smartmontools für die Eigenangaben der Laufwerke. Alles kommt aus der Paketverwaltung.
 
 Unter FreeBSD fehlen zwei Schutzfunktionen: der zusätzliche Schreibschutz auf Geräteebene, den das System nicht anbietet, und die Warnung, wenn Quelle und Ziel am selben USB-Dock hängen.
 </details>
