@@ -359,7 +359,7 @@ class Recovery:
             )
             if waiting
             else tr("Das Laufwerk ist wieder da, es geht weiter."),
-            "pause",
+            "pause" if waiting else "weiter",
         )
 
     def _returned(self, node: str) -> None:

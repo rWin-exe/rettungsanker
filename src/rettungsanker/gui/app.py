@@ -16,6 +16,7 @@ from .worker import collect_here
 # beim Start aus dem Programmordner ist das Symbol noch nicht eingerichtet
 ICONS = Path(__file__).resolve().parents[3] / "daten"
 HOME = "https://github.com/rWin-exe/rettungsanker"
+NEWS = "stand"  # Kennung der Meldung: Die nächste ersetzt sie
 
 
 def prepare() -> None:
@@ -37,10 +38,29 @@ class Window(Adw.ApplicationWindow):
             height_request=420,
             **more,
         )
-        self.flow = Flow(lambda title: self.set_title(f"{title} – {APP_NAME}"))
+        self.flow = Flow(lambda title: self.set_title(f"{title} – {APP_NAME}"), self._announce)
         self.set_content(self.flow.view)
         self._leaving = False
         self.connect("close-request", lambda _: self._closing())
+        self.connect("notify::is-active", lambda *_: self._withdraw())
+
+    def _announce(self, title: str, text: str, urgent: bool) -> None:
+        """Meldung auf dem Desktop: Rettungen laufen oft stundenlang nebenher. Wer das Fenster vor sich hat, sieht es
+        ohnehin. Abschalten lässt sie sich in den Einstellungen des Desktops.
+        """
+        app = self.get_application()
+        if app is None or self.is_active() or self._leaving:
+            return
+        n = Gio.Notification.new(title)
+        n.set_body(text)
+        n.set_priority(Gio.NotificationPriority.URGENT if urgent else Gio.NotificationPriority.NORMAL)
+        n.set_default_action("app.zeigen")
+        app.send_notification(NEWS, n)
+
+    def _withdraw(self) -> None:
+        """Wer das Fenster wieder vor sich hat, braucht die Meldung nicht mehr."""
+        if self.is_active() and (app := self.get_application()):
+            app.withdraw_notification(NEWS)
 
     def _closing(self) -> bool:
         """-> True: Das Fenster bleibt vorerst offen."""
@@ -78,6 +98,7 @@ class Application(Adw.Application):
         actions: dict[str, tuple[Callable[[], object], list[str]]] = {
             "handbuch": (self._manual, ["F1"]),
             "info": (self._about, []),
+            "zeigen": (self.activate, []),
             "beenden": (lambda: self.window and self.window.close(), ["<Control>q", "<Control>w"]),
         }
         for name, (run, keys) in actions.items():

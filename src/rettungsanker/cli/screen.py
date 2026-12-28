@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import shutil
+import subprocess
 import sys
 import time
 from typing import TYPE_CHECKING
 
+from .. import APP_ID, APP_NAME
 from ..language import duration, number, size, tr
 
 if TYPE_CHECKING:  # die Hilfe soll nicht auf den Rechenkern warten
     from ..core.imager import Reading
     from ..core.rescue import Progress
+
+LONG = 60  # Sekunden
 
 
 class Screen:
@@ -19,6 +25,7 @@ class Screen:
 
     def __init__(self) -> None:
         self.live, self._width, self._last = sys.stderr.isatty(), 0, 0.0
+        self.quiet, self._began = False, time.monotonic()  # quiet: keine Meldungen auf dem Desktop
 
     def line(self, text: str = "") -> None:
         self.status("")
@@ -42,6 +49,24 @@ class Screen:
     def log(self, level: str, text: str) -> None:
         if level != "info":
             self.line(tr("Achtung: {}", text))
+        if level == "pause":
+            self.news(tr("Laufwerk antwortet nicht mehr"), text, urgent=True)
+        elif level == "weiter":
+            self.news(tr("Laufwerk ist wieder da"), text)
+
+    def news(self, title: str, text: str, *, urgent: bool = False) -> None:
+        """Meldung auf dem Desktop, falls es einen gibt"""
+        if self.quiet or not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            return
+        if tool := shutil.which("notify-send"):
+            command = [tool, "-a", APP_NAME, "-i", APP_ID, "-u", "critical" if urgent else "normal", "--", title, text]
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+
+    def ended(self, title: str, text: str, *, urgent: bool = False) -> None:
+        """Ein Vorgang ist zu Ende. Nach wenigen Sekunden sitzt noch jemand davor und braucht keine Meldung."""
+        if time.monotonic() - self._began > LONG:
+            self.news(title, text, urgent=urgent)
 
     def files(self, p: Progress) -> None:
         """Stand einer Dateirettung"""

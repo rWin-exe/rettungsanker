@@ -19,6 +19,7 @@ import hilfe
 from test_reparatur import desktop, encode, pixels
 
 from rettungsanker import cli
+from rettungsanker.cli.screen import Screen
 from rettungsanker.core import practice
 from rettungsanker.core.blockmap import BlockMap
 from rettungsanker.core.reader import Effort, Reader
@@ -83,6 +84,48 @@ class Befehle(unittest.TestCase):
         self.assertIn("vollständig", text)
         code, text = call("retten", folder, "--pfad", "gibt/es/nicht")
         self.assertEqual(code, 1)
+
+    def test_bericht_waehrend_der_rettung(self):
+        """Der Bericht liest nur: Er geht neben einer laufenden Rettung und nach dem Umziehen des Ordners."""
+        with Recovery.practice(self.tmp, slow=False) as r:
+            r.open_volume(r.volumes()[0])
+            r._job("dateien")
+            r.rescue_files([("", r.fs.root())], Policy(retries=0))
+            r._job("dateien")  # mitten in der Rettung
+            code, text = call("bericht", r.session.folder)
+            self.assertEqual(code, 0, text)
+            self.assertIn("Zwischenstand", text)
+            self.assertIn("Tagebuch.txt", text)
+            r._job(None)
+            folder = r.session.folder
+        moved = folder.rename(self.tmp / "umgezogen")
+        before = {p: p.stat().st_mtime_ns for p in moved.rglob("*")}
+        code, text = call("bericht", moved, "--csv")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("Zwischenstand", text)
+        rows = list(csv.reader(io.StringIO(text)))[1:]
+        self.assertTrue(rows and all(Path(row[6]).is_file() for row in rows), rows)
+        self.assertEqual({p: p.stat().st_mtime_ns for p in moved.rglob("*")}, before, "nichts angerührt")
+
+    def test_meldung_auf_dem_desktop(self):
+        """Nur nach längeren Vorgängen, bei einem Ausfall sofort und nie, wenn es jemand nicht will."""
+        screen = Screen()
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/notify-send"),
+            mock.patch("subprocess.run") as run,
+            mock.patch.dict("os.environ", {"DISPLAY": ":0"}),
+        ):
+            screen.ended("Rettung abgeschlossen", "eben erst begonnen")
+            self.assertEqual(run.call_count, 0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                screen.log("pause", "Das Laufwerk antwortet nicht mehr.")
+            self.assertEqual(run.call_args.args[0][-1], "Das Laufwerk antwortet nicht mehr.")
+            screen._began -= 3600
+            screen.ended("Rettung abgeschlossen", "9 von 9")
+            self.assertEqual(run.call_count, 2)
+            screen.quiet = True
+            screen.ended("Rettung abgeschlossen", "9 von 9")
+            self.assertEqual(run.call_count, 2)
 
     def test_abbild(self):
         code, text = call(

@@ -35,8 +35,13 @@ AGAIN, SHORT_AGAIN = 30, 0.5  # Minuten für das gezielte Nachlesen
 
 
 class Flow:
-    def __init__(self, on_title: Callable[[str], object] = lambda title: None) -> None:
-        self._on_title = on_title
+    def __init__(
+        self,
+        on_title: Callable[[str], object] = lambda title: None,
+        on_news: Callable[[str, str, bool], object] = lambda title, text, urgent: None,
+    ) -> None:
+        """on_news: Etwas ist passiert, das auch jemand wissen will, der gerade nicht hinsieht (Titel, Text, eilig?)"""
+        self._on_title, self._news = on_title, on_news
         self.worker = Worker()
         # Laufwerke auflisten und aushängen kann lange dauern; die Rettung wartet nicht darauf
         self.scout = Worker("Umschau")
@@ -132,8 +137,12 @@ class Flow:
         """Warnungen aus dem laufenden Vorgang anzeigen; kommt aus dem Hintergrund."""
         if level == "warnung":
             in_window(lambda: self.page.note(text))
-        elif level == "pause":
-            in_window(lambda: self.page.pause(text))
+        elif level in ("pause", "weiter"):
+            in_window(self._paused, text, level == "pause")
+
+    def _paused(self, text: str, waiting: bool) -> None:
+        self.page.pause(text)
+        self._news(tr("Laufwerk antwortet nicht mehr") if waiting else tr("Laufwerk ist wieder da"), text, waiting)
 
     # -- Beginnen
     def drives(self) -> None:
@@ -508,7 +517,11 @@ class Flow:
             options = r.image_options if r.job.get("art") == "abbild" else {"thorough": thorough}
             r.rescue_image(**options, on_progress=page.image, on_export=page.exported)
 
-        self._work(page, work, lambda _: self.show(ImagePage(self, done=True)))
+        def done(_: object) -> None:
+            self.show(ImagePage(self, done=True))
+            self._news(tr("Laufwerk ist gesichert"), tr("Jetzt kannst du in Ruhe Dateien heraussuchen."), False)
+
+        self._work(page, work, done)
 
     def export(self, folder: Path) -> None:
         """Gewöhnliche Abbilddatei samt Mapfile schreiben"""
@@ -526,12 +539,22 @@ class Flow:
             if text:
                 self.tell(tr("Das Abbild wurde nicht gespeichert"), text)
 
-        self._work(page, work, lambda x: self.show(ImagePage(self, done=True, written=x)), failed)
+        def done(x: tuple[Path, int]) -> None:
+            self.show(ImagePage(self, done=True, written=x))
+            self._news(tr("Abbild gespeichert: {}", x[0].name), "", False)
+
+        self._work(page, work, done, failed)
 
     def _result(self) -> None:
         r = self.recovery
         if r is not None:
-            self.worker.submit(lambda: standing(r), lambda x: self.show(ResultPage(self, x)), self._broken_off)
+
+            def done(x: Result) -> None:
+                self.show(ResultPage(self, x))
+                about = tr("{} von {} Dateien sind benutzbar.", x.overview.usable, x.overview.wanted)
+                self._news(tr("Rettung abgeschlossen"), about, False)
+
+            self.worker.submit(lambda: standing(r), done, self._broken_off)
 
     def _halted(self, text: str) -> None:
         """Angehalten: vom Anwender (dann ist text leer) oder weil es nicht weitergeht"""
@@ -557,5 +580,14 @@ class Flow:
                 self.back()
             if text:
                 self.tell(tr("Angehalten"), text)
+                self._news(tr("Rettung angehalten"), text, True)
 
         self.worker.submit(work, done, self._broken_off)
+
+    def show_report(self) -> None:
+        """Bericht zum jetzigen Stand ansehen; die Rettung läuft dabei weiter. Deshalb macht das nicht der Worker."""
+        r = self.recovery
+        assert r is not None
+        folder = r.session.folder
+        failed = lambda text: self.tell(tr("Der Bericht lässt sich gerade nicht schreiben"), text)
+        self.scout.submit(lambda: report.write_now(folder), self.open_outside, failed)

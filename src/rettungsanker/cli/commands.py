@@ -16,7 +16,7 @@ from ..core.blockmap import BlockMap, load_mapfile
 from ..core.finish import existing
 from ..core.recovery import Recovery, is_session, match
 from ..core.rescue import Policy
-from ..core.session import Session
+from ..core.session import Glance
 from ..core.source import BLOCK
 from ..core.workshop import LIMIT, repair_files
 from ..errors import Cancelled, RettungError
@@ -90,9 +90,11 @@ def _finish(r: Recovery, screen: Screen, extra: Iterable[Path] = (), *, repair: 
     else:
         page = report.write(r.session)
     screen.line()
-    for state, n, total in report.summary(report.lines(r.session)):
+    found = report.overview(r.session)
+    for state, n, total, _ in found.states:
         screen.line(f"  {tr(state):15s} {files(n, 6)}  {size(total):>9s}")
     screen.line("\n" + tr("Ergebnisse: {}\nBericht:    {}", r.session.folder, page))
+    screen.ended(tr("Rettung abgeschlossen"), tr("{} von {} Dateien sind benutzbar.", found.usable, found.wanted))
     return 0
 
 
@@ -106,6 +108,7 @@ def _read_image(r: Recovery, screen: Screen, *, target: Path | None, **options) 
     screen.line(tr("Gelesen: {}, unlesbar: {}", size(r.reader.map.ok * BLOCK), size(r.reader.map.bad * BLOCK)))
     if target:
         screen.line(tr("Abbild: {} ({} fehlen, siehe Mapfile)", target, size(missing)))
+    screen.ended(tr("Laufwerk ist gesichert"), str(target or r.session.folder))
     return 0
 
 
@@ -186,7 +189,7 @@ def list_files(a: Namespace, screen: Screen) -> int:
 
 
 def show_report(a: Namespace, screen: Screen) -> int:
-    with Session(Path(a.quelle)) as s:
+    with Glance(Path(a.quelle)) as s:  # auch während die Rettung noch läuft
         text = report.json_text(s) if a.json else report.csv_text(s).rstrip("\n") if a.csv else report.text(s)
     screen.line(text)
     return 0

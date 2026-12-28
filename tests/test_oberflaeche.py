@@ -369,6 +369,51 @@ class Ablauf(Fenster):
         self.assertEqual(len(self.on(choose.SelectionPage).readable), 1)
         self.assertEqual(self.messages, [])
 
+    def test_bericht_und_meldungen_waehrend_der_rettung(self):
+        """Der Bericht entsteht neben der laufenden Rettung, und wer nicht hinsieht, erfährt vom Ausfall und vom Ende."""
+        news, opened = [], []
+        self.flow._news = lambda title, text, urgent: news.append((title, urgent))
+        self.flow.open_outside = opened.append
+        self.practise()
+        page = self.selected()
+        page.tree.toggle(page.tree.selection.root)
+        source = self.flow.recovery.source
+        source.delay = 0.02
+        self.click("Rettung starten")
+        self.on(work.ProgressPage)
+        self.until(lambda: self.count("zustand = 'vollständig'"))
+        self.click("Bericht ansehen")
+        self.until(lambda: opened)
+        self.assertIsInstance(self.page, work.ProgressPage, "die Rettung läuft weiter")
+        text = opened[0].read_text()
+        self.assertIn("Zwischenstand", text)
+        self.assertIn("vollständig", text)
+        self.flow.log("pause", "Das Laufwerk antwortet nicht mehr.")
+        self.flow.log("weiter", "Es geht weiter.")
+        source.delay = 0
+        self.on(result.ResultPage)
+        self.until(lambda: len(news) == 3)
+        self.assertEqual(
+            news,
+            [
+                ("Laufwerk antwortet nicht mehr", True),
+                ("Laufwerk ist wieder da", False),
+                ("Rettung abgeschlossen", False),
+            ],
+        )
+        self.assertNotIn("Zwischenstand", opened[0].read_text())
+        self.assertEqual(self.messages, [])
+
+    def test_meldung_nur_wenn_niemand_hinsieht(self):
+        sent = mock.Mock()
+        for active, count in ((True, 0), (False, 1)):
+            with (
+                mock.patch.object(self.window, "get_application", return_value=sent),
+                mock.patch.object(self.window, "is_active", return_value=active),
+            ):
+                self.window._announce("Rettung abgeschlossen", "9 von 9", False)
+            self.assertEqual(sent.send_notification.call_count, count)
+
     def test_abgebrochenes_meldet_sich_nicht_mehr(self):
         """Wer das Öffnen abbrach, landete Sekunden später trotzdem in der Diagnose oder wurde von einer anderen Seite
         geworfen.

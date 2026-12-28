@@ -43,6 +43,7 @@ TEXTS: dict[str, str] = {
     "--typ": "--type",
     "--ueberall": "--everywhere",
     "--gruendlich": "--thorough",
+    "--ohne-meldungen": "--no-notifications",
     "--nach": "--to",
     "--karte": "--map",
 
@@ -173,7 +174,7 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Dateien ohne Verzeichnis suchen (gelöscht, formatiert)": "Search for files without a directory (deleted, formatted)",
     "Gelöschte Dateien anzeigen oder retten": "List or recover deleted files",
     "Kopien zusammenführen und reparieren (ohne Laufwerk)": "Merge copies and repair (without the drive)",
-    "Bericht einer Rettung anzeigen": "Show the report of a recovery",
+    "Bericht einer Rettung anzeigen, auch während sie noch läuft": "Show the report of a recovery, even while it is still running",
     "Bericht als JSON mit Prüfsummen ausgeben": "Show report as JSON with checksums",
     "Bericht als CSV-Tabelle mit Prüfsummen ausgeben": "Show report as CSV table with checksums",
     "Pfad": "Path",
@@ -777,6 +778,16 @@ SOURCE is a drive (/dev/…), an image file or an existing recovery folder. Sour
     "Datei {}": "File {}",
     "Dateieinträge": "file entries",
     "Journal": "journal",
+    "keine Meldung auf dem Desktop, wenn eine Rettung endet oder das Laufwerk ausfällt": "no desktop notification when a recovery ends or the drive fails",
+    "Laufwerk antwortet nicht mehr": "Drive no longer responds",
+    "Laufwerk ist wieder da": "Drive is back",
+    "Laufwerk ist gesichert": "Drive has been backed up",
+    "Rettung angehalten": "Recovery paused",
+    "Der Bericht lässt sich gerade nicht schreiben": "The report cannot be written right now",
+    "Jetzt kannst du in Ruhe Dateien heraussuchen.": "Now you can pick out files at your leisure.",
+    "Was schon gerettet ist; die Rettung läuft dabei weiter": "What has been recovered so far; the recovery keeps running",
+    "Zwischenstand: Die Rettung ist noch nicht abgeschlossen.": "Interim report: the recovery is not finished yet.",
+    "Der Stand der Rettung lässt sich nicht lesen ({}).": "The state of the recovery cannot be read ({}).",
     "keine Prüfmöglichkeit für diesen Dateityp": "no way to check this file type",
 
     # ---- Reparatur: allgemein, Text, Office, Archive

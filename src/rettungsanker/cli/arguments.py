@@ -27,14 +27,15 @@ QUELLE ist ein Laufwerk (/dev/…), eine Abbilddatei oder ein vorhandener Rettun
 
 def language_first(argv: list[str]) -> list[str]:
     """--sprache darf überall stehen und gilt schon für die Hilfe, muss also vor allem anderen ausgewertet werden. ->
-    die übrigen Angaben
+    die übrigen Angaben. Was sonst für alle Befehle gilt, darf ebenfalls hinter ihnen stehen.
     """
     p = argparse.ArgumentParser(prog="rettungsanker", add_help=False, allow_abbrev=False)
     p.add_argument(*every("--sprache"), dest="sprache", choices=list(language.NAMES))
+    p.add_argument(*every("--ohne-meldungen"), dest="quiet", action="store_true")
     a, rest = p.parse_known_args(argv)
     if a.sprache:
         language.use(a.sprache)
-    return rest
+    return ["--ohne-meldungen", *rest] if a.quiet else rest
 
 
 def _at_least(least: int) -> Callable[[str], int]:
@@ -115,6 +116,12 @@ def parser() -> argparse.ArgumentParser:
         "--sprache",
         choices=list(language.NAMES),
         help=tr("Sprache für diesen Aufruf; sonst gilt die im Fenster gewählte oder die des Systems"),
+    )
+    _option(
+        p,
+        "--ohne-meldungen",
+        action="store_true",
+        help=tr("keine Meldung auf dem Desktop, wenn eine Rettung endet oder das Laufwerk ausfällt"),
     )
     commands = p.add_subparsers(dest="befehl", metavar=tr("BEFEHL"))
 
@@ -210,7 +217,7 @@ def parser() -> argparse.ArgumentParser:
     q = with_session("nachbereiten", tr("Kopien zusammenführen und reparieren (ohne Laufwerk)"))
     _several(q, "--kopien", tr("ORDNER"), type=Path, default=[])
 
-    q = with_session("bericht", tr("Bericht einer Rettung anzeigen"))
+    q = with_session("bericht", tr("Bericht einer Rettung anzeigen, auch während sie noch läuft"))
     formats = q.add_mutually_exclusive_group()
     _option(formats, "--json", action="store_true", help=tr("Bericht als JSON mit Prüfsummen ausgeben"))
     _option(formats, "--csv", action="store_true", help=tr("Bericht als CSV-Tabelle mit Prüfsummen ausgeben"))

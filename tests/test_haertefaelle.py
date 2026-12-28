@@ -1804,7 +1804,7 @@ class Absturz(Haertefall):
             db.execute("UPDATE meta SET v = '\"1.6.1\"' WHERE k = 'version'")
             # liegt nicht im Rettungsordner; das darf das Öffnen nicht stören
             away = ("fort.txt", str(self.tmp / "fort (2).txt"))
-            db.execute("INSERT INTO dateien (pfad, zustand, ausgabe) VALUES (?, 'vollständig', ?)", away)
+            db.execute("INSERT INTO dateien (pfad, zustand, ausgabe, groesse) VALUES (?, 'vollständig', ?, 6)", away)
             db.commit()
         for name in ("fort.txt", "fort (2).txt"):
             (self.tmp / name).write_bytes(b"gleich")
@@ -1813,6 +1813,7 @@ class Absturz(Haertefall):
         own = {"Notiz.txt": b"Eigenes des Anwenders", "Bild.txt": copy}
         for name, data in own.items():
             (at / name).write_bytes(data)
+        self.assertEqual(call("nachbereiten", folder)[0], 0)
         code, text = call("bericht", folder, "--csv")
         self.assertEqual(code, 0, text)
         want = {"Foto.jpg": photo, "Notiz (2).txt": note, "Bild (2).txt": copy, **own}

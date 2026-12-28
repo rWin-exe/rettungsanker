@@ -25,6 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     a = known.parse_args(argv)
     if a.sprache:  # abgekürzt angegeben, das erkennt erst dieser Durchgang
         language.use(a.sprache)
+    screen.quiet = a.ohne_meldungen
     try:
         if a.befehl is None and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
             known.print_help()
@@ -43,12 +44,11 @@ def main(argv: list[str] | None = None) -> int:
         screen.line("\n" + tr("Abgebrochen."))
         return 130
     except SourceGone:
-        screen.line(
-            "\n"
-            + tr(
-                "Das Laufwerk antwortet nicht mehr. Der Stand ist gespeichert; nach dem Wiederanstecken mit 'weiter' fortsetzen."
-            )
+        text = tr(
+            "Das Laufwerk antwortet nicht mehr. Der Stand ist gespeichert; nach dem Wiederanstecken mit 'weiter' fortsetzen."
         )
+        screen.line("\n" + text)
+        screen.ended(tr("Rettung angehalten"), text, urgent=True)
         return 2
     except sqlite3.Error as e:
         screen.line(
@@ -59,5 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     except BrokenPipeError:
         return 1
     except (RettungError, OSError) as e:
-        screen.line("\n" + (str(e) if isinstance(e, RettungError) else f"{os_error(e)}: {e.filename or ''}"))
+        text = str(e) if isinstance(e, RettungError) else f"{os_error(e)}: {e.filename or ''}"
+        screen.line("\n" + text)
+        screen.ended(tr("Rettung angehalten"), text, urgent=True)
         return 1

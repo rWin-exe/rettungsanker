@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator
 from itertools import count, islice
 from pathlib import Path
 from typing import TextIO
+from urllib.parse import quote
 
 from .. import __version__, language
 from ..errors import InUse, RettungError, SafetyError, TargetError
@@ -70,7 +71,71 @@ def free_name(target: Path, name: str) -> Path:
     return next(p for k in range(1, 10000) if not os.path.lexists(p := target / (name if k == 1 else f"{name} ({k})")))
 
 
-class Session:
+class Record:
+    """Was sich über eine Rettung nachlesen lässt"""
+
+    folder: Path
+    db: sqlite3.Connection
+    language: str
+    moved = False  # Liegt der Ordner woanders als beim letzten Mal?
+
+    def tr(self, name: str) -> str:
+        """Name eines Ordners oder Berichts in der Sprache, in der die Sitzung angelegt wurde. Nach einem Wechsel läge
+        Gleiches sonst doppelt da.
+        """
+        return language.word(name, self.language)
+
+    def get(self, key: str, default: object = None):
+        row = self.db.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
+        if not row:
+            return default
+        try:
+            return json.loads(row[0])
+        except (TypeError, ValueError) as e:
+            raise RettungError(tr("Die Sitzung ist beschädigt: Eintrag „{}“ lässt sich nicht lesen.", key)) from e
+
+    def where(self, file: str | None) -> str | None:
+        """Heutiger Pfad einer Ergebnisdatei, auch wenn der Rettungsordner verschoben oder woanders eingehängt wurde"""
+        if not file or not self.moved:
+            return file
+        parts, areas = Path(file).parts, [self.tr(x) for x in (COMPLETE, REPAIRED, DAMAGED)]
+        spots = [Path(*parts[i:]) for i, p in enumerate(parts) if p in areas]
+        inside = next((p for p in spots if (self.folder / p).exists()), spots[0] if spots else None)
+        return str(self.folder / inside) if inside else file
+
+
+class Glance(Record):
+    """Nur lesender Blick auf eine Sitzung: auch während sie anderswo läuft und aus einem schreibgeschützten Ordner"""
+
+    def __init__(self, folder: Path):
+        self.folder = folder.absolute()
+        if not (self.folder / DB_NAME).is_file():
+            raise RettungError(tr("In {} liegt keine Rettungssitzung.", folder))
+        place = quote(str(self.folder / DB_NAME))
+        # nach einem Absturz müsste SQLite erst aufräumen; wo das nicht geht, gilt die Datei, wie sie ist
+        for way in ("mode=ro", "mode=ro&immutable=1"):
+            self.db = sqlite3.connect(f"file:{place}?{way}", uri=True, check_same_thread=False, timeout=30)
+            try:
+                known = {name for (name,) in self.db.execute("SELECT name FROM sqlite_master")}
+                break
+            except sqlite3.OperationalError as e:
+                self.db.close()
+                problem = e
+        else:
+            raise RettungError(tr("Der Stand der Rettung lässt sich nicht lesen ({}).", problem))
+        for name in {"zweifel"} - known:  # vor Version 2.0 gab es diese Liste nicht
+            self.db.execute(f"CREATE TEMP TABLE {name} (id INTEGER PRIMARY KEY)")
+        self.language = self.get("sprache", "de")
+        self.moved = self.get("ordner") != str(self.folder)
+
+    def __enter__(self) -> Glance:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.db.close()
+
+
+class Session(Record):
     def __init__(self, folder: Path, *, create: bool = False, observer: Callable[[str, str], None] | None = None):
         folder = folder.absolute()  # ein relativer Pfad gälte nur bis zum nächsten Aufruf aus einem anderen Ordner
         self.folder, self._observer = folder, observer
@@ -119,8 +184,10 @@ class Session:
                 self.set("sprache", language.current)
             self.language = self.get("sprache", "de")  # bis Version 1.1.0 gab es nur Deutsch
             self._log = open(folder / self.tr("protokoll.log"), "a", encoding="utf-8", buffering=1)  # noqa: SIM115
-            if not create and self.get("ordner") != str(folder):
+            self.moved = not create and self.get("ordner") != str(folder)
+            if self.moved:
                 self._relocate()
+                self.moved = False
             self.set("ordner", str(folder))
             self._ready: dict[Path, Path] = {}  # gewünschter Ergebnisordner -> angelegter und geprüfter
             self.strict = self._target_is_strict()
@@ -140,28 +207,13 @@ class Session:
             self._lock.close()
             raise
 
-    def tr(self, name: str) -> str:
-        """Name eines Ordners oder Berichts in der Sprache, in der die Sitzung angelegt wurde. Nach einem Wechsel läge
-        Gleiches sonst doppelt da.
-        """
-        return language.word(name, self.language)
-
     # -- Einstellungen und Protokoll
     def set(self, key: str, value: object) -> None:
         self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, json.dumps(value)))
         self.db.commit()
 
-    def get(self, key: str, default: object = None):
-        row = self.db.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
-        if not row:
-            return default
-        try:
-            return json.loads(row[0])
-        except (TypeError, ValueError) as e:
-            raise RettungError(tr("Die Sitzung ist beschädigt: Eintrag „{}“ lässt sich nicht lesen.", key)) from e
-
     def log(self, text: str, level: str = "info") -> None:
-        """level: info, warnung oder pause (nur solange auf das Laufwerk gewartet wird)"""
+        """level: info, warnung, pause (jetzt wird auf das Laufwerk gewartet) oder weiter (es ist wieder da)"""
         assert self._log is not None
         self._log.write(f"{time.strftime(tr('%d.%m.%Y %H:%M:%S'))}  {tr(level).upper():7s} {text}\n")
         if self._observer:
@@ -169,19 +221,12 @@ class Session:
 
     def _relocate(self) -> None:
         """Der Rettungsordner wurde verschoben oder das Ziel woanders eingehängt: gespeicherte Dateipfade anpassen."""
-        areas = [self.tr(x) for x in (COMPLETE, REPAIRED, DAMAGED)]
-
-        def here(text: str | None) -> str | None:
-            parts = Path(text or "").parts
-            spots = [Path(*parts[i:]) for i, p in enumerate(parts) if p in areas]
-            inside = next((p for p in spots if (self.folder / p).exists()), spots[0] if spots else None)
-            return str(self.folder / inside) if inside else text
-
         rows = self.db.execute(
             "SELECT ausgabe, repariert, id FROM dateien WHERE ausgabe IS NOT NULL OR repariert IS NOT NULL"
         ).fetchall()
         self.db.executemany(
-            "UPDATE dateien SET ausgabe = ?, repariert = ? WHERE id = ?", [(here(a), here(b), i) for a, b, i in rows]
+            "UPDATE dateien SET ausgabe = ?, repariert = ? WHERE id = ?",
+            [(self.where(a), self.where(b), i) for a, b, i in rows],
         )
 
     # -- Ausgabe

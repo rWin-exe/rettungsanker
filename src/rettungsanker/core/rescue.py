@@ -29,6 +29,8 @@ from .store import free_space, make_room, set_time, sync, sync_names
 SKIP = {"desktop.ini", "thumbs.db", "pagefile.sys", "hiberfil.sys", "swapfile.sys"}
 OPEN, DONE, PARTIAL, LOST, FAILED = "offen", "vollständig", "lücken", "nicht gefunden", "nicht rettbar"
 GROUP = 64  # so viele Dateien werden gemeinsam auf das Ziel gesichert
+SOON = 3.0  # spätestens nach so vielen Sekunden
+PART = 64 << 20  # so viel wird am Stück gelesen, bevor sich jemand wieder umsieht
 PAUSE = 1.0  # Mindestabstand (Sekunden) zwischen zwei Versuchen beim gezielten Nachlesen
 
 
@@ -147,6 +149,7 @@ class FileRescue:
         self._busy: dict[int, list[gp.Gap]] = {}
         self._began, self._planned = time.monotonic(), 0.0
         self._written: list[_Fresh] = []
+        self._waiting = 0.0  # seit wann die erste davon wartet
         self._stands: dict[int, int] = {}  # Datei -> so viele Bytes fehlten beim letzten Schreiben
         self._new = 0  # Dateien, die in diesem Durchgang zum ersten Mal gelesen wurden
         reader.before_save()  # was ein früherer, angehaltener Durchgang noch nicht gesichert hat
@@ -516,8 +519,11 @@ class FileRescue:
         if before is not None and self._stands.get(ident, missing) != gp.total(before):
             before = None  # die Datei auf dem Ziel ist älter als der Stand: ganz schreiben
         for a, n in layout.ranges():
-            self.reader.fetch(a, n, effort)
-            self._refresh()
+            for o in range(0, n, PART):
+                self.reader.fetch(a + o, min(PART, n - o), effort)
+                if self._written and time.monotonic() - self._waiting > SOON:
+                    self._settle()  # Fertiges soll nicht warten, bis eine große Datei gelesen ist
+                self._refresh()
         layout.note = self._left_out(layout.note, self._blocks(layout))
         after = self._gaps(layout)
         # was als vollständig gelten soll, wird immer ganz geschrieben: Die Rohfassung kann jemand verändert haben
@@ -644,6 +650,8 @@ class FileRescue:
         self._hand_in(_Fresh(f, out, False, ident, path, missing, layout.note, mtime, layout.guess))
 
     def _hand_in(self, x: _Fresh) -> None:
+        if not self._written:
+            self._waiting = time.monotonic()
         self._written.append(x)
         if len(self._written) >= GROUP:
             self._settle()
