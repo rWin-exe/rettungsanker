@@ -194,21 +194,31 @@ class Session:
         """Bis Version 1.6.1 entstanden Dateien gleich an ihrem Platz. Brach dabei der Strom ab, blieb dort eine halbe
         liegen, die wie eine ganze aussah; die heile kam beim Fortsetzen als „(2)“ daneben.
         """
-        rows = self.db.execute("SELECT id, ausgabe FROM dateien WHERE ausgabe LIKE '% (_)%'").fetchall()
-        for ident, out in rows:
-            good = Path(out)
-            half = good.with_name(re.sub(r" \(\d\)(?=(\.[^.]*)?$)", "", good.name))
-            if half != good and half.is_file() and good.is_file() and self._left_behind(half, good):
-                os.replace(good, half)
-                self.db.execute("UPDATE dateien SET ausgabe = ? WHERE id = ?", (str(half), ident))
-                self.db.commit()
-                self.log(tr("Halbe Datei nach einem Abbruch durch die ganze ersetzt: {}", half.name))
+        rows = self.db.execute("SELECT id, pfad, ausgabe FROM dateien WHERE ausgabe LIKE '% (%)%'").fetchall()
+        for ident, path, out in rows:
+            good, name = Path(out), safe_name(path.rpartition("/")[2], self.strict)
+            left: list[Path] = []
+            for n in islice(numbered(name), 20):
+                if n == good.name:
+                    break
+                if self._left_behind(p := good.with_name(n), good):
+                    left.append(p)
+            if not left:
+                continue
+            os.replace(good, left[0])
+            self.db.execute("UPDATE dateien SET ausgabe = ? WHERE id = ?", (str(left[0]), ident))
+            self.db.commit()
+            for p in left[1:]:
+                p.unlink()
+            self.log(tr("Rest eines Abbruchs durch die ganze Datei ersetzt: {}", path))
 
     def _left_behind(self, found: Path, whole: Path) -> bool:
         """Blieb found nach einem Abbruch zurück? Dann steht sie nicht in der Sitzung, und alles darin steckt auch in
         whole. Ersetzen verliert also nichts.
         """
-        if found.is_symlink() or not found.is_file():
+        if found.is_symlink() or not found.is_file() or not whole.is_file():
+            return False
+        if found.name not in os.listdir(found.parent):  # für exFAT und FAT32 ist a.txt auch A.txt
             return False
         if self.db.execute("SELECT 1 FROM dateien WHERE ? IN (ausgabe, repariert) LIMIT 1", (str(found),)).fetchone():
             return False

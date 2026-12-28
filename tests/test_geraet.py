@@ -39,12 +39,24 @@ class Geraet(unittest.TestCase):
         self.image, self.want = self.tmp / "laufwerk.img", practice.contents()
         self.spots = practice.build(self.image, self.want)
         self.before = hashlib.sha256(self.image.read_bytes()).digest()
+        self.node = self.device(self.image)
+
+    def device(self, image):
         if LINUX:
-            self.node = run("losetup", "--find", "--show", self.image)
-            self.addCleanup(run, "losetup", "-d", self.node)
+            node = run("losetup", "--find", "--show", image)
+            self.addCleanup(run, "losetup", "-d", node)
         else:
-            self.node = "/dev/" + run("mdconfig", "-a", "-t", "vnode", "-f", self.image)
-            self.addCleanup(run, "mdconfig", "-d", "-u", self.node)
+            node = "/dev/" + run("mdconfig", "-a", "-t", "vnode", "-f", image)
+            self.addCleanup(run, "mdconfig", "-d", "-u", node)
+        return node
+
+    def mount(self, node, at, how):
+        """FAT einhängen"""
+        at.mkdir()
+        command = ["mount", "-o", how, node, at] if LINUX else ["mount_msdosfs", "-o", how, node, at]
+        if subprocess.run(command, capture_output=True, check=False).returncode:
+            self.skipTest("dieses System kann FAT nicht einhängen")
+        self.addCleanup(run, "umount", at)
 
     def rescued(self, session):
         return {
@@ -110,15 +122,30 @@ class Geraet(unittest.TestCase):
 
     def test_eingehaengt_wird_abgelehnt(self):
         at = self.tmp / "ein hang"
-        at.mkdir()
-        command = ["mount", "-o", "ro", self.node, at] if LINUX else ["mount_msdosfs", "-o", "ro", self.node, at]
-        if subprocess.run(command, capture_output=True, check=False).returncode:
-            self.skipTest("dieses System kann FAT nicht einhängen")
-        self.addCleanup(run, "umount", at)
+        self.mount(self.node, at, "ro")
         self.assertEqual(devices.find(self.node).mounted, [str(at.resolve())])
         self.assertIn(self.node, devices.disks_below(at))
         with self.assertRaisesRegex(SafetyError, "noch eingehängt"):
             Recovery.start(self.node, self.tmp)
+
+    def test_ziel_mit_fat(self):
+        """USB-Laufwerke tragen meist FAT oder exFAT: keine Groß- und Kleinschreibung, keine Sonderzeichen, keine Löcher"""
+        disk, at = self.tmp / "ziel.img", self.tmp / "ziel"
+        if LINUX:
+            disk.touch()
+            os.truncate(disk, 400 << 20)
+            run("mkfs.vfat", "-F", "32", disk)
+        else:
+            run("newfs_msdos", "-F", "32", "-C", "400M", disk)
+        self.mount(self.device(disk), at, "rw")
+        r = subprocess.run(
+            [sys.executable, "-m", "unittest", "test_haertefaelle.Absturz", "test_ablauf"],
+            cwd=Path(__file__).parent,
+            env={**os.environ, "TMPDIR": str(at)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_echte_lesefehler(self):
         """Der Kernel meldet Fehler: unter Linux an festen Stellen, unter FreeBSD bei jedem zehnten Zugriff"""

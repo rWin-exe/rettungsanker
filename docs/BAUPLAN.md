@@ -36,6 +36,8 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
   GTK 4.14/libadwaita 1.5 (Ubuntu 24.04) und GTK 4.24/libadwaita 1.10 (Debian sid). Warnungen von GTK gibt es dabei keine.
 - Echte Blockgeräte mit Lesefehlern, die der Kernel meldet (`tests/test_geraet.py`): Loop-Gerät unter Linux, md unter FreeBSD 15.2. Geprüft sind
   der ganze Ablauf, das Hilfsprogramm, der Schreibschutz und die Ablehnung eingehängter Laufwerke.
+- Stromausfall am Ziel: ext4 mitten im Schreiben ohne Journal abgewürgt, eingehängt, fortgesetzt (30-mal), dazu harte Abschüsse mit ext4 und exFAT als Ziel. Danach lag jede Datei genau einmal da und war bitgleich; Version 1.6.1 hinterließ dabei je Rettung rund 20 halbe unter richtigem Namen.
+- Ganze Rettungen mit zufälligen Lesefehlern, Wiederholungen und Unterbrechungen auf allen vier Dateisystemen (1.200 Läufe): nichts Falsches als vollständig gemeldet, in beschädigten Dateien nur Nullen an den Lücken.
 - Größenordnung: Auswahl mit 300.000 Dateien (eingelesen in 1 s, das Fenster steht nie länger als 0,15 s still), ebenso viele gelöschte, Bericht mit 300.000, Verwaltung eines Abbilds mit 64 GB (rund 0,1 GB Arbeitsspeicher je TB), Belegungskarten von NTFS und FAT32 mit 2 TB unter 1 s.
 - Neu formatierte Datenträger: NTFS, ext4, FAT32 und exFAT mit echten Werkzeugen übereinander formatiert, dazu mit zerstörtem Startsektor (28 Fälle). Das Ergebnis stimmt immer mit `blkid` überein.
 - Beschädigte Dateisysteme: 21.000 Läufe mit zufällig verfälschten Verwaltungsdaten ohne unbehandelten Fehler; bei unlesbaren kein falsches Byte in einer als heil gemeldeten Stelle.
@@ -55,6 +57,7 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 ## Regeln, die nicht aufgeweicht werden dürfen
 
 - Quelle nie schreibend öffnen. Ziel nie überschreiben. Ein Geräteausfall zählt nie als kaputtes Stück.
+- Was in einem Ergebnisordner steht, ist fertig: Dateien entstehen in `.arbeit`, werden gesichert und erst dann umbenannt, und erst danach wird der Stand gespeichert. Bei einem Stromausfall fehlt so höchstens etwas; nichts Halbes sieht aus wie ein Ganzes.
 - Als vollständig gilt nur, was ganz gelesen wurde. Was hinter dem Ende der Quelle läge, ist eine Lücke. Unbelegte Stellen zählen als Nullen, außer bei Dateien mit Analysepunkt (Reparse Point): Dort liegt der Inhalt woanders.
 - Ein teilgelesenes 4-KB-Stück gilt nie als vollständig. Als Lücke zählt nur der wirklich unlesbare Sektor; die heilen Sektoren werden mitgespeichert und fortgesetzt, wenn ein späterer Versuch mehr liefert.
 - Ein Startsektor an seinem Platz geht vor Sicherungskopien, denn die überleben das Formatieren. Kopien gelten erst, wenn vorn nichts Bekanntes steht.

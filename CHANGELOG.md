@@ -2,7 +2,7 @@
 
 ## 2.0.0 – 28. Dezember 2026
 
-**Bitte aktualisieren:** Bei neu formatierten Datenträgern zeigten frühere Versionen den alten Inhalt oder gar nichts, und von großen Fotos ging hinter einer Lücke fast alles verloren. Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos über etwa 12 MB hat, sollte `nachbereiten` noch einmal laufen lassen: Es ersetzt schlechtere Fassungen durch bessere.
+**Bitte aktualisieren:** Bei neu formatierten Datenträgern zeigten frühere Versionen den alten Inhalt oder gar nichts, und von großen Fotos ging hinter einer Lücke fast alles verloren. Nach einem Stromausfall konnten halbe Dateien unter richtigem Namen in `1_Vollständig` liegen. Vorhandene Rettungen lassen sich weiter fortsetzen. Wer darin beschädigte Fotos über etwa 12 MB hat, sollte `nachbereiten` noch einmal laufen lassen: Es ersetzt schlechtere Fassungen durch bessere.
 
 **Neue Pakete:** Die Oberfläche braucht jetzt GTK 4 und libadwaita statt GTK 3. `./install.sh` nennt, was fehlt.
 
@@ -22,6 +22,12 @@
 - **Beschädigte Ordnerlisten** bei FAT und exFAT: Eine unlesbare Stelle kostet nur noch die Einträge darin, nicht mehr die ganze Liste.
 - **Beschädigte Zuordnungen:** Ist nur ein Teil der Angaben unlesbar, wo eine Datei liegt, wird der Rest trotzdem gerettet. Bisher galt sie als nicht gefunden.
 - **Wiederholungen** versuchen auch unlesbare Verwaltungsdaten erneut. „Kaputte Stellen 30 Minuten lang weiter versuchen“ las dort bisher gar nichts.
+
+### Nach einem Stromausfall oder Absturz
+
+- **Nichts Halbes, das ganz aussieht:** Fiel mitten in einer Rettung der Strom aus, lagen in `1_Vollständig` halbe oder leere Dateien unter ihrem richtigen Namen, die der Bericht nicht nannte. Beim Fortsetzen kam die ganze als „(2)“ daneben, und viele weitere gab es doppelt. Neue Dateien kommen jetzt erst an ihren Platz, wenn sie vollständig auf dem Ziel angekommen sind.
+- **In früheren Rettungen** räumt das Programm solche Reste beim nächsten Öffnen auf. Es ersetzt dabei nur Dateien, die in der Sitzung nicht vorkommen und deren Inhalt ganz in der vollständigen steckt; alles andere bleibt liegen.
+- **Abbilddateien** heißen bis zum Schluss `….img.part`. Bisher hatte schon ein kaum begonnenes Abbild die volle Größe, und fortsetzen ließ sich das Schreiben nicht.
 
 ### Behoben
 
@@ -53,7 +59,7 @@
 ### Unter der Haube
 
 - Oberfläche und Befehlszeile sind in überschaubare Teile zerlegt; gemeinsame Abläufe stehen nur noch im Kern.
-- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 276.
+- Der gesamte Code ist typgeprüft (mypy) und einheitlich formatiert; GitHub prüft beides. Aus 213 Tests wurden 282.
 
 ## 1.6.1 – 28. Dezember 2026
 

@@ -26,6 +26,7 @@ class Ablauf(Basis):
         return Session(folder or self.tmp / f"rettung{Ablauf.counter}", create=create)
 
     def rescue(self, source, session, tick=lambda: None, **kw):
+        self.addCleanup(source.close)
         reader = Reader(source, session.folder, session.db, source.size, tick)
         fs = open_fs(reader, 0, reader.size)
         return FileRescue(session, reader, fs, **kw)
@@ -115,7 +116,9 @@ class Ablauf(Basis):
         path.write_bytes(data)
         bad = set(range(700, 760)) | set(random.Random(2).sample(range(3000), 15))
         with self.session() as s:
-            reader = Reader(FaultySource(ImageSource(path), bad), s.folder, s.db, len(data))
+            source = FaultySource(ImageSource(path), bad)
+            self.addCleanup(source.close)
+            reader = Reader(source, s.folder, s.db, len(data))
             Imager(reader).run()
             self.assertEqual({b for a, n in reader.map.missing(0, 3000) for b in range(a, a + n)}, bad)
             out = s.folder / "abbild.img"
@@ -133,6 +136,7 @@ class Ablauf(Basis):
         path = self.image("ntfs.img")
         with self.session() as s:
             source = FaultySource(ImageSource(path), set())
+            self.addCleanup(source.close)
             reader = Reader(source, s.folder, s.db, source.size)
             fs = open_fs(reader, 0, reader.size)
             Imager(reader, fs.used()).run()

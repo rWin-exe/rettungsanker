@@ -127,7 +127,7 @@ class Imager:
 
 def mapfile_and_part(target: Path) -> tuple[Path, Path]:
     """-> (Mapfile zu einer Abbilddatei, ihr Name, solange sie noch nicht fertig ist)"""
-    return target.with_suffix(".mapfile"), target.with_name(f"{target.name}.teil")
+    return target.with_suffix(".mapfile"), target.with_name(f"{target.name}.part")
 
 
 def unused(target: Path) -> None:

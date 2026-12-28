@@ -85,6 +85,7 @@ class Haertefall(unittest.TestCase):
         self.addCleanup(r.close)
         fs = Speicher(r, files)
         r.source = FaultySource(r.source, {fs.at[n] // BLOCK + b for n, b in bad})
+        self.addCleanup(r.source.close)
         rescue = FileRescue(s, r, fs, policy=Policy(retries=0))
         rescue.select([("", fs.root())])
         rescue.run()
@@ -1708,28 +1709,40 @@ class Absturz(Haertefall):
                 self.assertEqual(self.results(folder), self.want, "alles genau einmal, nichts Halbes, keine „(2)“")
                 self.assertFalse((folder / ".arbeit").exists())
 
-    def test_halbe_dateien_frueherer_versionen(self):
-        """Bis 1.6.1 blieb die halbe am richtigen Platz liegen, und die ganze stand als „(2)“ daneben."""
-        call("retten", self.tmp / "x.img", "--ziel", self.tmp)
+    def test_schreibweise_macht_keinen_rest(self):
+        """Auf FAT und exFAT ist leer.txt dieselbe Datei wie LEER.txt. Sie darf nicht als Rest eines Abbruchs gelten, auch
+        wenn alles darin in der anderen steckt. test_geraet lässt das auf einem solchen Ziel laufen.
+        """
+        files = {"LEER.txt": b"", "leer.txt": b"nicht leer", "Text.md": b"Anfang", "text.md": b"Anfang und mehr"}
+        s, _ = self.rescued(files, [])
+        rows = s.db.execute("SELECT pfad, ausgabe FROM dateien").fetchall()
+        self.assertEqual({p: Path(o).read_bytes() for p, o in rows}, files)
+        self.assertEqual(sorted(self.results(s.folder).values()), sorted(files.values()), "jede liegt für sich da")
+
+    def test_reste_frueherer_versionen(self):
+        """Bis 1.6.1 blieb nach einem Abbruch die halbe Datei am richtigen Platz, und die ganze stand als „(2)“ daneben."""
+        photo, note, copy = random.Random(4).randbytes(60000), b"vom Laufwerk", b"hiess schon immer so"
+        practice.build(self.tmp / "alt.img", {"Foto.jpg": photo, "Notiz.txt": note, "Bild (2).txt": copy})
+        call("retten", self.tmp / "alt.img", "--ziel", self.tmp)
         folder = next(self.tmp.glob("Rettung*"))
-        photo, note = (folder / "1_Vollständig" / p for p in ("Bilder/Urlaub 1.jpg", "Notizen für morgen.txt"))
+        at = folder / "1_Vollständig"
         with contextlib.closing(sqlite3.connect(folder / "sitzung.sqlite")) as db:
-            for p in (photo, note):
-                second = p.with_name(f"{p.stem} (2){p.suffix}")
-                p.rename(second)
-                db.execute("UPDATE dateien SET ausgabe = ? WHERE ausgabe = ?", (str(second), str(p)))
+            for old, new in (("Foto.jpg", "Foto (3).jpg"), ("Notiz.txt", "Notiz (2).txt")):
+                (at / old).rename(at / new)
+                db.execute("UPDATE dateien SET ausgabe = ? WHERE pfad = ?", (str(at / new), old))
             db.execute("UPDATE meta SET v = '\"1.6.1\"' WHERE k = 'version'")
             db.commit()
-        photo.write_bytes(self.want["Bilder/Urlaub 1.jpg"][:20000])
-        note.write_text("etwas Eigenes des Anwenders")
+        for name, data in (("Foto.jpg", photo[:20000]), ("Foto (2).jpg", photo[:50000])):  # zweimal abgebrochen
+            (at / name).write_bytes(data)
+        own = {"Notiz.txt": b"Eigenes des Anwenders", "Bild.txt": copy}
+        for name, data in own.items():
+            (at / name).write_bytes(data)
         code, text = call("bericht", folder, "--csv")
         self.assertEqual(code, 0, text)
-        got = self.results(folder)
-        self.assertEqual(got.pop("Notizen für morgen (2).txt"), self.want["Notizen für morgen.txt"])
-        self.assertEqual(got.pop("Notizen für morgen.txt"), b"etwas Eigenes des Anwenders", "nicht unsere")
-        self.assertEqual(got, {k: v for k, v in self.want.items() if k != "Notizen für morgen.txt"})
-        self.assertIn(str(photo), text)
-        self.assertNotIn("Urlaub 1 (2).jpg", text)
+        want = {"Foto.jpg": photo, "Notiz (2).txt": note, "Bild (2).txt": copy, **own}
+        self.assertEqual(self.results(folder), want)
+        self.assertIn(str(at / "Foto.jpg"), text)
+        self.assertNotIn("Foto (", text)
 
 
 class Fortsetzen(Haertefall):
