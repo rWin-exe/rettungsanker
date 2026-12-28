@@ -291,7 +291,7 @@ class FaultySource(Source):
         self._rng = random.Random(seed)
         self._tried: set[int] = set()
         self.size, self.name, self.identity = inner.size, inner.name, inner.identity
-        self.reads = self.failures = 0
+        self.reads = 0
         self.log: list[tuple[int, int]] = []
 
     @classmethod
@@ -314,7 +314,6 @@ class FaultySource(Source):
                     self.bad.discard(b)
                     continue
                 self._tried.add(b)
-                self.failures += 1
                 time.sleep(self.fail_delay)
                 raise MediumError(offset, length, max(self.fail_delay, 1e-4))
         time.sleep(self.delay)

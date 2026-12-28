@@ -138,12 +138,6 @@ class PngFilter(unittest.TestCase):
         got, known = native.png_unfilter(self.raw(img, 3, kinds), 3)
         self.assertTrue((got == img).all() and known.all())
 
-    def test_zeile_darueber(self):
-        img = np.repeat(np.repeat(np.arange(12, dtype=np.uint8).reshape(3, 4) * 20, 5, 0), 30, 1)
-        raw = self.raw(img, 3, [2] * 15)
-        for y in range(14, 0, -1):
-            self.assertTrue((native.png_row_above(img[y], raw[y, 1:], 2, 3) == img[y - 1]).all())
-
 
 class Sonstiges(unittest.TestCase):
     def test_packbits(self):

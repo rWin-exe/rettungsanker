@@ -67,8 +67,8 @@ class BlockMap:
             self.pending += after[2] - before[2]
             self._dirty.add(c)
             if after[0] == n and bool((a == OK).all()):
+                self._full.add(c)  # erst eintragen, dann austragen: Die Anzeige liest nebenher
                 del self._chunks[c]
-                self._full.add(c)
             first += n
 
     @staticmethod
@@ -151,8 +151,8 @@ class BlockMap:
                 m = min(CHUNK - o, a + n - pos)
                 if c in self._full:
                     ok += m
-                elif c in self._chunks:
-                    t = self._tally(self._chunks[c][o : o + m])
+                elif (states := self._chunks.get(c)) is not None:
+                    t = self._tally(states[o : o + m])
                     ok, bad = ok + t[0], bad + t[1] + t[2]
                 pos += m
             out[i] = ok / n, bad / n, (n - ok - bad) / n

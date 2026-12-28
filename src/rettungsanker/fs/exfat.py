@@ -36,10 +36,10 @@ class ExFat(FileSystem):
         b = self._boot(reader, start, size)
         if b is None:
             raise RettungError(tr("Der exFAT-Startsektor und seine Kopie sind unlesbar."))
-        length, fat, fat_len, heap, self.clusters, self.root_cluster = struct.unpack_from("<QIIIII", b, 72)
+        length, fat, _, heap, self.clusters, self.root_cluster = struct.unpack_from("<QIIIII", b, 72)
         self.sector = 1 << b[108]
         self.cluster, self.volume_size = self.sector << b[109], min(size, length * self.sector)
-        self.fat_at, self.fat_size, self.heap = fat * self.sector, fat_len * self.sector, heap * self.sector
+        self.fat_at, self.heap = fat * self.sector, heap * self.sector
         self._bitmap: tuple[int, int] | None = None
         self.listdir(self.root())  # füllt Bezeichnung und Belegungskarte
 

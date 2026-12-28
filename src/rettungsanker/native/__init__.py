@@ -24,7 +24,7 @@ from ..errors import RettungError
 from ..language import tr
 
 HERE = Path(__file__).resolve().parent
-VERSION = 28
+VERSION = 29
 FLAGS = ["-O3", "-shared", "-fPIC", "-fvisibility=hidden", "-Wall", "-Wextra"]
 
 
@@ -122,8 +122,6 @@ def lib() -> C.CDLL:
     k.rk_png_base.restype = C.c_double
     k.rk_png_fill.argtypes = [p, p, i64, i32, i32, i32, i32, p, p, p, p, C.c_float, p, p, i32, i32, p, p]
     k.rk_png_fill.restype = i64
-    k.rk_png_row_above.argtypes = [p, p, i32, i32, i32, p]
-    k.rk_png_row_above.restype = None
     k.rk_packbits_rows.argtypes = [p, i64, i64, i32, i64, p]
     k.rk_packbits_rows.restype = i64
     k.rk_packbits_encode.argtypes = [p, i32, p]
@@ -360,13 +358,6 @@ def png_fill(
     ):
         raise MemoryError
     return value[:count], sure[:count].astype(bool)
-
-
-def png_row_above(row: np.ndarray, raw: np.ndarray, kind: int, bpp: int) -> np.ndarray:
-    cur, r = np.ascontiguousarray(row, np.uint8), np.ascontiguousarray(raw, np.int32)
-    out = np.zeros(len(cur), np.uint8)
-    lib().rk_png_row_above(_ptr(cur), _ptr(r), int(kind), bpp, len(cur), _ptr(out))
-    return out
 
 
 def packbits_rows(data: bytes, pos: int, end: int, width: int, max_rows: int) -> list[int]:

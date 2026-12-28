@@ -29,7 +29,6 @@ class Result:
     ext: str = ""  # neue Endung, falls sich das Format ändert
 
 
-Handler = Callable[[bytes, list[Gap], str], Result]
 _BY_EXT = {
     "png": "png",
     "apng": "png",

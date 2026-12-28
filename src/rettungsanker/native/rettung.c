@@ -9,7 +9,6 @@
  *   rk_jpeg_decode    Baseline-JPEG mit Lücken in Koeffizienten zerlegen
  *   rk_jpeg_encode    Koeffizienten verlustfrei als JPEG-Scan schreiben (optimale Huffman-Tabellen)
  *   rk_png_unfilter   PNG-Zeilenfilter mit teilweise unbekannten Rohbytes rückgängig machen
- *   rk_png_row_above  Zeile über einer bekannten Zeile berechnen (Umkehrung der Filter 2, 3, 4)
  *   rk_png_price      Kosten eines Bildausschnitts nach dem gelernten Bildmodell
  *   rk_png_base       verlorene Zeile so bestimmen, dass die folgenden Zeilen das wahrscheinlichste Bild ergeben
  *   rk_png_fill       Zeilen fortrechnen und verlorene Roh- und Filterbytes nach dem Modell bestimmen
@@ -21,7 +20,7 @@
 #include <string.h>
 
 #define API __attribute__((visibility("default")))
-#define VERSION 28
+#define VERSION 29
 
 API int rk_version(void) {
     return VERSION;
@@ -1953,25 +1952,6 @@ API int64_t rk_png_fill(const int32_t *raw, const int32_t *id, int64_t ids, int 
     free(zero);
     free(exact);
     return solved;
-}
-
-/* Zeile über cur aus deren Rohwerten berechnen (Filter 2 exakt, 3 auf ±1 genau, 4 plausibelste Lösung). */
-API void rk_png_row_above(const uint8_t *cur, const int32_t *raw, int filter, int bpp, int w, uint8_t *up) {
-    for (int i = 0; i < w; i++) {
-        if (raw[i] < 0) {
-            up[i] = cur[i];
-            continue;
-        }
-        int p = (cur[i] - raw[i]) & 255, a = i >= bpp ? cur[i - bpp] : 0, c = i >= bpp ? up[i - bpp] : 0;
-        if (filter == 2) {
-            up[i] = (uint8_t)p;
-        } else if (filter == 3) {
-            int b = 2 * p - a;
-            up[i] = (uint8_t)(b < 0 ? 0 : b > 255 ? 255 : b);
-        } else {
-            up[i] = (uint8_t)(p == a && i >= bpp && paeth(a, c, c) == a ? c : p);
-        }
-    }
 }
 
 /* ------------------------------------------------------------------ PackBits */

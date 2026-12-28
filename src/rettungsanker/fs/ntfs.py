@@ -123,14 +123,14 @@ class Attr:
         self.name = rec[off + noff : off + noff + 2 * nlen].decode("utf-16le", "replace")
         self.content: bytes | None = None
         self.runs: list[Run] = []
-        self.vcn = self.alloc = self.size = self.init = self.unit = 0
+        self.vcn = self.size = self.init = self.unit = 0
         if not nonres:
             n, o = struct.unpack_from("<IH", rec, off + 16)
             self.content = rec[off + o : off + min(o + n, length)]
         elif length >= 0x40:
             self.vcn = struct.unpack_from("<Q", rec, off + 16)[0]
             o, self.unit = struct.unpack_from("<HH", rec, off + 32)
-            self.alloc, self.size, self.init = struct.unpack_from("<QQQ", rec, off + 40)
+            self.size, self.init = struct.unpack_from("<QQ", rec, off + 48)
             self.runs = runlist(rec[off + o : off + length], self.vcn)
 
 

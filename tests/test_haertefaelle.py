@@ -411,6 +411,25 @@ class Verfaelscht(Haertefall):
             with self.assertRaises(RettungError):
                 open_fs(self.reader(data), 0, len(data))
 
+    def test_ext_mit_verfaelschter_ordnerliste(self):
+        """Was hinter einem verfälschten Eintrag steht, fehlt. Das muss dastehen, statt wie ein leerer Rest auszusehen."""
+        data = fixture("ext4")
+        fs = open_fs(self.reader(data), 0, len(data))
+        folder = match(fs, "Viele")[0][1]
+        whole = fs.listdir(folder)
+        self.assertEqual((len(whole.nodes), whole.damaged), (150, 0))
+        inode = fs.inode(folder.id)
+        at = next(b for _, _, b in fs._map(inode, fs._size(inode)) if b is not None) * fs.cluster
+        for value in (0, 7, 0xFFFC):
+            broken = bytearray(data)
+            offset = at
+            for _ in range(5):  # "." und "..", dann drei Dateien
+                offset += struct.unpack_from("<H", broken, offset + 4)[0]
+            struct.pack_into("<H", broken, offset + 4, value)
+            listing = open_fs(self.reader(broken), 0, len(broken)).listdir(folder)
+            self.assertEqual(listing.damaged, 1)
+            self.assertTrue(3 <= len(listing.nodes) < 150, len(listing.nodes))
+
     def test_unerwarteter_fehler_betrifft_nur_eine_datei(self):
         practice.build(self.tmp / "x.img")
         real = Fat._layout

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -174,24 +173,3 @@ def merge(group: Sequence[Piece]) -> np.ndarray:
         out[pos : pos + len(v)] = v
         pos += len(v)
     return out
-
-
-def inflate_text(
-    data: bytes, gaps: Sequence[Gap], *, start_bit: int = 0, mark: bytes = " […] ".encode(), unknown: int = 0x3F
-) -> tuple[bytes, float]:
-    """Textartigen Strom entpacken; fehlende Stellen werden markiert. -> (Inhalt, Anteil unbekannter Zeichen)"""
-    out, lost, total = [], 0, 0
-    for g in groups(pieces(data, gaps, start_bit=start_bit)):
-        v = merge(g)
-        if not g[0].first:
-            out.append(mark)
-        lost += int((v < 0).sum())
-        total += len(v)
-        out.append(np.where(v < 0, unknown, v).astype(np.uint8).tobytes())
-    return b"".join(out), lost / max(1, total)
-
-
-def inflate_exact(data: bytes, start_bit: int = 16) -> bytes:
-    """Unbeschädigten Strom entpacken (bricht nicht ab, wenn am Ende die Prüfsumme fehlt)."""
-    d = zlib.decompressobj(15 if start_bit else -15)
-    return d.decompress(data)

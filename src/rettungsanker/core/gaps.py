@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Sequence
 
 Gap = tuple[int, int]
 
@@ -78,15 +78,6 @@ def subtract(gaps: Sequence[Gap], filled: Iterable[Gap]) -> list[Gap]:
 
 def from_blocks(blocks: Iterable[int], block: int, size: int) -> list[Gap]:
     return normalize((b * block, min((b + 1) * block, size)) for b in blocks)
-
-
-def to_blocks(gaps: Iterable[Gap], block: int) -> Iterator[int]:
-    """Nummern aller Blöcke, die von einer Lücke berührt werden (aufsteigend, ohne Doppelte)."""
-    last = -1
-    for a, b in gaps:
-        for n in range(max(a // block, last + 1), (b - 1) // block + 1):
-            yield n
-            last = n
 
 
 def find_zero_gaps(data: bytes, block: int = 4096, *, minimum: int = 1) -> list[Gap]:

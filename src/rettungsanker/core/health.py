@@ -13,7 +13,7 @@ from .blockmap import FIRST_BAD, OK
 from .reader import Reader
 from .source import BLOCK
 
-GOOD, WARN, BAD, UNKNOWN = "gut", "auffällig", "schlecht", "unbekannt"
+UNKNOWN, GOOD, WARN, BAD = LEVELS = "unbekannt", "gut", "auffällig", "schlecht"
 WATCHED = {
     5: "ersetzte Sektoren",
     10: "Anlaufwiederholungen",
@@ -26,8 +26,7 @@ WATCHED = {
     199: "Übertragungsfehler (Kabel)",
 }
 WEAR = {169, 177, 202, 231, 233}
-# Diese Zähler sind schon bei wenigen Ereignissen ernst; die Zahl ist die Grenze, ab der es als schlecht gilt.
-SERIOUS = {10: 5, 184: 10, 188: 100}
+SERIOUS = {5: 200, 10: 5, 184: 10, 188: 100}  # mehr als so viele gelten als schlecht; bei den übrigen Zählern 50
 
 
 @dataclass(slots=True)
@@ -36,6 +35,11 @@ class Health:
     notes: list[str] = field(default_factory=list)
     hours: int | None = None
     counters: dict[str, int] = field(default_factory=dict)
+
+    def add(self, level: str, note: str) -> None:
+        """Befund festhalten; die Einstufung wird dadurch nie besser."""
+        self.level = max(self.level, level, key=LEVELS.index)
+        self.notes.append(note)
 
     def worse_than(self, before: Health) -> list[str]:
         """Welche Fehlerzähler sind seit der letzten Messung gestiegen? (Überwachung des Ziels)"""
@@ -49,58 +53,50 @@ class Health:
 def judge(smart: dict) -> Health:
     """Ausgabe von smartctl -j bewerten."""
     h = Health(hours=(smart.get("power_on_time") or {}).get("hours"))
-    level = lambda new: setattr(
-        h,
-        "level",
-        new
-        if [GOOD, WARN, BAD].index(new) > ([GOOD, WARN, BAD].index(h.level) if h.level != UNKNOWN else -1)
-        else h.level,
-    )
     status = (smart.get("smart_status") or {}).get("passed")
-    if status is False:
-        level(BAD)
-        h.notes.append(tr("Das Laufwerk meldet selbst, dass es bald ausfällt."))
     table = (smart.get("ata_smart_attributes") or {}).get("table") or []
+    nvme = smart.get("nvme_smart_health_information_log") or {}
+    if status is False:
+        h.add(BAD, tr("Das Laufwerk meldet selbst, dass es bald ausfällt."))
     for a in table:
-        value = int((a.get("raw") or {}).get("value") or 0)
-        if a["id"] in WATCHED:
-            # Seagate packt drei Zähler in Attribut 188, die Zeitüberschreitungen stehen unten
-            value &= 0xFFFF if a["id"] == 188 else 0xFFFFFFFF
-            h.counters[WATCHED[a["id"]]] = value
-            if value and a["id"] == 199:
-                h.notes.append(tr("{} Übertragungsfehler – oft liegt das am Kabel oder Adapter.", value))
-            elif value and a["id"] in SERIOUS:
-                level(BAD if value > SERIOUS[a["id"]] else WARN)
-                h.notes.append(f"{value} {tr(WATCHED[a['id']])}")
-            elif value and a["id"] != 196:
-                level(BAD if value > (200 if a["id"] == 5 else 50) else WARN)
-                h.notes.append(f"{value} {tr(WATCHED[a['id']])}")
-        if a["id"] in WEAR and 0 < int(a.get("value") or 100) <= 10:
-            level(WARN)
-            h.notes.append(tr("Die Speicherzellen sind stark abgenutzt (Restwert {} %).", a["value"]))
-    n = smart.get("nvme_smart_health_information_log") or {}
+        _judge_attribute(h, a)
     temperature = (smart.get("temperature") or {}).get("current")
     # SSDs vertragen mehr
-    if isinstance(temperature, (int, float)) and temperature >= (70 if n or smart.get("rotation_rate") == 0 else 55):
+    if isinstance(temperature, (int, float)) and temperature >= (70 if nvme or smart.get("rotation_rate") == 0 else 55):
         # nur ein Hinweis: Über Schäden sagt das nichts
         h.notes.append(tr("Das Laufwerk wird mit {} °C recht warm.", int(temperature)))
-    if n:
-        h.counters["Medienfehler"] = int(n.get("media_errors") or 0)
-        if n.get("critical_warning"):
-            level(BAD)
-            h.notes.append(tr("Das Laufwerk meldet eine kritische Warnung."))
-        if h.counters["Medienfehler"]:
-            level(BAD if h.counters["Medienfehler"] > 50 else WARN)
-            h.notes.append(f"{h.counters['Medienfehler']} {tr('nicht korrigierbare Lesefehler')}")
-        if int(n.get("percentage_used") or 0) >= 90:
-            level(WARN)
-            h.notes.append(tr("Die Speicherzellen sind zu {} % verbraucht.", n["percentage_used"]))
-    if h.level == UNKNOWN and (status or table or n):
-        h.level = GOOD
-        h.notes.append(tr("keine Auffälligkeiten in den Eigenangaben des Laufwerks"))
+    if nvme:
+        _judge_nvme(h, nvme)
+    if h.level == UNKNOWN and (status or table or nvme):
+        h.add(GOOD, tr("keine Auffälligkeiten in den Eigenangaben des Laufwerks"))
     if not h.notes:
         h.notes.append(tr("Das Laufwerk liefert keine Zustandsdaten (bei manchen USB-Adaptern normal)."))
     return h
+
+
+def _judge_attribute(h: Health, a: dict) -> None:
+    """Eine Zeile der SMART-Tabelle (SATA)"""
+    ident, value = a["id"], int((a.get("raw") or {}).get("value") or 0)
+    if ident in WATCHED:
+        # Seagate packt drei Zähler in Attribut 188, die Zeitüberschreitungen stehen unten
+        value &= 0xFFFF if ident == 188 else 0xFFFFFFFF
+        h.counters[WATCHED[ident]] = value
+        if value and ident == 199:
+            h.notes.append(tr("{} Übertragungsfehler – oft liegt das am Kabel oder Adapter.", value))
+        elif value and ident != 196:
+            h.add(BAD if value > SERIOUS.get(ident, 50) else WARN, f"{value} {tr(WATCHED[ident])}")
+    if ident in WEAR and 0 < int(a.get("value") or 100) <= 10:
+        h.add(WARN, tr("Die Speicherzellen sind stark abgenutzt (Restwert {} %).", a["value"]))
+
+
+def _judge_nvme(h: Health, log: dict) -> None:
+    h.counters["Medienfehler"] = errors = int(log.get("media_errors") or 0)
+    if log.get("critical_warning"):
+        h.add(BAD, tr("Das Laufwerk meldet eine kritische Warnung."))
+    if errors:
+        h.add(BAD if errors > 50 else WARN, f"{errors} {tr('nicht korrigierbare Lesefehler')}")
+    if int(log.get("percentage_used") or 0) >= 90:
+        h.add(WARN, tr("Die Speicherzellen sind zu {} % verbraucht.", log["percentage_used"]))
 
 
 @dataclass(slots=True)
@@ -110,7 +106,6 @@ class Probe:
     tried: int = 0
     failed: int = 0
     seconds_ok: float = 0.0  # mittlere Zeit für ein lesbares Stück
-    seconds_bad: float = 0.0
     gone: bool = False
 
     @property
@@ -131,7 +126,7 @@ def probe(
     # ein abgebrochenes Abbild endet früher
     areas = [(a, m) for a, n in (areas or [(0, reader.size)]) if (m := min(n, reader.size - a)) >= BLOCK]
     total = sum(n for _, n in areas)
-    good_time = bad_time = 0.0
+    good_time = 0.0
     while p.tried < samples and time.monotonic() < end and total:
         x, at = rng.randrange(total), 0
         for start, n in areas:  # x-te Stelle über alle Bereiche hinweg
@@ -153,15 +148,14 @@ def probe(
             good_time += spent
         else:
             p.failed += 1
-            bad_time += spent
-        p.seconds_ok, p.seconds_bad = good_time / max(1, p.tried - p.failed), bad_time / max(1, p.failed)
+        p.seconds_ok = good_time / max(1, p.tried - p.failed)
         on_step(p)
     return p
 
 
 @dataclass(slots=True)
 class Advice:
-    mode: str  # "dateien", "abbild" oder "gesund"
+    mode: str  # "dateien", "abbild", "gesund" oder, wenn das Laufwerk fehlt, "ohne"
     title: str
     text: str
     laboratory: bool = False

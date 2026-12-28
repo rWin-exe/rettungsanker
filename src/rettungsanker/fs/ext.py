@@ -21,8 +21,7 @@ class Ext(FileSystem):
     kind = "ext"
 
     @staticmethod
-    def _super(reader: Reader, start: int, size: int, copies: bool = True) -> tuple[bytes, int] | None:
-        """Superblock und Nummer der Blockgruppe, aus der er stammt."""
+    def _super(reader: Reader, start: int, size: int, copies: bool = True) -> bytes | None:
         from . import try_meta
 
         spots = [(0, 1024)] + [
@@ -35,10 +34,9 @@ class Ext(FileSystem):
             if at + 1024 > size:
                 continue
             s = try_meta(reader, start + at, 1024)
-            if s and s[56:58] == b"\x53\xef" and Ext._plausible(s):
-                group = struct.unpack_from("<H", s, 90)[0]
-                if group == g:  # sonst gehört die Kopie zu einem Dateisystem, das woanders beginnt
-                    return s, group
+            # nennt eine Kopie eine andere Blockgruppe, gehört sie zu einem Dateisystem, das woanders beginnt
+            if s and s[56:58] == b"\x53\xef" and Ext._plausible(s) and struct.unpack_from("<H", s, 90)[0] == g:
+                return s
         return None
 
     @staticmethod
@@ -73,10 +71,9 @@ class Ext(FileSystem):
 
     def __init__(self, reader: Reader, start: int, size: int):
         super().__init__(reader, start, size)
-        found = self._super(reader, start, size)
-        if found is None:
+        s = self._super(reader, start, size)
+        if s is None:
             raise RettungError(tr("Der Superblock und seine Kopien sind unlesbar."))
-        s, self.super_group = found
         low, self.first_block, bs, self.per_group = (
             struct.unpack_from("<I", s, 4)[0],
             *struct.unpack_from("<II", s, 20),
@@ -91,7 +88,6 @@ class Ext(FileSystem):
         self.inode_size = struct.unpack_from("<H", s, 88)[0] if struct.unpack_from("<I", s, 76)[0] else 128
         self.desc_size = max(32, struct.unpack_from("<H", s, 254)[0]) if self.wide else 32
         self.first_meta = struct.unpack_from("<I", s, 260)[0]
-        self.filetype = bool(incompat & 2)
         self.label = s[120:136].split(b"\0")[0].decode("utf-8", "replace")
         self.kind = "ext4" if incompat & 0x240 else "ext3" if compat & 4 else "ext2"
         self.volume_size = min(size, self.blocks * self.cluster)
@@ -249,6 +245,7 @@ class Ext(FileSystem):
             while raw and pos + 8 <= len(raw):
                 ino, length, letters, kind = struct.unpack_from("<IHBB", raw, pos)
                 if length < 8 or pos + length > len(raw):
+                    damaged += 1  # verfälscht: Was dahinter steht, ist nicht mehr zu finden
                     break
                 name = readable(stored := raw[pos + 8 : pos + 8 + letters])
                 if ino and letters and name not in (".", ".."):

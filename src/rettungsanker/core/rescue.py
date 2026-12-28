@@ -10,7 +10,7 @@ import json
 import struct
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import BinaryIO
 
@@ -44,10 +44,8 @@ class Progress:
     lost: int = 0
     bytes_total: int = 0
     bytes_done: int = 0
-    blocks_bad: int = 0
     recovered: int = 0
     remaining: float | None = None
-    extra: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -558,7 +556,6 @@ class FileRescue:
             g(LOST)[0] + g(FAILED)[0],
             g(DONE)[1] + g(PARTIAL)[1],
         )
-        p.blocks_bad = self.reader.map.bad
         if p.round <= 1:  # das Modell kennt weder Kopfbewegungen noch das Ziel: an der bisher gebrauchten Zeit eichen
             spent = now - self._began
             p.remaining = self._effort(*g(OPEN)) * (
