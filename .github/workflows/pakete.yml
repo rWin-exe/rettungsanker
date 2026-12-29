@@ -15,10 +15,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'release' }}
 
 env:
-  # Installwerk mit den Formen pisi, gpkg und slackware. Für den Assistenten braucht es ein fertiges Programm je System,
-  # das steckt nur in den veröffentlichten Fassungen.
-  INSTALLWERK_STAND: 18180011c49a6b9cd27c12f7d1b02de13642d989
-  INSTALLWERK_FASSUNG: 1.3.1
+  # Beim Aktualisieren beide Zeilen ändern. Die Prüfsumme zeigt GitHub in der Veröffentlichung neben der Datei
+  # Installwerk-Portable-…-linux-x64.tar.gz.
+  INSTALLWERK_FASSUNG: 1.5.0
+  INSTALLWERK_SHA256: 2e42ce2e9391351569e57a37751e721e86136c1087c5eee287688cbb558d403e
 
 jobs:
   # Alles auf einmal, für alle Systeme und Prozessoren
@@ -29,19 +29,15 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
-      - uses: actions/cache@v6
-        id: werkzeug
-        with:
-          path: ~/werkzeug
-          key: installwerk-${{ env.INSTALLWERK_STAND }}-${{ env.INSTALLWERK_FASSUNG }}
-      - if: steps.werkzeug.outputs.cache-hit != 'true'
+      - &installwerk
+        name: Installwerk holen
         run: |
-          cargo install --locked --root ~/werkzeug --git https://github.com/rWin-exe/installwerk --rev "$INSTALLWERK_STAND" installwerk
-          mkdir ~/werkzeug/assistent
-          curl -fsSL --retry 3 "https://github.com/rWin-exe/installwerk/releases/download/v$INSTALLWERK_FASSUNG/Installwerk-Portable-$INSTALLWERK_FASSUNG-linux-x64.tar.gz" |
-            tar xz -C ~/werkzeug/assistent --strip-components=1
+          curl -fsSL --retry 3 -o ~/installwerk.tar.gz "https://github.com/rWin-exe/installwerk/releases/download/v$INSTALLWERK_FASSUNG/Installwerk-Portable-$INSTALLWERK_FASSUNG-linux-x64.tar.gz"
+          echo "$INSTALLWERK_SHA256  $HOME/installwerk.tar.gz" | sha256sum --check
+          mkdir ~/installwerk && tar xzf ~/installwerk.tar.gz -C ~/installwerk --strip-components=1
+          echo ~/installwerk >> "$GITHUB_PATH"
       - run: pip install ziglang==0.17.1
-      - run: INSTALLWERK=~/werkzeug/bin/installwerk INSTALLWERK_ASSISTENT=~/werkzeug/assistent/installwerk paket/bauen.py fertig
+      - run: paket/bauen.py fertig
       - uses: actions/upload-artifact@v7
         with:
           name: pakete
@@ -90,6 +86,11 @@ jobs:
         with:
           name: pakete
           path: fertig
+      - *installwerk
+      - name: Installieren, reparieren, von 2.0.0 aufrüsten und spurlos entfernen
+        run: |
+          curl -fsSLO --retry 3 https://github.com/rWin-exe/rettungsanker/releases/download/v2.0.0/Rettungsanker-Setup-2.0.0-linux-x64.run
+          installwerk test fertig/*-linux-x64.run --from Rettungsanker-Setup-2.0.0-linux-x64.run -- --options=-pakete
       - run: |
           chmod +x fertig/*-linux-x64.run
           sudo fertig/*-linux-x64.run --silent --scope machine --log setup.log || { cat setup.log; exit 1; }

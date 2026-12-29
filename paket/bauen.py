@@ -3,9 +3,8 @@
 
     paket/bauen.py [ORDNER] [--schnell] [--nur FORM]...
 
-Gebraucht werden zwei Programme: ein Compiler für alle Systeme (pip install ziglang) und Installwerk
-(https://github.com/rWin-exe/installwerk) im Suchpfad oder in der Umgebungsvariable INSTALLWERK. Für den Assistenten
-darf INSTALLWERK_ASSISTENT eine andere Fassung nennen, denn er enthält ein fertiges Programm für jedes System.
+Gebraucht werden zwei Programme: ein Compiler für alle Systeme (pip install ziglang) und Installwerk ab Version 1.5
+(https://github.com/rWin-exe/installwerk) im Suchpfad oder in der Umgebungsvariable INSTALLWERK.
 """
 
 from __future__ import annotations
@@ -104,7 +103,8 @@ def free(system: str, processor: str, core: Path) -> None:
     (target / "rettungsanker").chmod(0o755)
 
 
-def installwerk(tool: str, project: str, system: str, formats: list[str], fast: bool) -> None:
+def installwerk(project: str, system: str, formats: list[str], fast: bool) -> None:
+    tool = os.environ.get("INSTALLWERK", "installwerk")
     os_name = "freebsd" if system == "freebsd" else "linux"
     env = {
         **os.environ,
@@ -124,8 +124,6 @@ def main() -> None:
     known.add_argument("--schnell", action="store_true", help="weniger verdichten, zum Ausprobieren")
     known.add_argument("--nur", action="append", metavar="FORM", help="nur diese Form bauen, zum Beispiel deb")
     a = known.parse_args()
-    tool = os.environ.get("INSTALLWERK", "installwerk")
-    wizard = os.environ.get("INSTALLWERK_ASSISTENT", tool)
     wanted = lambda formats: [f for f in formats if not a.nur or f in a.nur]
     for folder in (DIST, HERE / "out"):
         shutil.rmtree(folder, ignore_errors=True)
@@ -139,9 +137,9 @@ def main() -> None:
             if others:
                 free(system, processor, core)
         if packages:
-            installwerk(tool, "pakete.toml", system, packages, a.schnell)
+            installwerk("pakete.toml", system, packages, a.schnell)
         if others:
-            installwerk(wizard, "assistent.toml", system, others, a.schnell)
+            installwerk("assistent.toml", system, others, a.schnell)
     files = sorted(p for p in (HERE / "out").iterdir() if p.is_file())
     a.ordner.mkdir(parents=True, exist_ok=True)
     sums = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files)
