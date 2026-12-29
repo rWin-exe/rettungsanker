@@ -1,6 +1,6 @@
 # Bauplan und Stand
 
-Stand: 28.12.2026, Version 2.0.0. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
+Stand: 29.12.2026, Version 2.0.1. Alle geplanten Teile sind fertig und getestet. Was sich geändert hat, steht in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Aufbau
 
@@ -51,6 +51,7 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 - Tote Lesekopfspur auf nachgestellten 20 GB: alles Lesbare nach 440 Fehlzugriffen, vorher 99,7 % nach 600 und danach über eine Million.
 - Jedes Paket in seiner Distribution: mit allen Abhängigkeiten installieren, die Übung durchspielen, spurlos entfernen. GitHub macht das bei jeder Änderung für
   Debian, Ubuntu, Fedora, AlmaLinux, openSUSE, Arch, Void, Solus, PisiLinux, Gentoo, Slackware, Alpine und FreeBSD, einige davon auch auf ARM.
+  Den Assistenten probiert es genauso, dazu das Reparieren und das Aufrüsten von Version 2.0.0.
 - Echte Blockgeräte mit Lesefehlern, die der Kernel meldet (`tests/test_geraet.py`): Loop-Gerät unter Linux, md unter FreeBSD 15.2. Geprüft sind
   der ganze Ablauf, das Hilfsprogramm, der Schreibschutz und die Ablehnung eingehängter Laufwerke.
 - Stromausfall am Ziel: ext4 mitten im Schreiben ohne Journal abgewürgt, eingehängt, fortgesetzt (30-mal), dazu harte Abschüsse und ein mitten im Schreiben abgezogenes Ziel mit ext4 und exFAT. Danach lag jede Datei genau einmal da und war bitgleich; Version 1.6.1 hinterließ dabei je Rettung rund 20 halbe unter richtigem Namen.
@@ -98,7 +99,7 @@ Oberfläche und Befehlszeile setzen beide nur auf `Recovery` auf. Was beide brau
 - Fehlt der Kopf eines Fotos, darf das eingebettete Vorschaubild nie als Ergebnis gelten (ist passiert und behoben).
 - Kennzahlen wie „0 % geschätzt“ genügen nicht als Beleg: Ergebnisse auch ansehen.
 - Sichtbare Texte stehen auf Deutsch im Programm und gehen durch `tr()`, die Übersetzung gehört in `english.py`. `tests/test_sprache.py` meldet, was fehlt oder überflüssig ist.
-- Jeder neue Text gehört auch in alle Dateien in `languages/`, in derselben Reihenfolge wie in `english.py`. Fehlt dort einer, erscheint er auf Englisch, und der Test schlägt an. Eine weitere Sprache braucht nur eine solche Datei und eine Zeile in `language.MORE`. Eingesetzte Werte lassen sich nicht beugen: Texte so formulieren, dass jede Zahl und jeder Name hineinpasst.
+- Jeder neue Text gehört auch in alle Dateien in `languages/`, in derselben Reihenfolge wie in `english.py`. Fehlt dort einer, erscheint er auf Englisch, und der Test schlägt an. Eine weitere Sprache braucht eine solche Datei, eine Zeile in `language.MORE` und ihre Texte in `paket/assistent.toml` und `daten/`. Eingesetzte Werte lassen sich nicht beugen: Texte so formulieren, dass jede Zahl und jeder Name hineinpasst.
 - Fenster und Bericht geben jedem eingesetzten Wert seine eigene Schreibrichtung (`language.isolated()`), sonst zerfällt ein Pfad mitten im arabischen Satz. Namen auf dem Ziel gehen deshalb durch `language.named()`, nicht durch `tr()`.
 - Was das Programm wiedererkennen muss (Zustände, Verfahren, Herkunft), bleibt in der Sitzung immer deutsch. Übersetzt wird erst beim Anzeigen, und nie darf eine Entscheidung am Wortlaut einer Meldung hängen. Nur Hinweise zu einzelnen Dateien stehen so in der Sitzung, wie sie entstanden sind.
 - Ein Rettungsordner behält die Sprache, in der er angelegt wurde: `Session.tr()` übersetzt die Namen darin. Diese Namen und die der Befehle dürfen sich nie ändern, sonst passen vorhandene Sitzungen und Skripte nicht mehr.

@@ -1,5 +1,12 @@
 # Änderungen
 
+## 2.0.1 – 29. Dezember 2026
+
+Neu ist nur der Installationsassistent (`Setup … .run`), jetzt gebaut mit [Installwerk 1.5](https://github.com/rWin-exe/installwerk/releases/tag/v1.5.0). Das Programm selbst ist unverändert. Wer eines der Pakete benutzt, braucht diese Version nicht.
+
+- **Der Assistent spricht alle 29 Sprachen des Programms.** Bisher konnte er nur Deutsch und Englisch, und auf Systemen in jeder anderen Sprache begann er auf Deutsch.
+- Er stürzte beim Start ab, wenn die Bibliothek `libxkbcommon-x11` fehlte, wie auf manchen kleinen Desktops. Lässt sich sein Fenster nicht öffnen, fragt er jetzt im Terminal.
+
 ## 2.0.0 – 28. Dezember 2026
 
 **Bitte aktualisieren:** Bei neu formatierten Datenträgern zeigten frühere Versionen den alten Inhalt oder gar nichts, und von großen Fotos ging hinter einer Lücke fast alles verloren. Nach einem Stromausfall konnten halbe Dateien unter richtigem Namen in `1_Vollständig` liegen. Außerdem führte der Startbefehl Python-Dateien aus dem Ordner aus, in dem man gerade stand; zwischen geretteten Dateien ist das gefährlich.
