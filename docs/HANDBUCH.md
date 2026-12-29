@@ -156,4 +156,4 @@ chmod +x Rettungsanker-Setup-*.run
 ./Rettungsanker-Setup-*.run
 ```
 
-Der Assistent installiert nur für dich oder für alle. Fehlende Programme holt er auf Wunsch über die Paketverwaltung. Klappt das nicht, sagt Rettungsanker beim Start, welcher Befehl fehlt. Entfernen lässt es sich mit einem Rechtsklick auf den Eintrag im Anwendungsmenü oder mit `./Rettungsanker-Setup-….run --uninstall`.
+Der Assistent spricht dieselben Sprachen wie das Programm und installiert nur für dich oder für alle. Fehlende Programme holt er auf Wunsch über die Paketverwaltung. Klappt das nicht, sagt Rettungsanker beim Start, welcher Befehl fehlt. Entfernen lässt es sich mit einem Rechtsklick auf den Eintrag im Anwendungsmenü oder mit `./Rettungsanker-Setup-….run --uninstall`.

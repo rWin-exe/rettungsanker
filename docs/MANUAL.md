@@ -156,4 +156,4 @@ chmod +x Rettungsanker-Setup-*.run
 ./Rettungsanker-Setup-*.run
 ```
 
-The wizard installs for you only or for everyone. If you like, it gets missing programs through the package manager. If that does not work, Rettungsanker names the missing command when it starts. You can remove it with a right click on its entry in the application menu or with `./Rettungsanker-Setup-….run --uninstall`.
+The wizard speaks the same languages as the program and installs for you only or for everyone. If you like, it gets missing programs through the package manager. If that does not work, Rettungsanker names the missing command when it starts. You can remove it with a right click on its entry in the application menu or with `./Rettungsanker-Setup-….run --uninstall`.

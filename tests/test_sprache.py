@@ -12,6 +12,7 @@ import re
 import shlex
 import string
 import tempfile
+import tomllib
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -335,6 +336,15 @@ class WeitereSprachen(Englisch):
                     self.assertEqual(
                         [x for x in fixed if x not in text], [], "Befehle und Ordner heißen überall gleich"
                     )
+
+    def test_installationsassistent(self):
+        """Er spricht dieselben Sprachen. Wessen Sprache er nicht kennt, der bekommt die erste davon."""
+        project = tomllib.loads((hilfe.ROOT / "paket/assistent.toml").read_text(encoding="utf-8"))
+        offered = project["design"]["languages"]
+        self.assertEqual(offered[0], "en")
+        want = sorted(code.replace("_", "-") for code in language.KNOWN)
+        for given in (offered, project["app"]["description"], *(x["label"] for x in project["options"])):
+            self.assertEqual(sorted(given), want)
 
     FORMS = {  # je eine Zahl für jede Form
         "cs": (1, 2, 5),

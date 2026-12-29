@@ -9,9 +9,37 @@ website = "https://github.com/rWin-exe/rettungsanker"
 icon = "symbol.png"
 main = "rettungsanker"
 
+# Thailändisch schreibt ohne Zwischenräume. \u200b zeigt, wo eine Zeile umbrechen darf.
 [app.description]
 en = "Recovers files from failing drives and repairs damaged files."
 de = "Rettet Dateien von defekten Laufwerken und repariert beschädigte Dateien."
+id = "Memulihkan berkas dari drive yang bermasalah dan memperbaiki berkas rusak."
+cs = "Zachraňuje soubory z vadných disků a opravuje poškozené soubory."
+da = "Redder filer fra defekte drev og reparerer beskadigede filer."
+es = "Recupera archivos de unidades defectuosas y repara archivos dañados."
+fr = "Récupère les fichiers de disques défaillants et répare les fichiers endommagés."
+it = "Recupera file da unità difettose e ripara file danneggiati."
+hu = "Fájlokat ment meghibásodó meghajtókról, és kijavítja a sérült fájlokat."
+nl = "Herstelt bestanden van defecte schijven en repareert beschadigde bestanden."
+nb = "Redder filer fra defekte stasjoner og reparerer skadde filer."
+pl = "Odzyskuje pliki z uszkodzonych dysków i naprawia uszkodzone pliki."
+pt-BR = "Recupera arquivos de unidades com defeito e repara arquivos danificados."
+ro = "Recuperează fișiere de pe unități defecte și repară fișiere deteriorate."
+sk = "Zachraňuje súbory z chybných diskov a opravuje poškodené súbory."
+fi = "Pelastaa tiedostoja vikaantuvilta asemilta ja korjaa vaurioituneita tiedostoja."
+sv = "Räddar filer från trasiga enheter och reparerar skadade filer."
+vi = "Khôi phục tệp từ ổ đĩa đang hỏng và sửa tệp bị hỏng."
+tr = "Arızalı sürücülerden dosya kurtarır ve hasarlı dosyaları onarır."
+el = "Ανακτά αρχεία από ελαττωματικές μονάδες και επιδιορθώνει κατεστραμμένα αρχεία."
+bg = "Спасява файлове от дефектни устройства и поправя повредени файлове."
+ru = "Восстанавливает файлы с неисправных накопителей и исправляет повреждённые файлы."
+uk = "Відновлює файли з несправних накопичувачів і виправляє пошкоджені файли."
+ar = "يسترد الملفات من الأقراص المعطوبة ويصلح الملفات التالفة."
+fa = "پرونده‌ها را از درایوهای معیوب بازیابی و پرونده‌های آسیب‌دیده را تعمیر می‌کند."
+th = "กู้\u200bไฟล์\u200bจาก\u200bไดรฟ์\u200bที่\u200bเสีย\u200bและ\u200bซ่อม\u200bไฟล์\u200bที่\u200bเสียหาย"
+zh-CN = "从故障驱动器中恢复文件，并修复损坏的文件。"
+ja = "故障しかけたドライブからファイルを救出し、破損したファイルを修復します。"
+ko = "고장 나는 드라이브에서 파일을 복구하고 손상된 파일을 수리합니다."
 
 [install]
 scope = "ask"
@@ -26,8 +54,37 @@ commands = ["rettungsanker"]
 [[options]]
 id = "pakete"
 selected = true
-label.en = "Also install what the system still lacks, with its package manager"
-label.de = "Auch installieren, was dem System noch fehlt, über seine Paketverwaltung"
+
+[options.label]
+en = "Also install what the system still lacks, with its package manager"
+de = "Auch installieren, was dem System noch fehlt, über seine Paketverwaltung"
+id = "Instal juga apa yang belum ada di sistem, dengan pengelola paketnya"
+cs = "Nainstalovat i to, co systému ještě chybí, pomocí jeho správce balíčků"
+da = "Installer også det, som systemet endnu mangler, med dets pakkehåndtering"
+es = "Instalar también lo que aún le falta al sistema, con su gestor de paquetes"
+fr = "Installer aussi ce qui manque encore au système, avec son gestionnaire de paquets"
+it = "Installa anche ciò che manca ancora al sistema, con il suo gestore di pacchetti"
+hu = "A rendszerből még hiányzó programok telepítése is, a rendszer csomagkezelőjével"
+nl = "Ook installeren wat het systeem nog mist, via het eigen pakketbeheer"
+nb = "Installer også det systemet fortsatt mangler, med pakkebehandleren"
+pl = "Zainstaluj też to, czego jeszcze brakuje w systemie, za pomocą jego menedżera pakietów"
+pt-BR = "Instalar também o que ainda falta no sistema, com o gerenciador de pacotes"
+ro = "Instalează și ce mai lipsește din sistem, cu managerul său de pachete"
+sk = "Nainštalovať aj to, čo systému ešte chýba, pomocou jeho správcu balíkov"
+fi = "Asenna myös se, mitä järjestelmästä vielä puuttuu, sen omalla paketinhallinnalla"
+sv = "Installera även det som systemet fortfarande saknar, med dess pakethanterare"
+vi = "Cài đặt cả những gì hệ thống còn thiếu, bằng trình quản lý gói của hệ thống"
+tr = "Sistemde eksik olanları da sistemin paket yöneticisiyle kur"
+el = "Εγκατάσταση και όσων λείπουν ακόμη από το σύστημα, με τον διαχειριστή πακέτων του"
+bg = "Инсталиране и на това, което още липсва в системата, чрез нейния мениджър на пакети"
+ru = "Установить также то, чего ещё не хватает системе, через её менеджер пакетов"
+uk = "Встановити також те, чого ще бракує системі, через її менеджер пакунків"
+ar = "تثبيت ما لا يزال ينقص النظام أيضًا، عبر مدير الحزم الخاص به"
+fa = "نصب آنچه سیستم هنوز کم دارد، با مدیر بستهٔ خود سیستم"
+th = "ติดตั้ง\u200bสิ่ง\u200bที่\u200bระบบ\u200bยัง\u200bขาด\u200bอยู่\u200bด้วย โดย\u200bใช้\u200bตัว\u200bจัดการ\u200bแพ็กเกจ\u200bของ\u200bระบบ"
+zh-CN = "同时用系统的软件包管理器安装系统还缺少的软件"
+ja = "システムに足りないものもパッケージマネージャーでインストールする"
+ko = "시스템에 아직 없는 것도 패키지 관리자로 설치"
 
 [[commands]]
 run = "install.sh"
@@ -35,7 +92,11 @@ args = ["--holen"]
 option = "pakete"
 optional = true
 
+# Dieselben Sprachen wie im Programm. Wessen Sprache fehlt, der bekommt die erste.
 [design]
-languages = ["de", "en"]
+languages = [
+  "en", "de", "id", "cs", "da", "es", "fr", "it", "hu", "nl", "nb", "pl", "pt-BR", "ro", "sk", "fi", "sv", "vi", "tr",
+  "el", "bg", "ru", "uk", "ar", "fa", "th", "zh-CN", "ja", "ko",
+]
 accent = "#1a5fb4"
 banner = "banner.png"
